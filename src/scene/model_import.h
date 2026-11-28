@@ -63,4 +63,19 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
                                            std::vector<std::string>* warnings = nullptr,
                                            ImportExtras* extras = nullptr);
 
+/// MaterialX belgesi mi (.mtlx) ve bu derlemede okunabilir mi?
+bool isSupportedMaterialFile(const std::string& path);
+/// Bu derleme MaterialX malzemesi okuyabiliyor mu (OpenUSD MaterialX desteğiyle)?
+bool materialFileImportAvailable();
+
+/// Dosyadaki malzemeler (MaterialX .mtlx; nesneye uygulanmak üzere, geometrisiz). Düğüm grafikleri
+/// standart kütüphanenin tanımıyla değerlendirilir; dokuya bağlı sonuçlar doku önbelleğine pişirilir.
+/// Başarısızsa boş ve @p error dolar; @p warnings kayıpsız olmayan dönüşümleri sayar.
+struct NamedMaterial {
+    std::string name;
+    std::shared_ptr<Material> material;
+};
+std::vector<NamedMaterial> importMaterialFile(const std::string& path, std::string* error = nullptr,
+                                              std::vector<std::string>* warnings = nullptr);
+
 } // namespace photon

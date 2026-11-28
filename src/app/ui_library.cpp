@@ -155,6 +155,11 @@ void Application::drawLibraryMaterials() {
     }
     if (shown == 0) ui::Hint("Eşleşen malzeme yok.");
     ImGui::NewLine();
+    if (materialFileImportAvailable()) {
+        if (ui::GhostButton(ICON_FOLDER_OPEN "  MaterialX dosyası aç…", ImVec2(-FLT_MIN, 0))) openMaterialXDialog();
+        ui::Tooltip("MaterialX (.mtlx) malzemeleri kütüphaneye eklenir; seçili parça varsa ilki ona uygulanır. "
+                    "Dosyayı pencereye sürükleyip bırakmak da olur.");
+    }
 }
 
 void Application::drawLibraryEnvironments() {

@@ -125,7 +125,8 @@ std::string cacheDerivedImage(const Image& image, const std::string& key) {
     std::error_code ec;
     if (fs::exists(file, ec) && fs::file_size(file, ec) > 0) return pathToUtf8(file);
     const fs::path tmp = fs::path(file).concat(".tmp.exr");
-    if (!saveImageEXR(image, pathToUtf8(tmp))) {
+    // PIZ: stb'nin zlib'iyle ZIP'ten ~4 kat hızlı yazılır, önbellek dosyası biraz büyür (2K: 8.5 / 7.1 MB).
+    if (!saveImageEXR(image, pathToUtf8(tmp), ExrCompression::Piz)) {
         fs::remove(tmp, ec);
         return {};
     }

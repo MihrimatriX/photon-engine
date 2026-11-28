@@ -167,6 +167,8 @@ public:
     void savePrefs();
     void addRecent(const std::string& path);
     void applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& preset);
+    /// MaterialX dosyasının malzemeleri kütüphaneye ("MaterialX" kategorisi); seçili parça varsa ilki ona.
+    void importMaterialXFile(const std::string& path);
     void applyEnvironment(const EnvAsset& env);
     void applyEnvironmentNow(const EnvAsset& env);
     void applyStudio(const StudioPreset& studio);
@@ -199,6 +201,7 @@ public:
     void confirmDiscard(std::function<void()> action);
     void openModelDialog();
     void openHdrDialog();
+    void openMaterialXDialog();
     void exportViewport();
     void saveMaterialToLibrary(const std::string& name);
     void copyMaterial();

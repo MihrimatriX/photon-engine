@@ -58,7 +58,9 @@ std::optional<Image> alphaImageFromRGBA8(const uint8_t* rgba, int w, int h);
 std::optional<Image> loadOpacityImage(const std::string& path);
 
 /// Save scene-linear radiance as OpenEXR (half float RGB, ZIP compression).
-bool saveImageEXR(const Image& img, const std::string& path);
+/// EXR sıkıştırması: ZIP en küçük dosya, PIZ ~4 kat hızlı yazılır ve boyutu yakındır (önbellek dokuları).
+enum class ExrCompression { Zip, Piz };
+bool saveImageEXR(const Image& img, const std::string& path, ExrCompression compression = ExrCompression::Zip);
 
 /// Çok katmanlı EXR'nin bir katmanı (render geçişi). Kanallar "<ad>.<son ek>" adını alır:
 /// ör. "DiffDir.R", "Normal.X", "Depth.Z" (Nuke, Fusion, After Effects ve Blender'ın beklediği).

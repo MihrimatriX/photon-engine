@@ -52,6 +52,7 @@ add_executable(photon_tests
     test_realtime_v2.cpp
     test_golden_reference.cpp
     test_usd_import.cpp
+    test_materialx.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 
@@ -62,6 +63,11 @@ target_link_libraries(photon_tests PRIVATE
 )
 if(WIN32)
     target_link_libraries(photon_tests PRIVATE ws2_32) # canlı bağlantı soketleri
+endif()
+
+if(PHOTON_MATERIALX_FOUND)
+    target_compile_definitions(photon_tests PRIVATE
+        PHOTON_MTLX_SOURCE_LIBRARIES="${CMAKE_SOURCE_DIR}/third_party/materialx/libraries")
 endif()
 
 # Set include directory so tests can find core/math/vec.h etc.

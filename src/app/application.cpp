@@ -311,8 +311,9 @@ void Application::onDrop(const std::vector<std::string>& paths) {
     for (const auto& p : paths) m_pendingDrops.push_back(p);
 }
 
-// Dışarıdan bırakılan dosyalar türüne göre yönlendirilir: model → içe aktar,
-// HDR/EXR → ortam, .photon → proje, resim → seçili malzemenin taban rengi dokusu.
+// Dışarıdan bırakılan dosyalar türüne göre yönlendirilir: model → içe aktar, .mtlx → malzeme
+// kütüphanesi (+ seçili parça), HDR/EXR → ortam, .photon → proje, resim → seçili malzemenin taban
+// rengi dokusu.
 void Application::processDrops() {
     if (m_pendingDrops.empty()) return;
     std::vector<std::string> drops;
@@ -335,6 +336,8 @@ void Application::processDrops() {
         const fs::path fp = pathFromUtf8(p);
         if (isSupportedModelFile(p)) {
             continue;
+        } else if (isSupportedMaterialFile(p)) {
+            importMaterialXFile(p);
         } else if (hasExt(fp, {".hdr", ".exr"})) {
             EnvAsset a;
             a.id = pathToUtf8(fp.stem());

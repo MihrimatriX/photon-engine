@@ -42,6 +42,7 @@ struct MaterialPreset {
     std::string albedoMap;  ///< Mutlak yol (JSON'da assets/textures'a göreli)
     std::string normalMap;
     std::string roughnessMap;
+    std::string metalnessMap; ///< B kanalı (glTF kuralı); gri dokuda hepsi aynı
     std::string opacityMap;  ///< Maske: alfa ya da gri (yaprak, file, etiket)
     float opacity = 1.0f;    ///< Doku varsa onunla çarpılır
     bool boxMapping = false; ///< UV yerine kutu (triplanar) eşleme
@@ -92,6 +93,8 @@ public:
     const std::vector<MaterialPreset>& presets() const { return m_presets; }
     const MaterialPreset* findById(const std::string& id) const;
     void add(MaterialPreset p) { m_presets.push_back(std::move(p)); }
+    /// Aynı id'li preset varsa yerine koyar (yeniden içe aktarılan dosya), yoksa ekler.
+    void addOrReplace(MaterialPreset p);
     std::vector<std::string> categories() const;
     std::vector<const MaterialPreset*> byCategory(const std::string& cat) const;
 

@@ -1,4 +1,5 @@
-# src/io/CMakeLists.txt — photon_io: model dosyası yükleyicileri (OBJ, glTF, FBX, Alembic, USD).
+# src/io/CMakeLists.txt — photon_io: model dosyası yükleyicileri (OBJ, glTF, FBX, Alembic, USD,
+# MaterialX).
 # Dış dosya biçimlerini motorun TriangleMesh + Material türlerine çevirir. tinyobjloader ve
 # cgltf tek başlıklı (single-header) kütüphanelerdir; uygulamaları yalnız bu hedefte derlenir.
 add_library(photon_io STATIC
@@ -6,6 +7,7 @@ add_library(photon_io STATIC
     gltf_loader.cpp
     imported_model.cpp
     fbx_loader.cpp
+    mtlx_graph.cpp
 )
 
 target_link_libraries(photon_io PUBLIC
@@ -36,6 +38,15 @@ if(PHOTON_USD_FOUND)
     target_sources(photon_io PRIVATE usd_loader.cpp)
     target_link_libraries(photon_io PRIVATE usd_m)
     target_compile_definitions(photon_io PUBLIC PHOTON_HAS_USD=1)
+    if(PHOTON_MATERIALX_FOUND)
+        target_sources(photon_io PRIVATE mtlx_library.cpp)
+        target_link_libraries(photon_io PRIVATE MaterialXFormat MaterialXCore)
+        target_compile_definitions(photon_io PUBLIC PHOTON_HAS_MATERIALX=1)
+        # Geliştirme derlemesi ve testler için kaynak ağacındaki standart kütüphane (paketlenmiş
+        # uygulamada usd/usdMtlx/resources/libraries kullanılır).
+        target_compile_definitions(photon_io PRIVATE
+            PHOTON_MTLX_SOURCE_LIBRARIES="${CMAKE_SOURCE_DIR}/third_party/materialx/libraries")
+    endif()
     if(MSVC)
         # USD başlıkları /W4'te çok sayıda uyarı verir; dosya düzeyinde kapatılır (başlıklar SYSTEM).
         set_source_files_properties(usd_loader.cpp PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4305;/wd4267;/wd4100;/wd4127")

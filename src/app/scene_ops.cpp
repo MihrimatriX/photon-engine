@@ -639,6 +639,49 @@ void Application::applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& pr
     setStatus(preset.name + " → " + node->name + (count > 1 ? " (" + std::to_string(count) + " parça)" : ""));
 }
 
+// MaterialX: düğüm grafikleri pişirilir (gürültü, büyük dokular), arka planda okunur.
+void Application::importMaterialXFile(const std::string& path) {
+    SceneNode* sel = selectedNode();
+    const uint64_t target = sel ? sel->uid : 0;
+    runAsync("MaterialX okunuyor: " + ui::fileName(path), [this, path, target]() -> std::function<void()> {
+        std::string err;
+        std::vector<std::string> warnings;
+        std::vector<NamedMaterial> mats = importMaterialFile(path, &err, &warnings);
+        return [this, path, target, err, warnings, mats] {
+            if (mats.empty()) {
+                setStatus(err.empty() ? "Dosyada malzeme yok: " + ui::fileName(path) : err, true);
+                return;
+            }
+            const std::string stem = pathToUtf8(pathFromUtf8(path).stem());
+            std::string firstId;
+            for (const NamedMaterial& m : mats) {
+                MaterialPreset p = MaterialLibrary::presetFromMaterial(*m.material, m.name);
+                p.id = "mtlx:" + stem + "/" + m.name;
+                p.category = "MaterialX";
+                m_s.thumbs.requestMaterial("mat:" + p.id, p);
+                if (firstId.empty()) firstId = p.id;
+                m_s.materials.addOrReplace(std::move(p));
+            }
+            std::string msg = std::to_string(mats.size()) + " MaterialX malzemesi kütüphanede (" + ui::fileName(path) + ")";
+            const MaterialPreset* first = m_s.materials.findById(firstId);
+            if (target && first && m_s.graph.findByUid(target)) {
+                applyMaterialPreset(target, *first);
+                msg = first->name + " → " + m_s.graph.findByUid(target)->name + "  ·  " + msg;
+            } else {
+                m_s.leftTab = 0;
+            }
+            for (const auto& w : warnings) msg += "  ·  " + w;
+            setStatus(msg, !warnings.empty());
+        };
+    });
+}
+
+void Application::openMaterialXDialog() {
+    std::string path;
+    FileDialogFilter f[] = {{"MaterialX malzemesi", "*.mtlx"}, {"Tüm dosyalar", "*.*"}};
+    if (showFileDialog(path, FileDialogMode::Open, "MaterialX malzemesi aç", f, 2)) importMaterialXFile(path);
+}
+
 // HDRI dosyası önce arka planda önbelleğe yüklenir; sahne ancak sonra derlenir
 // (aksi hâlde büyük bir HDR'nin okunması UI'yi bir saniye dondururdu).
 void Application::applyEnvironment(const EnvAsset& env) {

@@ -74,6 +74,31 @@ bool isSupportedModelFile(const std::string& path) {
            (isUsdExtension(e) && usdAvailable()) || isDccNativeFile(path);
 }
 
+bool materialFileImportAvailable() {
+#ifdef PHOTON_HAS_USD
+    return UsdLoader::materialXAvailable();
+#else
+    return false;
+#endif
+}
+
+bool isSupportedMaterialFile(const std::string& path) {
+    return materialFileImportAvailable() && lowerExtension(path) == ".mtlx";
+}
+
+std::vector<NamedMaterial> importMaterialFile(const std::string& path, std::string* error,
+                                              std::vector<std::string>* warnings) {
+    std::vector<NamedMaterial> out;
+#ifdef PHOTON_HAS_USD
+    for (UsdLoader::NamedMaterial& m : UsdLoader::loadMaterials(path, error, warnings))
+        out.push_back({std::move(m.name), std::move(m.material)});
+#else
+    (void)warnings;
+    if (error) *error = "Bu derlemede MaterialX desteği yok: " + path;
+#endif
+    return out;
+}
+
 std::string supportedModelPatterns() {
     std::string p = "*.fbx;*.obj;*.gltf;*.glb";
     if (usdAvailable()) p += ";*.usd;*.usda;*.usdc;*.usdz";

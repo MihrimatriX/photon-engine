@@ -66,6 +66,8 @@ Copy-Item (Join-Path $repo 'third_party\oidn\LICENSE.txt') "$out\lisanslar\oidn.
 Copy-Item (Join-Path $repo 'third_party\embree\LICENSE.txt') "$out\lisanslar\embree.txt"
 if ($hasUsd) {
     Copy-Item (Join-Path $repo 'third_party\usd\LICENSE.txt') "$out\lisanslar\openusd.txt"
+    $mtlxLicense = Join-Path $repo 'third_party\materialx\LICENSE'
+    if (Test-Path $mtlxLicense) { Copy-Item $mtlxLicense "$out\lisanslar\materialx.txt" }
     Copy-Item (Join-Path $repo 'third_party\tbb\LICENSE.txt') "$out\lisanslar\onetbb.txt"
 }
 # Her bileşen: vcpkg'nin copyright dosyası ya da FetchContent kaynağındaki LICENSE.

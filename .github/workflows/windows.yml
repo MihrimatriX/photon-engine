@@ -39,13 +39,14 @@ jobs:
 
       # OpenUSD kaynaktan derlenir (ilk sefer ~30 dk); betik değişmedikçe önbellekten gelir. Önbellek
       # derlemeden hemen sonra kaydedilir: sonraki adımlar (testler) başarısız olsa da yeniden derlenmez.
-      - name: OpenUSD ve oneTBB önbelleği
+      - name: OpenUSD, oneTBB ve MaterialX önbelleği
         id: usd-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             third_party/usd
             third_party/tbb
+            third_party/materialx
           key: openusd-${{ runner.os }}-${{ hashFiles('scripts/build_usd.ps1') }}
 
       - name: OIDN ve Embree (resmi Windows paketleri)
@@ -79,17 +80,19 @@ jobs:
           path: |
             third_party/usd
             third_party/tbb
+            third_party/materialx
           key: openusd-${{ runner.os }}-${{ hashFiles('scripts/build_usd.ps1') }}
 
       - name: Yapılandır
         shell: pwsh
         run: |
-          cmake --preset fetch-release
+          cmake --preset fetch-release | Tee-Object -Variable cfg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # USD bulunamazsa içe aktarma sessizce kapanırdı; CI'da bulunması şart.
+          # USD ya da MaterialX bulunamazsa içe aktarma sessizce kapanırdı; CI'da bulunmaları şart.
           if (-not (Select-String -Path build/fetch-release/CMakeCache.txt -Pattern '^pxr_DIR:PATH=.*third_party/usd' -Quiet)) {
             throw 'OpenUSD bulunamadı'
           }
+          if (-not ($cfg -match 'MaterialX: found')) { throw 'MaterialX bulunamadı' }
 
       - name: Derle
         shell: pwsh

@@ -22,6 +22,7 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | Intel Open Image Denoise | 2.5.1, resmi Windows paketi (`scripts/fetch_deps.ps1` → `third_party/oidn`) | Apache-2.0 (oneTBB: Apache-2.0) | dinamik (`OpenImageDenoise*.dll`, `tbb12.dll`) |
 | OpenUSD (Pixar) | `v26.11.1`, kaynaktan (`scripts/build_usd.ps1` / `build_usd.sh` → `third_party/usd`); monolitik, Python, Hydra, araçlar kapalı | Tomorrow Open Source Technology License 1.0 (Apache-2.0 tabanlı, ticari kullanım serbest; Pixar adı/markası kullanılmaz). Gömülü: double-conversion (BSD-3), pegtl (MIT), Ryu (Apache-2.0 / Boost) | dinamik (`usd_ms.dll` + `usd/`, `plugin/usd/` eklenti tanımları), `PHOTON_ENABLE_USD` |
 | oneTBB | `2023.1.0`, resmi paket, SHA-256 sabitli (`build_usd.*` → `third_party/tbb`); OIDN'nin `tbb12.dll`'iyle aynı sürüm | Apache-2.0 | dinamik (`tbb12.dll`); OpenUSD ona karşı derlenir |
+| MaterialX (ASWF) | `v1.39.5`, kaynaktan (`scripts/build_usd.ps1` / `build_usd.sh` → `third_party/materialx`); yalnız Core + Format (+ USD'nin istediği GenShader), üreteçler, görüntüleyici, Python kapalı | Apache-2.0 | statik: USD'nin `usdMtlx` eklentisi `usd_ms` içinde (sembol dışa vermez), motorun kendi kopyası `photon_io` içinde; standart kütüphane (`libraries/*.mtlx`) `usd/usdMtlx/resources/libraries` altında dağıtılır |
 
 ## Varlıklar (assets/)
 
@@ -33,6 +34,12 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | Dokular: wood_table_001, leather_red_03, fabric_pattern_07, metal_plate, rubber_tiles (1k; renk, normal GL, pürüzlülük) | Poly Haven | CC0 |
 | Örnek modeller (`assets/models`) | `scripts/gen_sample_models.py` ile depoda üretildi | CC0 |
 | IES profilleri (`assets/ies`) | `scripts/gen_ies_profiles.py` ile depoda üretildi (prosedürel) | CC0 |
+
+## Uyarlanan kod (C++'a çevrildi)
+
+| Ne | Kaynak | Lisans | Nerede |
+| --- | --- | --- | --- |
+| MaterialX gürültüleri (Perlin 2B, hücre, Worley, fraktal) ve HSV dönüşümleri | MaterialX `libraries/stdlib/genglsl/lib/mx_noise.glsl`, `mx_hsv.glsl` (v1.39.5); onlar da Open Shading Language `oslnoise.h` / `opcolor.cpp`'den (Copyright (c) 2009-2010 Sony Pictures Imageworks Inc., et al.) | Apache-2.0; OSL kökeni BSD-3-Clause | `src/io/mtlx_graph.cpp` |
 
 ## Yalnız formül / veri olarak kullanılanlar (kod alınmadı)
 

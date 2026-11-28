@@ -223,6 +223,18 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   dispersiyonu, ince duvar (+ film).
 - Parametreler `MaterialPreset` ile taşınır; preset dosyaları ve proje dosyası aynı JSON anahtarlarını
   kullanır (`presetAdvancedToJson/FromJson`), küçük resim önbelleği `presetSignature` ile anahtarlanır.
+- **MaterialX düğüm grafikleri** (`io/mtlx_graph.*`, `io/mtlx_library.*`): malzeme girişine bağlı ağ
+  doğrudan "dosya + UV dönüşümü" değilse küçük bir IR'ye kurulur. Düğümler MaterialX standart
+  kütüphanesinin "temel" (genglsl'de kaynak kodlu) düğümleridir; alt grafikle tanımlı olanlar
+  (place2d, tiledimage, colorcorrect, switch, ...) kütüphanenin kendi `nodegraph`'ından açılır, sabit
+  koşullu dallar kurulurken katlanır. Grafik sabite ya da doğrusal EXR dokuya pişirilir: tüm görüntüler
+  ortak bir afin UV zinciri kullanıyorsa doku uzayında (kaynak çözünürlüğü, döşeme malzemenin UV'sine
+  geçer), değilse ağ UV'sinde. Konum/normal isteyen düğümler pişirilmez (uyarı adı verir). `.mtlx`
+  dosyaları USD'nin usdMtlx eklentisiyle UsdShade'e çevrilip aynı yoldan okunur.
+  Pişmiş doku önbelleğe grafiğin yapısal özetiyle girer (`Graph::hash`; görüntü anahtarı dosya +
+  renk uzayı + değişiklik zamanı): yeniden açılışta yalnız plan ve 128² ortalama hesaplanır.
+- `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili
+  süreç önbelleği; görüntüler yüklendikten sonra değişmez).
 
 ## 5c. Ortam ve gök (lights/)
 

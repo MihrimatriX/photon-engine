@@ -109,6 +109,14 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   dönüşümü). UsdLux ışıkları (fiziksel birimlerle), **DomeLight HDRI ortamı** ve kameralar (alan
   derinliği dahil). Dikdörtgen, disk, küre ve silindir (tüp) ışıkları motorda birebir aynı şekil ve
   tek yüzlülükle gelir (yalnız ShapingAPI'li küre ışığı yarıçapsız spot olur).
+- **MaterialX (.mtlx)** (MaterialX 1.39, USD'nin usdMtlx eklentisiyle): `.mtlx` dosyasını pencereye
+  bırakın ya da Dosya → MaterialX malzemesi aç; malzemeler Kütüphane → Malzeme → **MaterialX**
+  kategorisine eklenir, seçili parça varsa ilki ona uygulanır. USD sahnesindeki `@x.mtlx@` başvuruları da
+  okunur. Düğüm grafikleri (renk düzeltme, karışım, matematik, rampa, dama, Perlin / hücre / Worley /
+  fraktal gürültü, place2d, tiledimage, ...) MaterialX standart kütüphanesinin kendi tanımıyla açılıp
+  dokuya pişirilir: yalnız UV dönüşümü olan ağlar kaynak dokunun çözünürlüğünde (döşeme malzemeye
+  geçer), diğerleri 4K'ya kadar. Konum/normal isteyen 3B düğümler (noise3d, position, triplanar) henüz
+  pişirilmez; uyarı düğümün adını verir ve sabit değer kullanılır.
 - **Alembic (.abc)** (Houdini, Maya, Marvelous Designer, Blender, C4D önbellekleri): Xform hiyerarşisi,
   PolyMesh ve SubD, yüz kümeleri malzeme parçası olur, seçilen kare okunur; birim yazan uygulamadan tahmin edilir.
 - OBJ, glTF / GLB. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi;
@@ -164,7 +172,7 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1
 $env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
 . .\scripts\devshell.ps1
 
-# 3) İsteğe bağlı, bir kez: OpenUSD'yi kaynaktan derle (~30 dk) — third_party/usd, third_party/tbb
+# 3) İsteğe bağlı, bir kez: OpenUSD + MaterialX'i kaynaktan derle (~30 dk) — third_party/usd, tbb, materialx
 powershell -ExecutionPolicy Bypass -File scripts\build_usd.ps1
 
 # 4) Yapılandır, derle, test et
@@ -184,7 +192,7 @@ isteğe bağlıdır (yoksa motorun kendi BVH'si ve basit bulanıklık kullanıl�
 sudo apt install build-essential cmake ninja-build libgl-dev libx11-dev libxrandr-dev \
                  libxinerama-dev libxcursor-dev libxi-dev
 bash scripts/fetch_deps.sh   # isteğe bağlı: Embree 4 + OIDN 2 (Linux paketleri)
-bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD + oneTBB (~15 dk, bir kez)
+bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD + oneTBB + MaterialX (~15 dk, bir kez)
 cmake --preset fetch-release -DGLFW_BUILD_WAYLAND=OFF
 cmake --build --preset fetch-release
 ctest --preset fetch-release
@@ -238,7 +246,7 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 | `PHOTON_ENABLE_OIDN` | `ON` | `third_party/oidn` bulunursa gürültü giderme |
 | `PHOTON_ENABLE_SIMD` | `ON` | AVX2/FMA |
 | `PHOTON_ENABLE_ALEMBIC` | `ON` | `.abc` içe aktarma (kurulu Alembic ya da 1.8.12 kaynaktan; CMake ≥ 3.29) |
-| `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
+| `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma; USD MaterialX desteğiyle derlendiyse `.mtlx` ve düğüm grafikleri de (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
 | `PHOTON_ENABLE_ASAN` | `OFF` | AddressSanitizer |
 
 ---
@@ -249,6 +257,7 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    yukarı ekseni onaylayın. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
+   MaterialX (`.mtlx`) dosyası bırakılırsa malzemeleri kütüphaneye eklenir, seçili parçaya ilki uygulanır.
 3. **Kütüphane → Ortam / Stüdyo** ile aydınlatmayı değiştirin. Ortamı **Özellikler → Ortam**'dan döndürün.
 4. Parçayı tıklayıp **W / E / R** ile taşıyın, döndürün, ölçekleyin (Ctrl+tık ile birden çok nesne;
    Ctrl basılıyken adımlı). Sahne panelinde sürükleyerek gruplara taşıyın, **Ctrl+G** ile gruplayın,
@@ -275,7 +284,7 @@ src/
 ├── camera/        perspektif, ince mercek (alan derinliği), ortografik
 ├── samplers/      bağımsız, tabakalı, Owen-Sobol
 ├── integrators/   yol izleyici (ortamlar, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
-├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; ortak içe aktarma katmanı (kaynak, sarma, dokular)
+├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
 ├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, proje dosyası, geri al
 ├── ui/            tema + fontlar, ortak widget'lar, orbit kamera, dosya diyaloğu

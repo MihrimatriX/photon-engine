@@ -13,9 +13,15 @@
 #include "materials/fresnel.h"
 #include "core/image/image_io.h"
 #include "core/math/frame.h"
+#include "core/platform/path.h"
 #include "core/math/utils.h"
 #include "core/sampling/sampling.h"
+#include <cctype>
 #include <cmath>
+#include <filesystem>
+#include <iterator>
+#include <mutex>
+#include <unordered_map>
 
 namespace photon {
 
@@ -461,8 +467,17 @@ void resolveFlake(const Vec3f& point, float size, float density, float rough, Di
 
 } // namespace
 
-std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureEncoding encoding) {
-    if (path.empty()) return nullptr;
+namespace {
+
+std::shared_ptr<Image> readMapFile(const std::string& path, TextureEncoding encoding) {
+    // Uzantıya göre doğru okuyucu önce (diğerleri başarısızlıkta hata yazdırır); uzantı yanlışsa sırayla.
+    std::string ext = path.size() >= 4 ? path.substr(path.size() - 4) : std::string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".exr") {
+        if (auto exr = loadImageEXR(path)) return std::make_shared<Image>(std::move(*exr));
+    } else if (ext == ".hdr") {
+        if (auto hdr = loadImageHDR(path)) return std::make_shared<Image>(std::move(*hdr));
+    }
     if (auto ldr = loadImageLDR(path, encoding)) {
         return std::make_shared<Image>(std::move(*ldr));
     }
@@ -473,6 +488,40 @@ std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureE
         return std::make_shared<Image>(std::move(*exr));
     }
     return nullptr;
+}
+
+} // namespace
+
+// Aynı dosyayı kullanan malzemeler görüntüyü paylaşır (yükleme bir kez, bellek bir kez). Görüntü
+// yüklendikten sonra değişmez; önbellek zayıf işaretçi tutar, son malzeme gidince bellek boşalır.
+// Anahtarda değişiklik zamanı ve boyut var: dosya değişince yeniden okunur.
+std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureEncoding encoding) {
+    if (path.empty()) return nullptr;
+    static std::mutex mutex;
+    static std::unordered_map<std::string, std::weak_ptr<Image>> cache;
+    std::error_code ec;
+    const std::filesystem::path file = pathFromUtf8(path);
+    const auto mtime = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec) return readMapFile(path, encoding); // dosya değil (ya da okunamıyor): önbelleksiz
+    const std::string key = path + "|" + std::to_string(static_cast<int>(encoding)) + "|" +
+                            std::to_string(static_cast<long long>(mtime)) + "|" + std::to_string(size);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (auto it = cache.find(key); it != cache.end()) {
+            if (auto img = it->second.lock()) return img;
+            cache.erase(it);
+        }
+    }
+    std::shared_ptr<Image> img = readMapFile(path, encoding);
+    if (!img) return nullptr;
+    std::lock_guard<std::mutex> lock(mutex);
+    std::weak_ptr<Image>& slot = cache[key];
+    if (auto other = slot.lock()) return other; // başka iş parçacığı aynı anda yükledi
+    slot = img;
+    if (cache.size() > 4096) // süresi dolmuş girişleri ara sıra temizle
+        for (auto it = cache.begin(); it != cache.end();) it = it->second.expired() ? cache.erase(it) : std::next(it);
+    return img;
 }
 
 void DisneyMaterial::setAlbedoMap(const std::string& p) {

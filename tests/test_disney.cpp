@@ -5,11 +5,14 @@
 #include "samplers/independent_sampler.h"
 #include "materials/disney.h"
 #include "core/image/image.h"
+#include "core/image/image_io.h"
 #include "core/math/constants.h"
 #include "core/random/rng.h"
 #include "geometry/surface_interaction.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 
 using namespace photon;
 
@@ -267,4 +270,45 @@ TEST(DisneyMaterial, SpecularWeightScalesGrazingReflection) {
         ASSERT_GT(a, 0.0f);
         EXPECT_NEAR(b / a, 0.5f, 1e-3f) << "cos_o=" << co;
     }
+}
+
+// Aynı dosyayı kullanan malzemeler görüntüyü paylaşır; dosya değişince yeniden okunur.
+TEST(DisneyMaterial, MaterialsShareLoadedTextureFiles) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "photon_disney_tex_share";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path file = dir / "albedo.png";
+    auto filled = [](int n, float v) {
+        Image im(n, n);
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) im.setPixel(x, y, Color3f(v));
+        return im;
+    };
+    const Image img = filled(2, 0.25f);
+    ASSERT_TRUE(saveImagePNG(img, file.string(), ToneMapOperator::Linear, 0.0f, false));
+
+    const DisneyMaterial proto(Color3f(0.5f), 0.0f, 0.5f, 0.5f);
+    DisneyMaterial a = proto, b = proto;
+    a.setAlbedoMap(file.string());
+    b.setAlbedoMap(file.string());
+    ASSERT_NE(a.albedoImage(), nullptr);
+    EXPECT_EQ(a.albedoImage().get(), b.albedoImage().get());
+
+    // Renk (sRGB) ve veri (doğrusal) okuması ayrı görüntüdür.
+    DisneyMaterial c = proto;
+    c.setRoughnessMap(file.string());
+    EXPECT_NE(c.roughnessImage().get(), a.albedoImage().get());
+
+    // Dosya değişti: yeni malzeme yeni içeriği görür, eskisi kendi görüntüsünü korur.
+    const Image other = filled(4, 1.0f);
+    ASSERT_TRUE(saveImagePNG(other, file.string(), ToneMapOperator::Linear, 0.0f, false));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2));
+    DisneyMaterial d = proto;
+    d.setAlbedoMap(file.string());
+    ASSERT_NE(d.albedoImage(), nullptr);
+    EXPECT_EQ(d.albedoImage()->width(), 4);
+    EXPECT_EQ(a.albedoImage()->width(), 2);
+    fs::remove_all(dir, ec);
 }

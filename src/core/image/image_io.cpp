@@ -131,7 +131,7 @@ bool saveRGBA8PNG(const uint8_t* rgba, int w, int h, const std::string& path, bo
     return stbi_write_png(path.c_str(), w, h, 4, flipped.data(), static_cast<int>(row)) != 0;
 }
 
-bool saveImageEXR(const Image& img, const std::string& path) {
+bool saveImageEXR(const Image& img, const std::string& path, ExrCompression compression) {
     const int w = img.width();
     const int h = img.height();
     if (w <= 0 || h <= 0) return false;
@@ -187,7 +187,7 @@ bool saveImageEXR(const Image& img, const std::string& path) {
     int storedTypes[3] = {TINYEXR_PIXELTYPE_HALF, TINYEXR_PIXELTYPE_HALF, TINYEXR_PIXELTYPE_HALF};
     header.pixel_types = pixelTypes;
     header.requested_pixel_types = storedTypes;
-    header.compression_type = TINYEXR_COMPRESSIONTYPE_ZIP;
+    header.compression_type = compression == ExrCompression::Piz ? TINYEXR_COMPRESSIONTYPE_PIZ : TINYEXR_COMPRESSIONTYPE_ZIP;
 
     const char* err = nullptr;
     int ret = SaveEXRImageToFile(&exrImage, &header, path.c_str(), &err);
