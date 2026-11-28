@@ -1136,7 +1136,8 @@ void readCamera(const json& j, OrbitCamera& c) {
 ProjectData Application::currentProjectData() const {
     ProjectData d;
     d.camera = cameraJson(m_s.camera);
-    d.render = {{"toneMap", static_cast<int>(m_s.settings.tmo)}, {"exposure", m_s.settings.exposure},
+    d.render = {{"toneMap", static_cast<int>(m_s.settings.tmo)}, {"ocio", ocioViewToJson(m_s.settings.ocio)},
+                {"exposure", m_s.settings.exposure},
                 {"maxBounces", m_s.settings.maxBounces}, {"denoise", m_s.denoise},
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
@@ -1268,7 +1269,8 @@ bool Application::openProject(const std::string& path, bool recovery) {
     try {
     readCamera(d.camera, m_s.camera);
     m_s.settings.tmo = static_cast<ToneMapOperator>(
-        std::clamp(d.render.value("toneMap", static_cast<int>(m_s.settings.tmo)), 0, static_cast<int>(ToneMapOperator::Linear)));
+        std::clamp(d.render.value("toneMap", static_cast<int>(m_s.settings.tmo)), 0, kToneMapOperatorMax));
+    m_s.settings.ocio = ocioViewFromJson(d.render.value("ocio", json::object()));
     m_s.settings.exposure = d.render.value("exposure", m_s.settings.exposure);
     m_s.settings.maxBounces = d.render.value("maxBounces", m_s.settings.maxBounces);
     m_s.imager = imagerFromJson(d.render.value("imager", json::object()));

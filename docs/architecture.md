@@ -137,7 +137,7 @@ testli bir modüldedir (`scene/realtime_scene.*`, `tests/test_realtime_scene.cpp
 | Gölgeler | 2×2 derinlik atlası (4096²), en güçlü 4 ışık | `shadowProjection`: sahne kutusu + kutunun zemine düşen gölge izi kapsanır. PCSS: 16 örnekli engelleyici araması + 32 örnekli Vogel diski; kadraj kenarında söner. Camlar ayrı atlasta, gölgeleri kısmidir (%55). |
 | Temas gölgesi | en üst düzey nesnelerin (grup ise bir alt düzey) zemin izleri | eliptik Gauss; ekran uzayı AO'nun titreşimsiz karşılığı. |
 | Malzeme | `MaterialLibrary::presetFromMaterial` + `DisneyMaterial::*Image()` | Taban rengi, metal, pürüzlülük, specular (F0 = 0.08·s), vernik, emisyon; albedo (sRGB doku), ORM kanalları (G pürüzlülük, B metal), normal (türevlerden kotanjant çerçevesi), kutu eşleme. |
-| Ton eşleme | `buildToneLut`: viewport'un operatörü 64³ LUT (log2 shaper) | Shader'da eğri yeniden yazılmaz; sapma ≤ ~4/255. Beyaz dengesi `whiteBalanceMatrix` ile aynı. |
+| Ton eşleme | `buildToneLut`: viewport'un operatörü 64³ LUT (log2 shaper) | Shader'da eğri yeniden yazılmaz; sapma ≤ ~4/255. Beyaz dengesi `whiteBalanceMatrix` ile aynı. ACES 2.0 / OCIO görünümü `toneMap`'in hızlı yolundan pişer; görünüm değişince (`ocioViewGeneration`) yeniden. |
 
 Çizim sırası (`RasterView::renderRealtime`): gölge atlası → cam derinlik atlası → arka plan (ortam ya
 da düz renk) → opak yüzeyler → zemin (gölge yakalayıcıda yalnız alfa karartması) → cam (arkadan öne;
@@ -262,6 +262,45 @@ alfa gölgenin opaklığıdır.
 
 Uyarlamalı örnekleme `Film::relativeError` (sqrt(var/n) / (ortalama + 0.01)) ile karar verir: son
 render'da piksel başına her 8 örnekte, ilerlemeli pass'lerde 3×3 komşulukla.
+
+### 7a. Renk yönetimi (core/color/color_management.*, OpenColorIO 2.6)
+
+`PHOTON_HAS_OCIO` tanımlıysa (third_party/ocio bulunduysa) iki ton eşleme seçeneği OCIO'dan gelir:
+
+| Operatör | Yapılandırma | Ekran → görünüm |
+|---|---|---|
+| `ACES2` | yerleşik, sabit sürüm: `ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6` | `sRGB - Display` → `ACES 2.0 - SDR 100 nits (Rec.709)` |
+| `Ocio` | `RenderSettings::ocio` (`OcioView`: config, display, view, look); config boşsa `$OCIO`, o da yoksa yerleşik | kullanıcının seçtiği; boş alan yapılandırmanın varsayılanı |
+
+Kaynak renk uzayı her yapılandırmada aranan çalışma uzayıdır (`lin_rec709` ve eşdeğer adları, yoksa
+`Config::IdentifyBuiltinColorSpace`). İşlemci `LegacyViewingPipeline` ile kurulur (look geçersiz
+kılma), `getOptimizedCPUProcessor(F32)`.
+
+İki yol:
+- **Hızlı (piksel başına):** OCIO'dan pişirilmiş 97³ 3B LUT, log2 eksen (2⁻¹⁴ … 4096), dört yüzlü
+  aradeğerleme (`color_detail::displayViewFast`). Viewport, küçük resimler ve gerçek zamanlı modun
+  64³ LUT'u bunu kullanır. Ortalama sapma ~0.07/255; çok doygun mavide en çok ~12/255 (ACES 2'nin
+  gamut sıkıştırması keskin).
+- **Birebir (satır):** `toneMapRow` → `displayViewExact`, OCIO'nun kendisi (~0.5 µs/piksel). PNG/JPEG
+  kayıtları bununla, satırlara bölünmüş `std::thread`'lerle (paylaşılan havuzun içinden çağrılabildiği
+  için havuz kullanılmaz).
+
+`setOcioView` süreç geneli görünümü kurar; çözülemezse hata metni döner ve `Ocio` operatörü ACES 2'ye
+düşer. Her değişiklik `ocioViewGeneration`'ı artırır; render denetleyicisi ve viewport LUT'u buna bakıp
+yeniden üretir. OCIO yoksa iki seçenek ACES 1 eğrisine düşer, arayüzde gizlenir.
+
+**Doku renk uzayları.** `classifyColorSpace` adı (OCIO, MaterialX ya da USD adı: `srgb_texture`,
+`acescg`/`lin_ap1`, `lin_displayp3`, `adobergb`, `ACES2065-1`, `raw`, ...) yerleşik yapılandırmanın
+takma adlarıyla çözer: sRGB Rec.709 motorun kendi sRGB çözücüsünde, doğrusal Rec.709 ve veri
+dönüşümsüz, diğerleri `colorSpaceToWorking` (önbellekli OCIO işlemcisi) ile çevrilir. USD
+yükleyicide kaynak: özelliğin `colorSpace` meta verisi, yoksa en güçlü katmanın
+`customLayerData["colorSpace"]`'i (usdMtlx MaterialX belgesinin `colorspace`'ini oraya yazar). Renk
+sabitleri (`color3f` girişler) de aynı dönüşümden geçer; çevrilen dokular önbellek anahtarına
+`|ocio:<ad>` ekler.
+
+**Sınırlar:** çalışma uzayı doğrusal Rec.709 (ACEScg render uzayı yok); sRGB dışı ekranlar için PNG'ye
+cICP/ICC etiketi yazılmaz; UsdLux ışık renkleri çevrilmez; OCIO yapılandırma dosyası projeye
+paketlenmez (yol olduğu gibi saklanır).
 
 ## 8. Uygulama dosyaları (src/app)
 

@@ -5,6 +5,7 @@
 /// @file render_settings.h
 /// @brief Global render configuration structure for PhotonEngine.
 
+#include "core/color/color_management.h"
 #include "core/image/pixel_filter.h"
 #include "core/image/tone_mapping.h"
 
@@ -26,6 +27,7 @@ struct RenderSettings {
 
     ToneMapOperator tmo = ToneMapOperator::PBRNeutral; ///< Ton eşleme operatörü
     float exposure = 0.0f;             ///< Exposure value (EV stops)
+    OcioView ocio;                     ///< tmo == Ocio iken yapılandırma/ekran/görünüm/look
 
     bool adaptiveSampling = false;     ///< Temizlenen pikseller erken durur (gürültü eşiği)
     float noiseThreshold = 0.02f;      ///< Uyarlamalı: göreli standart hata hedefi (0.01 çok temiz)

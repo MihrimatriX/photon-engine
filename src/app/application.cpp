@@ -491,6 +491,7 @@ void Application::frame(float dt) {
 
     // Kamera ve ekran ayarlarını render thread'ine ilet (değişmediyse etkisiz).
     m_s.viewport.setCamera(cameraParams(), true);
+    if (m_s.settings.tmo == ToneMapOperator::Ocio) setOcioView(m_s.settings.ocio); // değişmediyse etkisiz
     m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.exposure);
     m_s.viewport.setImager(m_s.imager);
     m_s.viewport.setSettings(m_s.settings);
@@ -649,6 +650,7 @@ int Application::run() {
         m_s.compositionGuide = 3;
     }
     else if (ui == "image") m_s.rightTab = 5;
+    else if (ui == "ocio") { m_s.rightTab = 5; m_s.settings.tmo = ToneMapOperator::Ocio; } // OCIO görünüm paneli
     else if (ui.rfind("import:", 0) == 0) {
         // İçe aktarma penceresi, bir modelin viewport'a bırakılmış hâli (imleç ortada).
         const Vec3f dropPoint(0.6f, 0.0f, 0.4f);

@@ -186,6 +186,12 @@ fiziği kullanır. İş arka plan thread'inde yapılır, sonuçlar diske (kullan
 önbellek klasörü) yazılır: ikinci açılışta anında yüklenir. OpenGL dokuları
 yalnız UI thread'inde (uploadReady) oluşturulur.
 
+### `src/app/ui_command_palette.cpp`
+
+ui_command_palette.cpp — Stüdyo Komut Paleti (Ctrl+K): Türkçe bulanık arama ile
+40+ anında eylem (cihaz değiştirme, GPU modu, görüntü modu, şekil/ışık ekleme,
+Path Guiding, Motion Blur, kamera açıları, dosya ve düzen işlemleri).
+
 ### `src/app/ui_common.cpp`
 
 ui_common.cpp — Panel başlığı, küçük resim kartı ve TRS ayrıştırma/birleştirme.
@@ -262,9 +268,8 @@ kartı, kütüphaneden sürükle-bırak hedefi.
 ### `src/camera/camera.h`
 
 camera.h — Soyut kamera arayüzü: ekran koordinatı (u, v) → dünya uzayında birincil ışın.
-Renderer her piksel örneği için raster (x+jitter, y+jitter) noktasını [0,1]² ekran
-koordinatına çevirir (y ters çevrilir: raster üst-sol, ekran alt-sol köken) ve buraya verir.
-Somut kameralar: iğne deliği (perspective), ince mercek (thin lens), ortografik.
+Hareket bulanıklığı (Motion Blur) için enstantane sonu pozu (setShutterEnd) ve GPU/ışın konisi
+(Ray Cone) parametre tanımları (describeGpu, pixelConeSpread, pixelConeWidth) de buradadır.
 
 ### `src/camera/orthographic_camera.cpp`
 
@@ -301,6 +306,28 @@ thin_lens_camera.h — İnce mercek yaklaşımıyla alan derinliği (DoF) olan p
 apertureRadius = mercek açıklığının yarıçapı (büyüdükçe bulanıklık artar),
 focusDistance = keskin görünen düzlemin kameraya uzaklığı.
 
+### `src/core/color/color_management.cpp`
+
+color_management.cpp — OCIO görünümleri, 3B LUT ve doku renk uzayı dönüşümü.
+
+### `src/core/color/color_management.h`
+
+color_management.h — OpenColorIO (OCIO) ile renk yönetimi: ACES 2 görünüm dönüşümü, stüdyo
+yapılandırmalarından ekran/görünüm/look seçimi ve dokuların renk uzaylarının çalışma uzayına
+çevrilmesi.
+
+Motor doğrusal Rec.709 (sRGB ana renkleri, D65) ile render eder. Ekrana giden yol iki türlüdür:
+  - Yerleşik eğriler (AgX, PBR Nötr, Filmic, ...): tone_mapping.cpp, OCIO gerekmez.
+  - OCIO görünümleri: ToneMapOperator::ACES2 (OCIO'nun yerleşik ACES 2.1 yapılandırması, sRGB
+    ekran, "ACES 2.0 - SDR 100 nits (Rec.709)") ve ToneMapOperator::Ocio (kullanıcının seçtiği
+    yapılandırma + ekran + görünüm + look; setOcioView).
+Viewport ve küçük resimler piksel başına hızlı yolu (OCIO'dan pişirilmiş 97³ 3B LUT, log2 biçimli
+eksen, dört yüzlü aradeğerleme) kullanır; dosyaya kayıt OCIO'nun kendisini (displayViewExact):
+ACES 2'nin gamut sıkıştırması çok doygun renklerde LUT'la birebir yakalanamaz.
+
+OCIO bu derlemede yoksa (PHOTON_HAS_OCIO tanımsız) OCIO görünümleri yaklaşık ACES eğrisine döner
+ve doku renk uzayı dönüşümü yapılmaz (çağıranın sRGB/doğrusal sezgisi kalır).
+
 ### `src/core/color/spectral.cpp`
 
 spectral.cpp — CIE renk eşleme fonksiyonları, normalize RGB ağırlıkları ve dalga boyu örnekleme.
@@ -336,6 +363,17 @@ transfer.h — sRGB aktarım fonksiyonları (encode/decode) ve 8-bit nicemleme +
 Renderer doğrusal ışıkla çalışır; 8-bit dosyalar ve ekran ise algısal olarak düzgün
 (gamma benzeri) kodlama bekler. Bu iki dünya arasındaki köprü burasıdır.
 
+### `src/core/image/cryptomatte.cpp`
+
+cryptomatte.cpp — Psyop Cryptomatte 1.2.0: MurmurHash3-32, güvenli float32 dönüşümü,
+kapsama sıralı rank çözümleyici ve JSON manifest üreticisi.
+
+### `src/core/image/cryptomatte.h`
+
+cryptomatte.h — Psyop Cryptomatte 1.2.0: MurmurHash3-32 → IEEE-754 float32 kimlik karması,
+piksel başına kapsama sıralı (ID, coverage) birikimi ve OpenEXR manifest üstverisi.
+Nuke, Blender, Fusion ve After Effects ile birebir uyumlu nesne/malzeme maskeleri üretir.
+
 ### `src/core/image/film.cpp`
 
 film.cpp — Film uygulaması: örnek ekleme (geçersizleri reddederek) ve ortalama çözümleme.
@@ -348,13 +386,17 @@ yani Monte Carlo tahmincisinin ortalaması. resolve() bu ortalamayı Image'a çe
 
 ### `src/core/image/image.cpp`
 
-image.cpp — Image sınıfının uygulaması; en önemli kısmı sarmalayan (wrap) bilineer örnekleme.
+image.cpp — Image uygulaması: Float32 ve 8-bit kompakt LUT depolama, bilineer/trilineer
+sarmalı (wrap) örnekleme ve doğrusal ışıkta 2×2 mipmap piramidi.
 
 ### `src/core/image/image.h`
 
-image.h — Düz float RGB görüntü: dokular, ortam (HDR) haritaları, çözülmüş render ve AOV'ler.
-Bellek düzeni satır-öncelikli ve iç içe (interleaved) RGB: indeks = (y·w + x)·3.
-Örnek birikimi burada değil, Film'de yapılır; Image yalnızca son/ham piksel değerlerini tutar.
+image.h — RGB görüntü: dokular, ortam (HDR) haritaları, çözülmüş render ve AOV'ler.
+İki depolama biçimi desteklenir:
+  - Float32: tam 96-bit float RGB (HDRI, EXR, çözülmüş film, AOV).
+  - U8Srgb / U8Linear: 24-bit 8-bit RGB + 256 girişli LUT (~4× RAM tasarrufu; LDR dokular).
+İsteğe bağlı mipmap piramidi (buildMipmaps / sampleMip) ışın konisi LOD için doğrusal
+ışıkta 2×2 kutu süzgeciyle kurulur.
 
 ### `src/core/image/image_io.cpp`
 
@@ -462,6 +504,16 @@ basitleşir. Kesişim noktasında Frame kurulur; yön world→local→BSDF→wor
 mat.h — 4×4 matris (Mat4f): afin dönüşümler (öteleme/döndürme/ölçek), lookAt ve izdüşüm.
 Transform sınıfı bu matrisi ve tersini birlikte saklar; noktalar/vektörler/normaller
 sahne ↔ nesne uzayı arasında bu matrislerle taşınır.
+
+### `src/core/math/quat.cpp`
+
+quat.cpp — Kuaterniyon SLERP ve TRS ayrıştırma/birleştirme uygulaması.
+
+### `src/core/math/quat.h`
+
+quat.h — Birim kuaterniyon (Quatf), SLERP, TRS ayrıştırma/birleştirme ve hareket bulanıklığı
+(Motion Blur) için dönüşüm enterpolasyonu. Hem photon_geometry (MeshInstance) hem
+photon_scene (TransformTrack) tarafından kullanılır.
 
 ### `src/core/math/ray.h`
 
@@ -609,7 +661,8 @@ uygulanır (gerçek bir gürültü giderici değildir; arayüz bunu açıkça s�
 
 ### `src/engine/embree_accel.cpp`
 
-embree_accel.cpp — Sahne şekillerini Embree geometrilerine çevirme ve ışın sorguları.
+embree_accel.cpp — Sahne şekillerini Embree 4 geometrilerine çevirme (BLAS/TLAS instancing,
+ışın görünürlük maskesi, çok adımlı nesne hareket bulanıklığı) ve ışın sorguları.
 
 ### `src/engine/embree_accel.h`
 
@@ -635,9 +688,28 @@ Sürücü kitaplığı (Windows: nvcuda.dll, Linux: libcuda.so.1) çalışma zam
 derleme CUDA Toolkit'e bağlı değildir ve sürücüsü olmayan makinede boş liste döner.
 Yalnız bilgi toplanır (ad, bellek, hesaplama yeteneği); hiçbir çekirdek çalıştırılmaz.
 
+### `src/engine/gpu_types.h`
+
+gpu_types.h — CPU ↔ Vulkan Compute / RT / Wavefront shader std430/std140 ortak veri düzeni.
+
+Tüm yapılar 16 bayt (vec4) hizalıdır; pathtracer.comp ve wf_pathtracer.comp ile birebir
+aynı bayt düzenini paylaşır. static_assert'ler her yapının beklenen boyutunu derlemede doğrular.
+
+### `src/engine/hybrid_device.cpp`
+
+hybrid_device.cpp — Eşzamanlı Vulkan GPU + CPU Hibrit render sürücüsü.
+
+### `src/engine/hybrid_device.h`
+
+hybrid_device.h — Eşzamanlı Hibrit GPU + CPU render cihazı.
+
+Bir örnek partisini [firstSample, firstSample + gpuCount) ve [firstSample + gpuCount, firstSample + count)
+ayrık dilimlerine bölerek Vulkan GPU ile CPU'yu aynı anda çalıştırır; dinamik EMA hız
+oranıyla iş yükünü otomatik dengeler ve Film / AovFilms / RenderPassFilms sonuçlarını birleştirir.
+
 ### `src/engine/render_device.cpp`
 
-render_device.cpp — CPU cihazı ve cihaz listesi / seçimi.
+render_device.cpp — CPU, Vulkan GPU (Compute/RT/Wavefront) ve Hibrit cihaz kaydı ve seçimi.
 
 ### `src/engine/render_device.h`
 
@@ -710,7 +782,7 @@ Partiler `cancel` bayrağıyla satır düzeyinde durdurulabilir.
 
 ### `src/engine/scene.cpp`
 
-scene.cpp — Render sahnesine şekil/ışık ekleme ve BVH üzerinden kesişim sorguları.
+scene.cpp — Render sahnesine şekil/ışık ekleme, ışık bağlama/gruplama tabloları ve kesişim sorguları.
 
 ### `src/engine/scene.h`
 
@@ -721,6 +793,44 @@ Düzenlenebilir sahne ağacı (SceneGraph) her değişiklikte bu yapıya derleni
 Render thread'i yalnız bu nesneyi okur. Scene, referans verdiği malzemeleri
 shared_ptr ile tutar; böylece UI bir malzemeyi silse bile render sürerken
 bellek serbest kalmaz.
+
+### `src/engine/shaders/pathtracer_rt_spv.h`
+
+Otomatik üretildi (scripts/compile_shaders.sh) — elle düzenlemeyin.
+
+### `src/engine/shaders/pathtracer_spv.h`
+
+Otomatik üretildi (scripts/compile_shaders.sh) — elle düzenlemeyin.
+
+### `src/engine/shaders/pathtracer_wf_spv.h`
+
+Otomatik üretildi (scripts/compile_shaders.sh) — elle düzenlemeyin.
+
+### `src/engine/vulkan_abi.h`
+
+vulkan_abi.h — Sıfır Vulkan SDK bağımlılığıyla Khronos Vulkan 1.0/1.1/1.2 + Donanım RT
+(VK_KHR_buffer_device_address, VK_KHR_acceleration_structure, VK_KHR_ray_query) ABI
+tanımları ve dinamik çalışma zamanı yükleyicisi (dlopen / LoadLibraryExA).
+
+Derleme zamanında Vulkan SDK veya vulkan.h gerekmez; Windows (vulkan-1.dll) ve Linux
+(libvulkan.so.1) üzerinde sürücü varsa yüklenir, yoksa zarifçe boş cihaz listesi döner.
+
+### `src/engine/vulkan_device.cpp`
+
+vulkan_device.cpp — Sıfır SDK dinamik Vulkan yükleyici + Vulkan 1.1 Compute / VK_KHR_ray_query
+Donanım RT / 4 aşamalı Wavefront GPU yol izleyici arka ucu.
+
+### `src/engine/vulkan_device.h`
+
+vulkan_device.h — Evrensel Vulkan 1.1 Compute + VK_KHR_ray_query Donanım RT + Wavefront GPU arka ucu.
+
+Sıfır Vulkan SDK bağımlılığıyla çalışır (vulkan_abi.h üzerinden dinamik libvulkan.so.1 / vulkan-1.dll).
+  * Donanım RT (VK_KHR_ray_query + VK_KHR_acceleration_structure + VK_KHR_buffer_device_address):
+    TriangleMesh başına önbellekli BLAS + tek TLAS (görünürlük maskeli) + ikincil BVH2 (küre/hareket).
+  * Vulkan 1.1 Compute yedek yolu: tüm GPU'larda (GTX 1080 Pascal dahil) SAH BVH2 Megakernel.
+  * 4 aşamalı Wavefront yürütme: wf_gen → wf_intersect (RT/BVH2) → wf_shade → wf_shadow.
+  * Artımlı güncelleme (F3.8): Materials → yalnız m_matBuf; Lights → yalnız m_lightBuf/m_linkBuf;
+    Transforms → önbellekli BLAS'lar korunarak yalnız TLAS yeniden kurulur.
 
 ### `src/geometry/bvh.cpp`
 
@@ -762,6 +872,15 @@ ve dışarıda (Embree) bulunan isabet için yüzey verisinin doldurulması.
 
 mesh.h — Üçgen ağı (TriangleMesh): köşe konumları, normaller, UV'ler ve indeks tamponu.
 BVH ve Embree tek tek üçgenlere (index) erişir; yığında ayrı Triangle nesnesi tutulmaz.
+
+### `src/geometry/mesh_instance.cpp`
+
+mesh_instance.cpp — MeshInstance kesişim, dünya uzayı normal/teğet/pError dönüşümü ve hareket sınırları.
+
+### `src/geometry/mesh_instance.h`
+
+mesh_instance.h — Paylaşılan TriangleMesh üzerinde yerel→dünya dönüşümü taşıyan örnek
+(BLAS/TLAS instancing) ve opsiyonel enstantane sonu pozuyla nesne hareket bulanıklığı.
 
 ### `src/geometry/ray_spawn.h`
 
@@ -812,6 +931,22 @@ bunu kullanır; mesh üçgenleri de isabet sonrası yüzey verisi için geçici 
 integrator.h — Integrator arayüzü: bir kamera ışını boyunca gelen radyansı tahmin eder.
 Render denklemi L_o = L_e + ∫ f · L_i · |cos θ| dω'yı Monte Carlo ile çözen sınıflar
 (ör. PathTracer) bunu uygular. Renderer her piksel örneği için Li()'yi çağırıp ortalar.
+
+### `src/integrators/path_guiding.cpp`
+
+path_guiding.cpp — SD-Tree Path Guiding (Müller vd. 2017) uygulaması.
+
+### `src/integrators/path_guiding.h`
+
+path_guiding.h — SD-Tree Path Guiding (Müller vd. 2017, "Practical Path Guiding for Efficient
+Light-Transport Simulation").
+
+Sahne hacmini uyarlamalı uzaysal ikili ağaçla (STree / kD-tree) böler; her uzaysal yaprak
+[0,1]² silindirik eş-alan küre izdüşümü üzerinde bir yönlü dörtlü ağaç (DTree) taşır.
+Eğitim geçişlerinde iş parçacığı güvenli atomik radyans biriktirilir; refine() ardından
+yüksek enerjili bölgeler bölünür ve örnekleme ağacı (sampling) BSDF ile 1-örnekli MIS
+karışımında (0.5·p_bsdf + 0.5·p_guide) kullanılır. Böylece kostikler ve dar deliklerden
+gelen dolaylı ışıkta varyans belirgin biçimde düşer ve tahminci %100 yansız kalır.
 
 ### `src/integrators/path_tracer.cpp`
 
@@ -884,6 +1019,50 @@ YEREL uzayındadır (dünya uzayına gömülmez). Aynı mesh'i kullanan düğüm
 aynı TriangleMesh'i paylaşır. meshes[i]'nin sırası dosyadaki kararlı gezinme sırasıdır; proje
 dosyası parçaları bu sırayla (sourceIndex) eşler.
 
+### `src/io/mtlx_graph.cpp`
+
+mtlx_graph.cpp — MaterialX düğüm grafiği IR'si: değerlendirme, pişirme ve MaterialX gürültüleri.
+
+Gürültü fonksiyonları MaterialX'in mx_noise.glsl dosyasının (Apache-2.0) C++ karşılığıdır; o dosya
+Open Shading Language'in oslnoise.h'sinden uyarlanmıştır (Copyright (c) 2009-2010 Sony Pictures
+Imageworks Inc., et al., BSD-3). Aynı tamsayı karması ve gradyanlarla birebir aynı değerleri verir.
+HSV dönüşümleri mx_hsv.glsl'den (yine OSL opcolor.cpp kökenli).
+
+### `src/io/mtlx_graph.h`
+
+mtlx_graph.h — MaterialX düğüm grafiklerini değerlendiren küçük ara gösterim (IR) ve "pişirme".
+
+MaterialX bir malzemenin girişlerini (taban rengi, pürüzlülük, ...) düğüm grafiğiyle hesaplar: doku,
+renk düzeltme, karışım, gürültü, rampa. Motorun malzemesi sabit ya da doku alır. Bu modül grafiği
+doku uzayında değerlendirip sonucu ya sabite (grafik UV'ye bağlı değilse) ya da bir dokuya çevirir.
+Doku CPU'da ve GPU'da aynı şekilde kullanılır.
+
+Düğümler MaterialX standart kütüphanesinin "temel" düğümleridir (genglsl'de kaynak kodla yazılmış
+olanlar: add, mix, image, noise2d, ...). Standart kütüphanede alt grafikle tanımlı düğümler
+(place2d, tiledimage, colorcorrect, hsvadjust, checkerboard, range, ...) mtlx_library.* tarafından
+bu temel düğümlere açılır; böylece anlamları MaterialX'in kendi tanımıyla birebir aynıdır.
+
+Sınırlar: yalnız 2B (UV) grafikler. Konum, normal, zaman gibi geometri girdisi isteyen düğümler
+(noise3d, position, ...) pişirilemez; çağıran malzemenin varsayılanına döner ve uyarır.
+
+### `src/io/mtlx_library.cpp`
+
+mtlx_library.cpp — MaterialX standart kütüphanesini okur ve alt grafikli düğümleri temel düğümlere açar.
+
+### `src/io/mtlx_library.h`
+
+mtlx_library.h — MaterialX standart kütüphanesi (nodedef'ler ve alt grafik tanımları).
+
+Düğüm grafiğindeki her düğüm bir nodedef'tir (ör. ND_multiply_color3FA). Kütüphane iki şey söyler:
+  * girişlerin türü ve varsayılan değeri (yazılmamış girişler için),
+  * düğümün nasıl tanımlandığı: kaynak kodlu "temel" düğüm mü (mtlx_graph.h buildPrimitive), yoksa
+    başka düğümlerden kurulmuş bir alt grafik mi (place2d, tiledimage, colorcorrect, hsvadjust, ...).
+Alt grafikli düğümler burada temel düğümlere açılır; böylece anlamları MaterialX'in kendi
+tanımıyla aynıdır ve elle yazılmış bir eşdeğere gerek kalmaz.
+
+MaterialX kitaplığı (MaterialXCore + MaterialXFormat) yalnız bu dosyanın .cpp'sinde kullanılır;
+başlık MaterialX türü içermez.
+
 ### `src/io/obj_loader.cpp`
 
 obj_loader.cpp — tinyobjloader üzerine güvenli OBJ okuyucu.
@@ -897,13 +1076,40 @@ obj_loader.h — Wavefront OBJ (+ MTL) model yükleyicisinin arayüzü.
 Her OBJ şekli malzeme kimliğine göre ayrı TriangleMesh'lere bölünür; MTL'deki Kd
 (dağınık renk) Lambertian malzemeye dönüşür. Sahne katmanındaki içe aktarma bunu çağırır.
 
+### `src/io/usd_loader.cpp`
+
+usd_loader.cpp — OpenUSD sahnesi → ImportedModel. Yalnız PHOTON_HAS_USD ile derlenir; yoksa
+model_import.cpp "desteklenmiyor" der.
+
+Uzay kuralları: USD satır vektörü kullanır (p' = p·M, öteleme son satırda); motor sütun vektörü.
+Sahne birimi ve yukarı ekseni yalnız kök düğümün dönüşümüne konur, hiyerarşideki dönüşümler
+dosyadaki birimde kalır. Kameralar, ışıklar ve ortam ise "kökün ebeveyni" uzayında (metre,
+Y yukarı) verilir; model_import.cpp onları grubun yerel uzayına taşır.
+
+### `src/io/usd_loader.h`
+
+usd_loader.h — OpenUSD (.usd, .usda, .usdc, .usdz) yükleyicisi; Pixar OpenUSD (TOST-1.0,
+Apache-2.0 tabanlı) üzerine.
+
+Sahne, USD'nin kendi birleştirmesinden (katmanlar, referanslar, yükler, varyantlar) geçmiş
+haliyle okunur. Xform hiyerarşisi ve adlar korunur; birim (metersPerUnit) ve yukarı eksen
+(upAxis) kök dönüşümüne konur, sahne metreye ve Y-yukarıya döner. Mesh'ler (çokgen, delikli
+yüz, GeomSubset malzeme dilimleri, yüz-köşe normal ve UV), basit şekiller (küre, küp, silindir,
+koni, kapsül, düzlem), yerel örnekleme (instancing, prototipler mesh paylaşır) ve PointInstancer
+okunur. Malzemeler: UsdPreviewSurface ve MaterialX düğüm kimlikli OpenPBR / Standard Surface /
+glTF PBR (sabitler, doku düğümleri, UV dönüşümü) birleşik Principled'a çevrilir; doğrudan doku
+olmayan ağlar (renk düzeltme, karışım, gürültü, ...) MaterialX standart kütüphanesiyle pişirilir
+(io/mtlx_graph.h). .mtlx dosyaları ve başvuruları USD'nin usdMtlx eklentisiyle okunur. UsdLux ışıkları
+(Rect, Disk, Sphere, Cylinder, Distant, Dome) ve UsdGeomCamera kameraları da gelir.
+
 ### `src/lights/area_light.cpp`
 
 area_light.cpp — Dikdörtgen ve üçgen alan ışıklarının örneklenmesi, pdf'i ve sınırları.
 
 ### `src/lights/area_light.h`
 
-area_light.h — Alan ışıkları: dikdörtgen (AreaLight) ve yayıcı üçgen (TriangleLight).
+area_light.h — Alan ışıkları: dikdörtgen (AreaLight) ve yayıcı üçgen (TriangleLight). Disk, küre ve
+silindir ışıkları shape_lights.h içinde.
 Delta ışıkların aksine yüzeyleri vardır: ışınlar onlara çarpabilir, yumuşak gölge verirler.
 Yüzeyde düzgün (uniform) alan örneklemesi yapılır, pdf katı açıya çevrilir. pdfLi aynı pdf'i
 verir ki BSDF örneklemesi ışığa çarptığında MIS ağırlığı hesaplanabilsin.
@@ -1252,6 +1458,25 @@ kopyalanabilir tanımları (LightDesc, EnvironmentDesc) düzenler. Her sahne
 derlemesinde tanımlardan yeni, değişmez render nesneleri üretilir. Böylece
 geri al, proje kaydetme ve render thread'i güvenliği kendiliğinden çözülür.
 
+### `src/scene/ltc_lut.cpp`
+
+ltc_lut.cpp — Heitz 2016 GGX LTC1/LTC2 64×64 tablo üretici ve analitik dikdörtgen alan
+ışığı integratörü (ufuk kırpma + Baum 1989 vektör form faktörü).
+
+### `src/scene/ltc_lut.h`
+
+ltc_lut.h — Heitz 2016 Linearly Transformed Cosines (LTC) 64×64 GGX tabloları ve
+analitik dikdörtgen alan ışığı değerlendiricisi (Gerçek Zamanlı Viewport v2).
+
+LTC1 (64×64 RGBA32F): M⁻¹ matrisinin normalize 4 katsayısı (a, b, c, d):
+    M⁻¹ = [ a  0  b ]
+          [ 0  c  0 ]
+          [ d  0  1 ]
+LTC2 (64×64 RGBA32F): yönlü albedo ve Fresnel ayrımı (norm, fresnel, 0, 1):
+    specular ≈ (F0 * norm + (1 - F0) * fresnel) * ltcIntegrate(M⁻¹)
+Tablo koordinatları (Heitz 2016):
+    u = roughness ∈ [0, 1],  v = sqrt(1 - cosTheta) ∈ [0, 1].
+
 ### `src/scene/material_library.cpp`
 
 material_library.cpp — Preset JSON okuma/yazma ve preset → Material dönüşümü.
@@ -1281,13 +1506,13 @@ indeksler sınır içinde, konumlar sonlu.
 
 ### `src/scene/model_import.cpp`
 
-model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx) ve Alembic yükleyicilerini
-sahne ağacına bağlar.
+model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic ve OpenUSD
+yükleyicilerini sahne ağacına bağlar.
 
 ### `src/scene/model_import.h`
 
-model_import.h — Model dosyasını (OBJ, glTF, FBX, Alembic) sahne ağacına bir grup düğümü
-olarak yükleme.
+model_import.h — Model dosyasını (OBJ, glTF, FBX, Alembic, OpenUSD) sahne ağacına bir grup
+düğümü olarak yükleme.
 
 ### `src/scene/package.cpp`
 
@@ -1402,6 +1627,15 @@ scene_node.h — Sahne ağacının tek bir düğümü (grup, mesh ya da küre).
 Her düğümün hiç tekrar kullanılmayan bir kimliği (uid) vardır: seçim, geri al
 ve viewport'ta tıklayarak seçme bu kimlikle çalışır; ham işaretçiler silinen
 düğümlerde sarkık (dangling) kalacağı için saklanmaz.
+
+### `src/scene/transform_animation.cpp`
+
+transform_animation.cpp — TransformTrack anahtar kare değerlendirmesi (Catmull-Rom + SLERP).
+
+### `src/scene/transform_animation.h`
+
+transform_animation.h — Nesne dönüşüm anahtar kareleri (TransformTrack) ve hareket bulanıklığı.
+Kuaterniyon SLERP ve TRS ayrıştırma core/math/quat.h içindedir.
 
 ### `src/scene/undo_stack.h`
 

@@ -27,12 +27,14 @@
 #include "core/color/transfer.h"
 #include "core/platform/path.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 namespace photon {
@@ -52,6 +54,38 @@ bool imageDimsOk(int w, int h) {
     return w > 0 && h > 0 && w <= kMaxImageDim && h <= kMaxImageDim;
 }
 
+/// Kaydedilecek görüntünün ekran değerleri (rgb sıralı, [0, 1]). OCIO operatörlerinde toneMapRow
+/// OCIO'nun kendisini kullanır (piksel başına ~0.5 µs): satırlar ayrı iş parçacıklarına dağıtılır.
+/// Ortak havuz değil: kayıt bir havuz işinin içinden çağrılabilir. @p alpha verilirse renk ona bölünür
+/// (önceden çarpılmış → düz alfa).
+std::vector<float> displayValues(const Image& img, const Image* alpha, ToneMapOperator tmo, float exposureEV) {
+    const int w = img.width(), h = img.height();
+    std::vector<float> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+    std::atomic<int> next{0};
+    auto work = [&] {
+        for (int y; (y = next.fetch_add(1)) < h;) {
+            float* row = out.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 3;
+            for (int x = 0; x < w; ++x) {
+                Color3f c = img.getPixel(x, y);
+                if (alpha) {
+                    const float a = std::clamp(alpha->getPixel(x, y).r, 0.0f, 1.0f);
+                    c = a > 1e-4f ? c / a : Color3f::black();
+                }
+                row[x * 3] = c.r;
+                row[x * 3 + 1] = c.g;
+                row[x * 3 + 2] = c.b;
+            }
+            toneMapRow(row, static_cast<size_t>(w), tmo, exposureEV);
+        }
+    };
+    const unsigned threads = isOcioToneMap(tmo) ? std::clamp(std::thread::hardware_concurrency(), 1u, 32u) : 1u;
+    std::vector<std::thread> pool;
+    for (unsigned t = 1; t < threads && static_cast<int>(t) < h; ++t) pool.emplace_back(work);
+    work();
+    for (std::thread& t : pool) t.join();
+    return out;
+}
+
 } // namespace
 
 
@@ -64,14 +98,14 @@ bool saveImagePNG(const Image& img, const std::string& path, ToneMapOperator tmo
     const int h = img.height();
     if (w <= 0 || h <= 0) return false;
 
+    const std::vector<float> display = displayValues(img, nullptr, tmo, exposureEV);
     std::vector<uint8_t> ldrData(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            const Color3f display = toneMap(img.getPixel(x, y), tmo, exposureEV);
             const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
             for (int c = 0; c < 3; ++c) {
                 const float d = dither ? tpdfDither(x, y, c) : 0.0f;
-                ldrData[idx + static_cast<size_t>(c)] = quantizeUnorm8(display[c], d);
+                ldrData[idx + static_cast<size_t>(c)] = quantizeUnorm8(display[idx + static_cast<size_t>(c)], d);
             }
         }
     }
@@ -89,16 +123,15 @@ bool saveImagePNGAlpha(const Image& img, const Image& alpha, const std::string& 
     const int w = img.width();
     const int h = img.height();
     if (w <= 0 || h <= 0 || alpha.width() != w || alpha.height() != h) return false;
+    const std::vector<float> display = displayValues(img, &alpha, tmo, exposureEV);
     std::vector<uint8_t> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             const float a = std::clamp(alpha.getPixel(x, y).r, 0.0f, 1.0f);
-            const Color3f straight = a > 1e-4f ? img.getPixel(x, y) / a : Color3f::black();
-            const Color3f display = toneMap(straight, tmo, exposureEV);
-            const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+            const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
             for (int c = 0; c < 3; ++c)
-                rgba[idx + static_cast<size_t>(c)] = quantizeUnorm8(display[c], tpdfDither(x, y, c));
-            rgba[idx + 3] = quantizeUnorm8(a);
+                rgba[p * 4 + static_cast<size_t>(c)] = quantizeUnorm8(display[p * 3 + static_cast<size_t>(c)], tpdfDither(x, y, c));
+            rgba[p * 4 + 3] = quantizeUnorm8(a);
         }
     }
     return stbi_write_png(path.c_str(), w, h, 4, rgba.data(), w * 4) != 0;
@@ -109,13 +142,13 @@ bool saveImageJPG(const Image& img, const std::string& path, ToneMapOperator tmo
     const int w = img.width();
     const int h = img.height();
     if (w <= 0 || h <= 0) return false;
+    const std::vector<float> display = displayValues(img, nullptr, tmo, exposureEV);
     std::vector<uint8_t> rgb(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            const Color3f display = toneMap(img.getPixel(x, y), tmo, exposureEV);
             const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
             for (int c = 0; c < 3; ++c)
-                rgb[idx + static_cast<size_t>(c)] = quantizeUnorm8(display[c], tpdfDither(x, y, c));
+                rgb[idx + static_cast<size_t>(c)] = quantizeUnorm8(display[idx + static_cast<size_t>(c)], tpdfDither(x, y, c));
         }
     }
     return stbi_write_jpg(path.c_str(), w, h, 3, rgb.data(), std::clamp(quality, 1, 100)) != 0;

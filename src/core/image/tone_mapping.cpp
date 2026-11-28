@@ -1,8 +1,10 @@
 // tone_mapping.cpp — Ton eşleme eğrilerinin uygulaması.
 #include "core/image/tone_mapping.h"
+#include "core/color/color_management.h"
 #include "core/color/transfer.h"
-#include <cmath>
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 
 namespace photon {
 
@@ -10,13 +12,44 @@ const char* toneMapName(ToneMapOperator op) {
     switch (op) {
         case ToneMapOperator::Reinhard: return "Reinhard";
         case ToneMapOperator::ReinhardExtended: return "Reinhard (beyaz noktalı)";
-        case ToneMapOperator::ACES: return "ACES Filmic";
+        case ToneMapOperator::ACES: return "ACES 1 (yaklaşık)";
         case ToneMapOperator::Filmic: return "Hable Filmic";
         case ToneMapOperator::AgX: return "AgX";
         case ToneMapOperator::PBRNeutral: return "PBR Nötr (ürün)";
         case ToneMapOperator::Linear: return "Doğrusal";
+        case ToneMapOperator::ACES2: return "ACES 2.0";
+        case ToneMapOperator::Ocio: return "OCIO görünümü";
     }
     return "?";
+}
+
+const char* toneMapId(ToneMapOperator op) {
+    switch (op) {
+        case ToneMapOperator::Reinhard: return "reinhard";
+        case ToneMapOperator::ReinhardExtended: return "reinhard-ext";
+        case ToneMapOperator::ACES: return "aces1";
+        case ToneMapOperator::Filmic: return "filmic";
+        case ToneMapOperator::AgX: return "agx";
+        case ToneMapOperator::PBRNeutral: return "pbr-neutral";
+        case ToneMapOperator::Linear: return "linear";
+        case ToneMapOperator::ACES2: return "aces2";
+        case ToneMapOperator::Ocio: return "ocio";
+    }
+    return "?";
+}
+
+bool toneMapFromId(const std::string& id, ToneMapOperator& op) {
+    std::string l = id;
+    for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (l == "aces") l = "aces2"; // en yeni standart
+    for (int i = 0; i <= kToneMapOperatorMax; ++i) {
+        const auto o = static_cast<ToneMapOperator>(i);
+        if (l == toneMapId(o)) {
+            op = o;
+            return true;
+        }
+    }
+    return false;
 }
 
 Color3f toneMapReinhard(const Color3f& hdr) {
@@ -134,11 +167,23 @@ Color3f toneMapExposure(const Color3f& hdr, float exposureEV) {
     return hdr * scale;
 }
 
-Color3f toneMapLinear(const Color3f& hdr, ToneMapOperator op, float exposureEV) {
-    Color3f exposed = toneMapExposure(hdr, exposureEV);
+namespace {
+
+Color3f exposedSane(const Color3f& hdr, float exposureEV) {
+    const Color3f exposed = toneMapExposure(hdr, exposureEV);
     // NaN her karşılaştırmada false döner; max(0, NaN) tarzı kırpma yetmez.
     auto sane = [](float v) { return finiteFloat(v) && v > 0.0f ? v : 0.0f; };
-    exposed = Color3f(sane(exposed.r), sane(exposed.g), sane(exposed.b));
+    return Color3f(sane(exposed.r), sane(exposed.g), sane(exposed.b));
+}
+
+} // namespace
+
+Color3f toneMapLinear(const Color3f& hdr, ToneMapOperator op, float exposureEV) {
+    const Color3f exposed = exposedSane(hdr, exposureEV);
+    if (isOcioToneMap(op)) {
+        const Color3f d = color_detail::displayViewFast(op, exposed);
+        return Color3f(srgbDecode(d.r), srgbDecode(d.g), srgbDecode(d.b));
+    }
     Color3f ldr;
     switch (op) {
         case ToneMapOperator::Reinhard: ldr = toneMapReinhard(exposed); break;
@@ -148,13 +193,35 @@ Color3f toneMapLinear(const Color3f& hdr, ToneMapOperator op, float exposureEV) 
         case ToneMapOperator::AgX: ldr = toneMapAgX(exposed); break;
         case ToneMapOperator::PBRNeutral: ldr = toneMapPBRNeutral(exposed); break;
         case ToneMapOperator::Linear: ldr = exposed; break;
+        case ToneMapOperator::ACES2:
+        case ToneMapOperator::Ocio: break; // yukarıda
     }
     return ldr.clamp(0.0f, 1.0f);
 }
 
 Color3f toneMap(const Color3f& hdr, ToneMapOperator op, float exposureEV) {
+    if (isOcioToneMap(op)) return color_detail::displayViewFast(op, exposedSane(hdr, exposureEV));
     const Color3f lin = toneMapLinear(hdr, op, exposureEV);
     return Color3f(srgbEncode(lin.r), srgbEncode(lin.g), srgbEncode(lin.b));
+}
+
+void toneMapRow(float* rgb, size_t count, ToneMapOperator op, float exposureEV) {
+    if (!isOcioToneMap(op)) {
+        for (size_t i = 0; i < count; ++i) {
+            const Color3f d = toneMap(Color3f(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]), op, exposureEV);
+            rgb[i * 3] = d.r;
+            rgb[i * 3 + 1] = d.g;
+            rgb[i * 3 + 2] = d.b;
+        }
+        return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const Color3f e = exposedSane(Color3f(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]), exposureEV);
+        rgb[i * 3] = e.r;
+        rgb[i * 3 + 1] = e.g;
+        rgb[i * 3 + 2] = e.b;
+    }
+    color_detail::displayViewExact(op, rgb, count);
 }
 
 } // namespace photon

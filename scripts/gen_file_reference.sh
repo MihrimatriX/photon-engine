@@ -14,7 +14,7 @@ out=docs/file-reference.md
     echo
     echo "### \`$f\`"
     echo
-    tr -d '\r' < "$f" | awk '/^\/\//{ sub(/^\/\/ ?/, ""); print; next } { exit }'
+    awk '{ sub(/\r$/, "") } /^\/\//{ sub(/^\/\/ ?/, ""); print; next } { exit }' "$f"
   done
 } > "$out"
 echo "$out: $(grep -c '^### ' "$out") dosya"

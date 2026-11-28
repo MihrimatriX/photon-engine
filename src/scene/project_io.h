@@ -9,6 +9,7 @@
 #include "scene/scene_graph.h"
 #include "scene/document.h"
 #include "scene/camera_animation.h"
+#include "core/color/color_management.h"
 #include <nlohmann/json.hpp>
 #include <functional>
 #include <string>
@@ -43,6 +44,10 @@ bool saveProject(const std::string& path, const SceneGraph& graph, const Project
 /// Projeyi oku; @p graph temizlenip yeniden kurulur.
 bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data,
                  std::string* error = nullptr);
+
+/// render.ocio ↔ OcioView ("config", "display", "view", "look"; boş alanlar yazılmaz).
+nlohmann::json ocioViewToJson(const OcioView& view);
+OcioView ocioViewFromJson(const nlohmann::json& j);
 
 /// Bellekteki JSON metninden yükle (testler için). @p baseDir göreli yolların kökü.
 bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneGraph& graph,

@@ -7,6 +7,7 @@
 // Y yukarı) verilir; model_import.cpp onları grubun yerel uzayına taşır.
 #include "io/usd_loader.h"
 
+#include "core/color/color_management.h"
 #include "core/image/image_io.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
@@ -31,10 +32,13 @@
 #include <pxr/usd/ar/resolvedPath.h>
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/sdf/listOp.h>
 #include <pxr/usd/sdf/primSpec.h>
+#include <pxr/usd/sdf/propertySpec.h>
 #include <pxr/usd/sdf/reference.h>
 #include <pxr/usd/sdf/schema.h>
+#include <pxr/usd/sdf/types.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/primFlags.h>
 #include <pxr/usd/usd/primRange.h>
@@ -149,6 +153,7 @@ struct TexRef {
     std::array<float, 4> scale{1, 1, 1, 1};
     std::array<float, 4> bias{0, 0, 0, 0};
     enum class ColorSpace { Auto, Srgb, Raw } colorSpace = ColorSpace::Auto;
+    std::string colorSpaceName; ///< yazıldığı adıyla ("acescg", "lin_displayp3", ...): OCIO dönüşümü için
     std::string primvar = "st";
     Affine2 uv;
 };
@@ -311,18 +316,45 @@ std::string dataMapFile(const TexRef& t, int targetChannel, Ctx& ctx, float thre
 
 /// Renk dokusu (taban rengi): doğrudan dosya ya da ölçek/kanal/renk uzayı işlenmiş doğrusal EXR.
 /// @p tint ek çarpan (OpenPBR base_weight, Standard Surface base).
+/// Renk dokusunu motorun çalışma uzayında (doğrusal Rec.709) okur. Renk uzayı adı OCIO'nun tanıdığı
+/// başka bir uzaysa (acescg, Display P3, AdobeRGB, ACES2065-1, ...) OCIO ile çevrilir; değilse
+/// auto kuralı: 8 bit renk dokusu sRGB, kayan noktalı doğrusal (Hydra'nın kuralı).
+std::optional<Image> loadColorTexture(const std::string& file, const TexRef& t) {
+    const bool floatFile = isFloatImageFile(file);
+    if (const auto conv = colorSpaceToWorking(t.colorSpaceName)) {
+        std::optional<Image> raw = floatFile ? loadFloatImage(file) : loadImageLDR(file, TextureEncoding::Linear);
+        if (!raw) return raw;
+        Image out(raw->width(), raw->height());
+        std::vector<float> row(static_cast<size_t>(raw->width()) * 3u);
+        for (int y = 0; y < raw->height(); ++y) {
+            for (int x = 0; x < raw->width(); ++x) {
+                const Color3f c = raw->getPixel(x, y);
+                row[static_cast<size_t>(x) * 3] = c.r;
+                row[static_cast<size_t>(x) * 3 + 1] = c.g;
+                row[static_cast<size_t>(x) * 3 + 2] = c.b;
+            }
+            conv->apply(row.data(), static_cast<size_t>(raw->width()));
+            for (int x = 0; x < raw->width(); ++x)
+                out.setPixel(x, y, Color3f(row[static_cast<size_t>(x) * 3], row[static_cast<size_t>(x) * 3 + 1],
+                                           row[static_cast<size_t>(x) * 3 + 2]));
+        }
+        return out;
+    }
+    const bool srgb = !floatFile && t.colorSpace != TexRef::ColorSpace::Raw;
+    return floatFile ? loadFloatImage(file) : loadImageLDR(file, srgb ? TextureEncoding::SRGB : TextureEncoding::Linear);
+}
+
 std::string colorMapFile(const TexRef& t, Ctx& ctx, float tint = 1.0f) {
     const std::string file = localTextureFile(t.resolved, ctx);
     if (file.empty()) return {};
     const bool floatFile = isFloatImageFile(file);
-    // auto: 8 bit renk dokusu sRGB, kayan noktalı doğrusal (Hydra'nın kuralı).
+    const auto conv = colorSpaceToWorking(t.colorSpaceName);
     const bool srgb = !floatFile && t.colorSpace != TexRef::ColorSpace::Raw;
-    const bool trivial = t.channel < 0 && tint == 1.0f && t.scale[0] == 1.0f && t.scale[1] == 1.0f &&
+    const bool trivial = !conv && t.channel < 0 && tint == 1.0f && t.scale[0] == 1.0f && t.scale[1] == 1.0f &&
                          t.scale[2] == 1.0f && t.bias[0] == 0.0f && t.bias[1] == 0.0f && t.bias[2] == 0.0f &&
                          (floatFile || srgb);
     if (trivial) return file;
-    std::optional<Image> src = floatFile ? loadFloatImage(file)
-                                         : loadImageLDR(file, srgb ? TextureEncoding::SRGB : TextureEncoding::Linear);
+    std::optional<Image> src = loadColorTexture(file, t);
     if (!src) return {};
     Image out(src->width(), src->height());
     for (int y = 0; y < src->height(); ++y)
@@ -342,7 +374,7 @@ std::string colorMapFile(const TexRef& t, Ctx& ctx, float tint = 1.0f) {
                   t.scale[2], t.bias[0], t.bias[1], t.bias[2], tint, static_cast<int>(t.colorSpace));
     std::error_code ec;
     const auto mtime = std::filesystem::last_write_time(pathFromUtf8(file), ec).time_since_epoch().count();
-    return cacheDerivedImage(out, file + key + std::to_string(mtime));
+    return cacheDerivedImage(out, file + key + (conv ? "|ocio:" + conv->name() : std::string()) + std::to_string(mtime));
 }
 
 /// Normal haritası: DirectX kuralı (yeşil ters, ölçek y < 0) ise yeşil çevrilmiş kopya.
@@ -369,7 +401,7 @@ std::string normalMapFile(const TexRef& t, Ctx& ctx) {
 std::optional<Color3f> averageColor(const TexRef& t, Ctx& ctx) {
     const std::string file = localTextureFile(t.resolved, ctx);
     if (file.empty()) return std::nullopt;
-    std::optional<Image> img = isFloatImageFile(file) ? loadFloatImage(file) : loadImageLDR(file, TextureEncoding::SRGB);
+    std::optional<Image> img = loadColorTexture(file, t);
     if (!img || img->width() <= 0) return std::nullopt;
     Color3f sum(0.0f);
     for (int y = 0; y < img->height(); ++y)
@@ -496,9 +528,47 @@ int channelFromOutput(const std::string& out) {
     return -1;
 }
 
+/// Özniteliğin renk uzayı: kendi colorSpace üst verisi, yoksa en güçlü görüşünü yazan katmanın belge
+/// renk uzayı (usdMtlx, MaterialX belgesinin colorspace'ini katmanın customLayerData'sına yazar).
+std::string attributeColorSpace(const UsdAttribute& a) {
+    if (!a) return {};
+    if (a.HasColorSpace()) return a.GetColorSpace().GetString();
+    const SdfPropertySpecHandleVector stack = a.GetPropertyStack();
+    if (stack.empty()) return {};
+    const VtDictionary data = stack.front()->GetLayer()->GetCustomLayerData();
+    const auto it = data.find("colorSpace");
+    return it != data.end() && it->second.IsHolding<std::string>() ? it->second.UncheckedGet<std::string>() : std::string();
+}
+
+/// Renk rolündeki sabiti (color3f, color4f) çalışma uzayına (doğrusal Rec.709) çevirir: MaterialX
+/// belgesi ya da öznitelik acescg gibi başka bir uzaydaysa değerler de o uzaydadır.
+void toWorkingColor(const UsdAttribute& a, VtValue& v) {
+    if (v.IsEmpty() || a.GetRoleName() != SdfValueRoleNames->Color) return;
+    const auto conv = colorSpaceToWorking(attributeColorSpace(a));
+    if (!conv) return;
+    auto convert = [&](float* rgb) { conv->apply(rgb, 1); };
+    if (v.IsHolding<GfVec3f>()) {
+        GfVec3f c = v.UncheckedGet<GfVec3f>();
+        convert(c.data());
+        v = VtValue(c);
+    } else if (v.IsHolding<GfVec4f>()) {
+        GfVec4f c = v.UncheckedGet<GfVec4f>();
+        convert(c.data());
+        v = VtValue(c);
+    }
+}
+
 TexRef::ColorSpace colorSpaceOf(const std::string& cs) {
     const std::string l = lower(cs);
     if (l.empty() || l == "auto") return TexRef::ColorSpace::Auto;
+    // OCIO'nun yerleşik yapılandırması MaterialX ve renk birlikte çalışabilirlik adlarını tanır.
+    switch (classifyColorSpace(cs)) {
+    case ColorSpaceKind::SrgbRec709: return TexRef::ColorSpace::Srgb;
+    case ColorSpaceKind::LinearRec709:
+    case ColorSpaceKind::Data:
+    case ColorSpaceKind::Other: return TexRef::ColorSpace::Raw; // Other: dosya değerleri OCIO ile çevrilir
+    case ColorSpaceKind::Unknown: break;
+    }
     if (l.find("srgb") != std::string::npos) return TexRef::ColorSpace::Srgb;
     return TexRef::ColorSpace::Raw; // raw, lin_rec709, acescg, data
 }
@@ -516,7 +586,8 @@ bool readFile(const UsdShadeShader& s, TexRef& tex, Ctx& ctx, const char* name =
     }
     if (resolved.empty()) return false;
     tex.resolved = resolved;
-    if (a.HasColorSpace()) tex.colorSpace = colorSpaceOf(a.GetColorSpace().GetString());
+    tex.colorSpaceName = attributeColorSpace(a);
+    if (!tex.colorSpaceName.empty()) tex.colorSpace = colorSpaceOf(tex.colorSpaceName);
     return true;
 }
 
@@ -533,7 +604,7 @@ TexRef textureFromOutput(const UsdAttribute& out, Ctx& ctx, int depth = 0) {
         if (auto v = constInput<GfVec4f>(s, "scale", ctx.time)) tex.scale = {(*v)[0], (*v)[1], (*v)[2], (*v)[3]};
         if (auto v = constInput<GfVec4f>(s, "bias", ctx.time)) tex.bias = {(*v)[0], (*v)[1], (*v)[2], (*v)[3]};
         const std::string cs = stringInput(s, "sourceColorSpace", ctx.time);
-        if (!cs.empty()) tex.colorSpace = colorSpaceOf(cs);
+        if (!cs.empty() && tex.colorSpaceName.empty()) tex.colorSpace = colorSpaceOf(cs); // raw/sRGB/auto
         parseUvInput(s, "st", tex, ctx, depth);
         tex.valid = true;
     } else if (startsWith(id, "ND_image_") || startsWith(id, "ND_tiledimage_") || startsWith(id, "ND_gltf_image_") ||
@@ -643,14 +714,20 @@ std::shared_ptr<const mtlx::GraphImage> loadGraphImage(const std::string& file, 
     const bool floatFile = isFloatImageFile(file);
     const TexRef::ColorSpace cs = colorSpaceOf(colorspace);
     const bool srgb = !floatFile && (cs == TexRef::ColorSpace::Srgb || (cs == TexRef::ColorSpace::Auto && color));
-    const std::string key = file + (srgb ? "|srgb" : "|raw");
+    // Renk dokusu başka bir renk uzayındaysa (acescg, Display P3, ...) OCIO ile doğrusal Rec.709'a.
+    const auto conv = color ? colorSpaceToWorking(colorspace) : nullptr;
+    const std::string key = file + (conv ? "|ocio:" + conv->name() : srgb ? "|srgb" : "|raw");
     if (auto it = ctx.graphImages.find(key); it != ctx.graphImages.end()) return it->second;
     auto img = std::make_shared<mtlx::GraphImage>();
     // Değişiklik zamanı anahtarda: dosya değişince pişmiş doku önbelleği tazelenir.
     std::error_code ec;
     const auto mtime = std::filesystem::last_write_time(pathFromUtf8(file), ec).time_since_epoch().count();
     img->key = key + "|" + std::to_string(static_cast<long long>(mtime));
-    if (floatFile) {
+    if (conv) {
+        TexRef t;
+        t.colorSpaceName = colorspace;
+        if (std::optional<Image> f = loadColorTexture(file, t)) img->rgb = std::make_shared<const Image>(std::move(*f));
+    } else if (floatFile) {
         if (std::optional<Image> f = loadFloatImage(file)) img->rgb = std::make_shared<const Image>(std::move(*f));
     } else {
         std::vector<uint8_t> rgba;
@@ -733,7 +810,10 @@ public:
             VtValue v;
             mtlx::Value val;
             int vn = 0;
-            if (a.Get(&v, m_b.ctx.time) && toValue(v, val, vn)) return m_b.graph.constant(val, std::max(n, 1));
+            if (a.Get(&v, m_b.ctx.time)) {
+                toWorkingColor(a, v);
+                if (toValue(v, val, vn)) return m_b.graph.constant(val, std::max(n, 1));
+            }
         }
         return known ? m_b.lib.defaultInput(m_b.bc, m_nodedef, name, n) : -1;
     }
@@ -751,7 +831,7 @@ public:
         path = localTextureFile(t.resolved, m_b.ctx);
         if (path.empty()) return false;
         UsdAttribute a = producingAttr(m_shader, name.c_str());
-        colorspace = a && a.HasColorSpace() ? a.GetColorSpace().GetString() : std::string();
+        colorspace = attributeColorSpace(a);
         if (colorspace.empty()) colorspace = stringInput(m_shader, "sourceColorSpace", m_b.ctx.time); // UsdUVTexture
         return true;
     }
@@ -870,6 +950,7 @@ Param readParam(const UsdShadeShader& s, const char* name, Ctx& ctx, Want want =
     if (!a) return p;
     if (!isOutput(a)) {
         a.Get(&p.value, ctx.time);
+        toWorkingColor(a, p.value);
         return p;
     }
     const int nodesBefore = ctx.unsupportedNodes, udimBefore = ctx.udimTextures, inexactBefore = ctx.inexactTextures;

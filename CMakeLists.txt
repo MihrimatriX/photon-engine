@@ -279,6 +279,34 @@ function(photon_copy_usd_runtime target)
     endif()
 endfunction()
 
+# OpenColorIO (ASWF, BSD-3): renk yönetimi. ACES 2.0 görünüm dönüşümü (yerleşik ACES 2.1 yapılandırması
+# kitaplığın içinde), stüdyo yapılandırmalarından ekran/görünüm/look ve doku renk uzayları
+# (acescg, Display P3, AdobeRGB, ...). Paylaşılan kitaplık; kendi bağımlılıkları (yaml-cpp, expat,
+# pystring, Imath, minizip-ng, zlib) içine gömülü. scripts/build_ocio.ps1 / build_ocio.sh → third_party/ocio.
+option(PHOTON_ENABLE_OCIO "OpenColorIO color management (ACES 2) when found" ON)
+set(PHOTON_OCIO_FOUND FALSE)
+if(PHOTON_ENABLE_OCIO)
+    if(NOT DEFINED OpenColorIO_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/ocio/lib/cmake/OpenColorIO")
+        set(OpenColorIO_DIR "${CMAKE_SOURCE_DIR}/third_party/ocio/lib/cmake/OpenColorIO")
+    endif()
+    find_package(OpenColorIO 2.6 CONFIG QUIET)
+    if(OpenColorIO_FOUND AND TARGET OpenColorIO::OpenColorIO)
+        set(PHOTON_OCIO_FOUND TRUE)
+        message(STATUS "OpenColorIO: found ${OpenColorIO_VERSION} (${OpenColorIO_DIR})")
+    else()
+        message(STATUS "OpenColorIO: not found — run scripts/build_ocio.ps1 / build_ocio.sh (ACES 2 falls back to ACES 1 curve)")
+    endif()
+endif()
+
+# OCIO çalışma zamanı (Windows: DLL exe'nin yanına; Linux'ta rpath yeter).
+function(photon_copy_ocio_runtime target)
+    if(PHOTON_OCIO_FOUND AND WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenColorIO::OpenColorIO> $<TARGET_FILE_DIR:${target}>
+            COMMENT "Copying OpenColorIO runtime for ${target}")
+    endif()
+endfunction()
+
 # nlohmann/json – project files, material and studio presets (MIT)
 find_package(nlohmann_json CONFIG QUIET)
 if(NOT nlohmann_json_FOUND)
@@ -403,6 +431,7 @@ if(PHOTON_BUILD_CLI)
     add_executable(photon_render src/main.cpp)
     target_link_libraries(photon_render PRIVATE photon_scene photon_engine photon_build_flags)
     photon_copy_usd_runtime(photon_render)
+    photon_copy_ocio_runtime(photon_render)
     photon_copy_oidn_dlls(photon_render)
 endif()
 

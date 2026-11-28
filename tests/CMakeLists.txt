@@ -53,6 +53,7 @@ add_executable(photon_tests
     test_golden_reference.cpp
     test_usd_import.cpp
     test_materialx.cpp
+    test_color_management.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 
@@ -101,6 +102,7 @@ target_compile_definitions(photon_tests PRIVATE PHOTON_ASSETS_DIR="${CMAKE_SOURC
                                                PHOTON_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
 
 photon_copy_usd_runtime(photon_tests)
+photon_copy_ocio_runtime(photon_tests)
 photon_copy_oidn_dlls(photon_tests)
 
 add_test(NAME photon_tests COMMAND photon_tests)

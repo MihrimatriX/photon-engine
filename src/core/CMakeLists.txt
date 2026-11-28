@@ -11,6 +11,7 @@ target_sources(photon_core PRIVATE
     math/transform.cpp
     math/quat.cpp
     color/transfer.cpp
+    color/color_management.cpp
     color/spectral.cpp
     image/film.cpp
     image/image.cpp
@@ -46,3 +47,8 @@ target_include_directories(photon_core SYSTEM
 )
 
 target_link_libraries(photon_core PRIVATE photon_build_flags)
+
+if(PHOTON_OCIO_FOUND)
+    target_link_libraries(photon_core PRIVATE OpenColorIO::OpenColorIO)
+    target_compile_definitions(photon_core PUBLIC PHOTON_HAS_OCIO=1)
+endif()

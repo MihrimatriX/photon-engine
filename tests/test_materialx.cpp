@@ -662,6 +662,94 @@ TEST(MaterialXUsd, RepeatedImportReusesBakedTexture) {
     EXPECT_NE(third, first);
 }
 
+#ifdef PHOTON_HAS_OCIO
+TEST(MaterialXUsd, TextureColorSpacesAreConvertedWithOcio) {
+    // ACEScg (AP1) dokusu doğrusal Rec.709'a çevrilir: (0.5, 0.4, 0.3) → (0.579, 0.388, 0.282).
+    Image ap1(2, 2);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 2; ++x) ap1.setPixel(x, y, Color3f(0.5f, 0.4f, 0.3f));
+    ASSERT_TRUE(saveImageEXR(ap1, (testDir() / "ap1.exr").string()));
+    auto expectRec709 = [](const DisneyMaterial* d, const char* what) {
+        ASSERT_NE(d, nullptr) << what;
+        ASSERT_FALSE(d->albedoMap().empty()) << what;
+        std::optional<Image> a = loadImageEXR(d->albedoMap());
+        ASSERT_TRUE(a.has_value()) << what << ": " << d->albedoMap();
+        const Color3f c = a->getPixel(0, 0);
+        EXPECT_NEAR(c.r, 0.5788f, 2e-3f) << what;
+        EXPECT_NEAR(c.g, 0.3880f, 2e-3f) << what;
+        EXPECT_NEAR(c.b, 0.2823f, 2e-3f) << what;
+    };
+
+    // 1) UsdUVTexture, dosya özniteliğinde colorSpace üst verisi.
+    const std::string usd = writeFile("ap1_usd.usda", kHeader + R"(
+def Material "Mat"
+{
+    token outputs:surface.connect = </Mat/PS.outputs:surface>
+    def Shader "PS"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </Mat/Tex.outputs:rgb>
+        token outputs:surface
+    }
+    def Shader "Tex"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @ap1.exr@ (
+            colorSpace = "acescg"
+        )
+        float3 outputs:rgb
+    }
+}
+)" + planeWith("/Mat"));
+    const ImportedModel m = loadUsd(usd);
+    expectRec709(firstDisney(m), "UsdUVTexture");
+
+    // 2) MaterialX: görüntünün dosya girişinde colorspace, ve 3) belge düzeyinde colorspace.
+    for (const bool documentLevel : {false, true}) {
+        const std::string doc = std::string(R"(<?xml version="1.0"?>
+<materialx version="1.39")") + (documentLevel ? R"( colorspace="acescg")" : "") + R"(>
+  <image name="img" type="color3">
+    <input name="file" type="filename" value="ap1.exr")" + (documentLevel ? "" : R"( colorspace="acescg")") + R"( />
+  </image>
+  <standard_surface name="SR" type="surfaceshader">
+    <input name="base" type="float" value="1" />
+    <input name="base_color" type="color3" nodename="img" />
+  </standard_surface>
+  <surfacematerial name="M" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR" />
+  </surfacematerial>
+</materialx>
+)";
+        const std::string path = writeFile(documentLevel ? "ap1_doc.mtlx" : "ap1_input.mtlx", doc);
+        std::string err;
+        const auto mats = UsdLoader::loadMaterials(path, &err, nullptr);
+        ASSERT_EQ(mats.size(), 1u) << err;
+        expectRec709(dynamic_cast<const DisneyMaterial*>(mats[0].material.get()),
+                     documentLevel ? "MaterialX belge colorspace" : "MaterialX giriş colorspace");
+    }
+
+    // 4) Belge renk uzayı sabit renklere de uygulanır.
+    const std::string constant = writeFile("ap1_const.mtlx", R"(<?xml version="1.0"?>
+<materialx version="1.39" colorspace="acescg">
+  <standard_surface name="SR" type="surfaceshader">
+    <input name="base" type="float" value="1" />
+    <input name="base_color" type="color3" value="0.5, 0.4, 0.3" />
+  </standard_surface>
+  <surfacematerial name="M" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR" />
+  </surfacematerial>
+</materialx>
+)");
+    const auto cm = UsdLoader::loadMaterials(constant, nullptr, nullptr);
+    ASSERT_EQ(cm.size(), 1u);
+    const auto* d = dynamic_cast<const DisneyMaterial*>(cm[0].material.get());
+    ASSERT_NE(d, nullptr);
+    EXPECT_NEAR(d->baseColor().r, 0.5788f, 2e-3f);
+    EXPECT_NEAR(d->baseColor().g, 0.3880f, 2e-3f);
+    EXPECT_NEAR(d->baseColor().b, 0.2823f, 2e-3f);
+}
+#endif
+
 TEST(MaterialXUsd, UnbakeableNodeIsNamedInWarning) {
     const std::string path = writeFile("noise3d.usda", kHeader + R"(
 def Material "Mat"

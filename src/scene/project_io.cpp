@@ -712,4 +712,27 @@ bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data, 
     return loadProjectJson(ss.str(), pathToUtf8(fs::absolute(file, ec).parent_path()), graph, data, error);
 }
 
+nlohmann::json ocioViewToJson(const OcioView& view) {
+    nlohmann::json j = nlohmann::json::object();
+    if (!view.config.empty()) j["config"] = view.config;
+    if (!view.display.empty()) j["display"] = view.display;
+    if (!view.view.empty()) j["view"] = view.view;
+    if (!view.look.empty()) j["look"] = view.look;
+    return j;
+}
+
+OcioView ocioViewFromJson(const nlohmann::json& j) {
+    OcioView v;
+    if (!j.is_object()) return v;
+    auto str = [&](const char* key) {
+        const auto it = j.find(key);
+        return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+    };
+    v.config = str("config");
+    v.display = str("display");
+    v.view = str("view");
+    v.look = str("look");
+    return v;
+}
+
 } // namespace photon
