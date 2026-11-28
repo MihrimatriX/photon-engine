@@ -43,6 +43,8 @@ struct GpuMaterial {
     vec4 emit_flags;
     vec4 tex0;
     vec4 tex1;
+    vec4 edge_diffRough;
+    vec4 sheenR_dTrans;
 };
 
 struct GpuLight {
@@ -105,6 +107,8 @@ layout(set = 0, binding = 9, std430) buffer OutAovBuf { vec4 outAovs[]; };
 layout(set = 0, binding = 10, std430) readonly buffer LinkBuf { GpuLinkEntry linkTable[]; };
 layout(set = 0, binding = 11, std430) readonly buffer MotionBuf { GpuInstanceMotion motionTable[]; };
 layout(set = 0, binding = 12, std430) buffer OutPassBuf { vec4 outPasses[]; };
+// Mikro-yüzey enerji tabloları (CPU materials/microfacet.cpp'nin aynısı, düzen: microfacetEnergyTables()).
+layout(set = 0, binding = 20, std430) readonly buffer BsdfLutBuf { float bsdfLut[]; };
 
 #ifdef PHOTON_USE_RAY_QUERY
 layout(set = 0, binding = 13) uniform accelerationStructureEXT topLevelAS;
@@ -700,6 +704,11 @@ struct ResolvedMat {
     vec3 emission;
     float opacity;
     bool thinWalled;
+    vec3 edgeTint;
+    float diffuseRoughness;
+    float sheenRoughness;
+    float diffuseTransmission;
+    bool customSheenColor;
 };
 
 ResolvedMat resolveMaterial(uint matIdx, SurfHit sh) {
@@ -723,6 +732,11 @@ ResolvedMat resolveMaterial(uint matIdx, SurfHit sh) {
     uint mf = floatBitsToUint(m.emit_flags.w);
     if ((mf & 8u) != 0u && !sh.frontFace) r.emission = vec3(0.0); // tek yüzlü yayıcının arka yüzü
     r.thinWalled = (mf & 1u) != 0u;
+    r.customSheenColor = (mf & 16u) != 0u;
+    r.edgeTint = m.edge_diffRough.rgb;
+    r.diffuseRoughness = m.edge_diffRough.w;
+    r.sheenRoughness = m.sheenR_dTrans.x;
+    r.diffuseTransmission = m.sheenR_dTrans.y;
 
     vec2 uv = sh.uv * m.tex1.y;
     if ((mf & 2u) != 0u) {
@@ -734,10 +748,402 @@ ResolvedMat resolveMaterial(uint matIdx, SurfHit sh) {
     int tMet = floatBitsToInt(m.tex0.z);
     int tOp  = floatBitsToInt(m.tex1.x);
     if (tAlb >= 0) r.baseColor = sampleTexture(tAlb, uv).rgb;
-    if (tRgh >= 0) r.roughness = sampleTexture(tRgh, uv).g;
-    if (tMet >= 0) r.metallic = sampleTexture(tMet, uv).b;
+    if (tRgh >= 0) r.roughness = max(0.001, sampleTexture(tRgh, uv).g);
+    if (tMet >= 0) r.metallic = clamp(sampleTexture(tMet, uv).b, 0.0, 1.0);
     if (tOp >= 0)  r.opacity *= sampleTexture(tOp, uv).r;
     return r;
+}
+
+// ── Disney / OpenPBR BSDF: CPU materials/disney.cpp'nin GLSL karşılığı ──
+// EON difüz, GGX speküler (VNDF), F82 metal kenar tonu, Turquin çoklu saçılma telafisi,
+// Kulla–Conty katman enerjisi, Charlie sheen, clearcoat, difüz ve speküler geçirgenlik.
+// Tüm vektörler yerel çerçevede (+z = gölgeleme normali). Enerji tabloları CPU'nunkiyle aynı
+// (binding 20). GPU'da henüz yok: anizotropi (teğet yok, izotrop α = r²), ince film, metalik
+// pullar ve yüzey altı saçılma (payı difüze eklenir).
+const int LUT_N = 32;
+const uint LUT_E = 0u;
+const uint LUT_EA = 1024u;
+const uint LUT_EB = 2048u;
+const uint LUT_AVG0 = 3072u;
+const uint LUT_AVG1 = 3104u;
+const uint LUT_AVG2 = 3136u;
+const uint LUT_SHEEN = 3168u;
+
+float lut2D(uint base, float mu, float alpha) {
+    float x = clamp(mu, 0.0, 1.0) * float(LUT_N - 1);
+    float y = clamp(alpha, 0.0, 1.0) * float(LUT_N - 1);
+    int x0 = clamp(int(floor(x)), 0, LUT_N - 1);
+    int y0 = clamp(int(floor(y)), 0, LUT_N - 1);
+    int x1 = min(x0 + 1, LUT_N - 1);
+    int y1 = min(y0 + 1, LUT_N - 1);
+    float fx = clamp(x - float(x0), 0.0, 1.0);
+    float fy = clamp(y - float(y0), 0.0, 1.0);
+    float a = bsdfLut[base + uint(y0 * LUT_N + x0)] * (1.0 - fx) + bsdfLut[base + uint(y0 * LUT_N + x1)] * fx;
+    float b = bsdfLut[base + uint(y1 * LUT_N + x0)] * (1.0 - fx) + bsdfLut[base + uint(y1 * LUT_N + x1)] * fx;
+    return a * (1.0 - fy) + b * fy;
+}
+
+float lut1D(uint base, float alpha) {
+    float y = clamp(alpha, 0.0, 1.0) * float(LUT_N - 1);
+    int y0 = clamp(int(floor(y)), 0, LUT_N - 1);
+    int y1 = min(y0 + 1, LUT_N - 1);
+    float fy = clamp(y - float(y0), 0.0, 1.0);
+    return bsdfLut[base + uint(y0)] * (1.0 - fy) + bsdfLut[base + uint(y1)] * fy;
+}
+
+float ggxDirectionalAlbedo(float mu, float alpha) { return clamp(lut2D(LUT_E, mu, alpha), 1e-3, 1.0); }
+
+float ggxSchlickAlbedo(float mu, float alpha, float f0) {
+    float E = clamp(lut2D(LUT_E, mu, alpha), 1e-3, 1.0);
+    float ss = f0 * lut2D(LUT_EA, mu, alpha) + lut2D(LUT_EB, mu, alpha);
+    return clamp(ss * (1.0 + f0 * (1.0 / E - 1.0)), 0.0, 1.0);
+}
+
+float ggxSchlickAverageAlbedo(float alpha, float f0) {
+    float v = lut1D(LUT_AVG0, alpha) + f0 * lut1D(LUT_AVG1, alpha) + f0 * f0 * lut1D(LUT_AVG2, alpha);
+    return clamp(v, 0.0, 1.0);
+}
+
+float charlieSheenAlbedo(float mu, float r) { return max(lut2D(LUT_SHEEN, mu, r), 0.0); }
+
+// İzotrop GGX, yerel çerçeve; iptalsiz D ve yükseklik-korelasyonlu Smith G (microfacet.h).
+float ggxDL(vec3 h, float a) {
+    if (h.z <= 0.0) return 0.0;
+    a = max(a, 1e-4);
+    float e = (h.x * h.x + h.y * h.y) / (a * a) + h.z * h.z;
+    return 1.0 / (PI * a * a * e * e);
+}
+
+float ggxLambdaL(vec3 w, float a) {
+    float z2 = w.z * w.z;
+    if (z2 <= 1e-12) return 1e12;
+    a = max(a, 1e-4);
+    float t2 = a * a * (w.x * w.x + w.y * w.y) / z2;
+    return 0.5 * (-1.0 + sqrt(1.0 + t2));
+}
+
+float ggxG1L(vec3 w, float a) { return 1.0 / (1.0 + ggxLambdaL(w, a)); }
+float ggxG2L(vec3 wo, vec3 wi, float a) { return 1.0 / (1.0 + ggxLambdaL(wo, a) + ggxLambdaL(wi, a)); }
+
+float ggxVisiblePdfL(vec3 wo, vec3 h, float a) {
+    float cosO = abs(wo.z);
+    if (cosO <= 0.0) return 0.0;
+    return ggxG1L(wo, a) * abs(dot(wo, h)) * ggxDL(h, a) / cosO;
+}
+
+// Heitz 2018 görünür normal örneklemesi.
+vec3 ggxSampleVisibleNormalL(vec3 wo, float a, vec2 u) {
+    a = max(a, 1e-4);
+    if (wo.z < 0.0) wo = -wo;
+    vec3 vh = normalize(vec3(a * wo.x, a * wo.y, wo.z));
+    float lenSq = vh.x * vh.x + vh.y * vh.y;
+    vec3 t1 = lenSq > 0.0 ? vec3(-vh.y, vh.x, 0.0) / sqrt(lenSq) : vec3(1.0, 0.0, 0.0);
+    vec3 t2 = cross(vh, t1);
+    float r = sqrt(u.x);
+    float phi = TWO_PI * u.y;
+    float p1 = r * cos(phi);
+    float p2 = r * sin(phi);
+    float s = 0.5 * (1.0 + vh.z);
+    p2 = (1.0 - s) * sqrt(max(0.0, 1.0 - p1 * p1)) + s * p2;
+    vec3 nh = t1 * p1 + t2 * p2 + vh * sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2));
+    return normalize(vec3(a * nh.x, a * nh.y, max(1e-6, nh.z)));
+}
+
+// Tam yalıtkan Fresnel (core/math/utils.h fresnelDielectric).
+float fresnelDielectricExact(float cosI, float etaI, float etaT) {
+    cosI = clamp(cosI, -1.0, 1.0);
+    if (cosI <= 0.0) {
+        float tmp = etaI;
+        etaI = etaT;
+        etaT = tmp;
+        cosI = abs(cosI);
+    }
+    float sinI = sqrt(max(0.0, 1.0 - cosI * cosI));
+    float sinT = (etaI / etaT) * sinI;
+    if (sinT >= 1.0) return 1.0;
+    float cosT = sqrt(max(0.0, 1.0 - sinT * sinT));
+    float rs = (etaT * cosI - etaI * cosT) / (etaT * cosI + etaI * cosT);
+    float rp = (etaI * cosI - etaT * cosT) / (etaI * cosI + etaT * cosT);
+    return 0.5 * (rs * rs + rp * rp);
+}
+
+// F82-tint (OpenPBR metal kenar tonu, materials/fresnel.h).
+vec3 fresnelF82Tint(vec3 f0, vec3 tint, float cosT) {
+    const float muBar = 1.0 / 7.0;
+    const float om = 1.0 - muBar;
+    const float denom = muBar * om * om * om * om * om * om;
+    float mu = clamp(cosT, 0.0, 1.0);
+    float m = 1.0 - mu;
+    float m6 = m * m * m * m * m * m;
+    vec3 fsBar = schlickFresnel3(muBar, f0);
+    vec3 b = fsBar * (vec3(1.0) - tint) / denom;
+    return clamp(schlickFresnel3(mu, f0) - b * (mu * m6), vec3(0.0), vec3(1.0));
+}
+
+// EON difüz (Portsmouth, Kutz, Hill 2025; materials/eon.h).
+const float FON_C1 = 0.5 - 2.0 / (3.0 * PI);
+const float FON_C2 = 2.0 / 3.0 - 28.0 / (15.0 * PI);
+
+float fonAlbedo(float mu, float r) {
+    mu = clamp(mu, 1e-4, 1.0);
+    float AF = 1.0 / (1.0 + FON_C1 * r);
+    float BF = r * AF;
+    float Si = sqrt(max(0.0, 1.0 - mu * mu));
+    float G = Si * (acos(mu) - Si * mu) + (2.0 / 3.0) * ((Si / mu) * (1.0 - Si * Si * Si) - Si);
+    return AF + (BF * INV_PI) * G;
+}
+
+vec3 eonEval(vec3 rho, float r, vec3 wi, vec3 wo) {
+    if (r <= 0.0) return rho * INV_PI;
+    float muI = wi.z, muO = wo.z;
+    float s = dot(wi, wo) - muI * muO;
+    float sOverT = s > 0.0 ? s / max(muI, muO) : s;
+    float AF = 1.0 / (1.0 + FON_C1 * r);
+    vec3 fss = rho * (INV_PI * AF * (1.0 + r * sOverT));
+    float EFo = fonAlbedo(muO, r), EFi = fonAlbedo(muI, r);
+    float avgEF = AF * (1.0 + FON_C2 * r);
+    vec3 rhoMs = rho * rho * avgEF / max(vec3(1e-6), vec3(1.0) - rho * (1.0 - avgEF));
+    const float eps = 1e-7;
+    float ms = max(eps, 1.0 - EFo) * max(eps, 1.0 - EFi) / max(eps, 1.0 - avgEF);
+    return fss + rhoMs * (INV_PI * ms);
+}
+
+float f0FromIor(float ior) {
+    float r = (ior - 1.0) / (ior + 1.0);
+    return r * r;
+}
+
+// Yalıtkan speküler ağırlığı w = min(1, 2·specular) ve ağırlık öncesi F0 (disney.cpp ile aynı).
+float disneyDielectricWeight(ResolvedMat rm) { return clamp(2.0 * rm.specular, 0.0, 1.0); }
+float disneyDielectricF0(ResolvedMat rm) { return clamp(f0FromIor(rm.ior) * max(1.0, 2.0 * rm.specular), 0.0, 1.0); }
+float disneyCoatF0(ResolvedMat rm) { return clamp(f0FromIor(rm.coatIor), 0.0, 1.0); }
+float disneyAlpha(ResolvedMat rm) { return rm.roughness * rm.roughness; }
+
+vec3 disneySpecularFresnel(ResolvedMat rm, float cosD) {
+    vec3 fd = vec3(disneyDielectricWeight(rm) * schlickFresnel(cosD, disneyDielectricF0(rm)));
+    if (rm.metallic <= 0.0) return fd;
+    return mix(fd, fresnelF82Tint(rm.baseColor, rm.edgeTint, cosD), rm.metallic);
+}
+
+vec3 disneyMultiScatter(ResolvedMat rm, float cosO) {
+    float E = ggxDirectionalAlbedo(cosO, disneyAlpha(rm));
+    vec3 f0 = mix(vec3(disneyDielectricF0(rm)), rm.baseColor, rm.metallic);
+    return vec3(1.0) + f0 * (1.0 / E - 1.0);
+}
+
+// Yalıtkan speküler katmanın tabana bıraktığı pay (Kulla–Conty): T(μo)·T(μi)/(1 − w·E_avg).
+float disneyLayerTransmit(ResolvedMat rm, float mu) {
+    return max(0.0, 1.0 - disneyDielectricWeight(rm) * ggxSchlickAlbedo(mu, disneyAlpha(rm), disneyDielectricF0(rm)));
+}
+
+float disneyLayerFactor(ResolvedMat rm, float muO, float muI) {
+    float avg = ggxSchlickAverageAlbedo(disneyAlpha(rm), disneyDielectricF0(rm));
+    float inv = 1.0 / max(1e-4, 1.0 - disneyDielectricWeight(rm) * avg);
+    return disneyLayerTransmit(rm, muO) * disneyLayerTransmit(rm, muI) * inv;
+}
+
+float disneyCoatTransmit(ResolvedMat rm, float mu) {
+    if (rm.coat <= 0.0) return 1.0;
+    return 1.0 - rm.coat * ggxSchlickAlbedo(mu, rm.coatRough * rm.coatRough, disneyCoatF0(rm));
+}
+
+vec3 disneyCoatTint(ResolvedMat rm) { return rm.coat > 0.0 ? mix(vec3(1.0), rm.coatTint, rm.coat) : vec3(1.0); }
+
+vec3 disneySheenColor(ResolvedMat rm) {
+    if (rm.sheen <= 0.0 || rm.metallic >= 1.0) return vec3(0.0);
+    float k = rm.sheen * (1.0 - rm.metallic);
+    if (rm.customSheenColor) return rm.sheenColor * k;
+    float lum = luminance(rm.baseColor);
+    vec3 tint = lum > 1e-6 ? rm.baseColor / lum : vec3(1.0);
+    return (vec3(0.5) + clamp(tint, vec3(0.0), vec3(1.0)) * 0.5) * k;
+}
+
+float disneySheenScale(ResolvedMat rm, float s, float muO, float muI) {
+    if (s <= 0.0) return 1.0;
+    float eo = min(1.0, charlieSheenAlbedo(muO, rm.sheenRoughness));
+    float ei = min(1.0, charlieSheenAlbedo(muI, rm.sheenRoughness));
+    return max(0.0, min(1.0 - s * eo, 1.0 - s * ei));
+}
+
+float charlieD(float cosH, float r) {
+    float a = max(r * r, 1e-4);
+    float inv = 1.0 / a;
+    float sin2 = max(0.0, 1.0 - cosH * cosH);
+    return (2.0 + inv) * pow(sin2, 0.5 * inv) * (0.5 * INV_PI);
+}
+
+float charlieV(float cosI, float cosO) { return 1.0 / max(4.0 * (cosI + cosO - cosI * cosO), 1e-6); }
+
+vec3 disneyEvalSheen(vec3 color, ResolvedMat rm, float cosO, float cosI, float cosH) {
+    float norm = max(1.0, max(charlieSheenAlbedo(cosO, rm.sheenRoughness), charlieSheenAlbedo(cosI, rm.sheenRoughness)));
+    return color * (charlieD(cosH, rm.sheenRoughness) * charlieV(cosI, cosO) / norm);
+}
+
+float maxComp(vec3 c) { return max(c.r, max(c.g, c.b)); }
+
+// Walter 2007 GGX kırılma lobu (wo.z > 0, wi.z < 0); dışarıdan girişte etap = ior.
+vec3 disneyEvalSpecTrans(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
+    float stW = clamp(rm.specTrans, 0.0, 1.0) * (1.0 - rm.metallic);
+    if (stW <= 0.0 || wo.z <= 0.0 || wi.z >= 0.0) return vec3(0.0);
+    float etap = frontFace ? rm.ior : (1.0 / rm.ior);
+    vec3 wm = wi * etap + wo;
+    if (dot(wm, wm) <= 1e-12) return vec3(0.0);
+    wm = normalize(wm);
+    if (wm.z < 0.0) wm = -wm;
+    float woDotH = dot(wo, wm);
+    float wiDotH = dot(wi, wm);
+    if (woDotH <= 0.0 || wiDotH >= 0.0) return vec3(0.0);
+    float a = max(disneyAlpha(rm), 1e-4);
+    float F = fresnelDielectricExact(frontFace ? woDotH : -woDotH, 1.0, rm.ior);
+    float D = ggxDL(wm, a);
+    float G = ggxG2L(wo, vec3(wi.xy, -wi.z), a);
+    float s = wiDotH + woDotH / etap;
+    float denom = s * s * abs(wi.z * wo.z);
+    if (denom <= 1e-12) return vec3(0.0);
+    float ft = D * (1.0 - F) * G * abs(wiDotH * woDotH) / (denom * etap * etap);
+    return rm.baseColor * (stW * ft);
+}
+
+float disneyPdfSpecTrans(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
+    if (wo.z <= 0.0 || wi.z >= 0.0) return 0.0;
+    float etap = frontFace ? rm.ior : (1.0 / rm.ior);
+    vec3 wm = wi * etap + wo;
+    if (dot(wm, wm) <= 1e-12) return 0.0;
+    wm = normalize(wm);
+    if (wm.z < 0.0) wm = -wm;
+    float woDotH = dot(wo, wm);
+    float wiDotH = dot(wi, wm);
+    if (woDotH <= 0.0 || wiDotH >= 0.0) return 0.0;
+    float a = max(disneyAlpha(rm), 1e-4);
+    float s = wiDotH + woDotH / etap;
+    if (s * s <= 1e-12) return 0.0;
+    return ggxVisiblePdfL(wo, wm, a) * abs(wiDotH) / (s * s);
+}
+
+// Lob seçim olasılıkları (disney.cpp lobeWeights; GPU'da yüzey altı payı difüzdedir).
+void disneyLobeWeights(ResolvedMat rm, out float pCoat, out float pSpec, out float pSpecTrans,
+                       out float pDiffRefl, out float pTrans) {
+    pCoat = 0.25 * rm.coat;
+    float rem = 1.0 - pCoat;
+    float st = clamp(rm.specTrans, 0.0, 1.0) * (1.0 - rm.metallic);
+    pSpec = rem * mix(0.5 * (st > 0.0 ? 1.0 : disneyDielectricWeight(rm)), 1.0, rm.metallic);
+    float pRest = rem - pSpec;
+    pSpecTrans = pRest * st;
+    pRest -= pSpecTrans;
+    pTrans = pRest * clamp(rm.diffuseTransmission, 0.0, 1.0);
+    pDiffRefl = pRest - pTrans;
+}
+
+// f(wo, wi) ve difüz / parlak / geçirgen ayrımı (render geçişleri için), yerel çerçevede.
+vec3 disneyEval(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace, out vec3 fDiff, out vec3 fSpec, out vec3 fTrans) {
+    fDiff = vec3(0.0);
+    fSpec = vec3(0.0);
+    fTrans = vec3(0.0);
+    if (wo.z <= 0.0) return vec3(0.0);
+    float cosO = wo.z;
+    float coatO = disneyCoatTransmit(rm, cosO);
+    vec3 cTint = disneyCoatTint(rm);
+    float st = clamp(rm.specTrans, 0.0, 1.0);
+    float stW = st * (1.0 - rm.metallic);
+    float opaqueDielectric = (1.0 - rm.metallic) * (1.0 - st);
+    float dTrans = clamp(rm.diffuseTransmission, 0.0, 1.0);
+    float trans = dTrans * opaqueDielectric;
+    vec3 sc = disneySheenColor(rm);
+
+    if (wi.z <= 0.0) {
+        vec3 ft = vec3(0.0);
+        if (trans > 0.0) {
+            float muI = -wi.z;
+            float shs = disneySheenScale(rm, maxComp(sc), cosO, muI);
+            ft += rm.baseColor * (trans * INV_PI * coatO * disneyLayerFactor(rm, cosO, muI) * shs) * cTint;
+        }
+        if (stW > 0.0) ft += disneyEvalSpecTrans(rm, wo, wi, frontFace) * coatO * cTint;
+        fTrans = ft;
+        return ft;
+    }
+
+    vec3 h = normalize(wo + wi);
+    float cosI = wi.z;
+    float cosD = dot(wo, h);
+    float a = disneyAlpha(rm);
+
+    float diffW = opaqueDielectric * (1.0 - dTrans);
+    vec3 baseDiffuse = diffW > 0.0
+        ? eonEval(rm.baseColor, rm.diffuseRoughness, wi, wo) * (diffW * disneyLayerFactor(rm, cosO, cosI))
+        : vec3(0.0);
+    vec3 F = disneySpecularFresnel(rm, cosD);
+    if (stW > 0.0 && !frontFace) F = mix(F, vec3(fresnelDielectricExact(-cosD, 1.0, rm.ior)), stW);
+    vec3 base = baseDiffuse + F * (ggxDL(h, a) * ggxG2L(wo, wi, a) / (4.0 * cosO * cosI)) * disneyMultiScatter(rm, cosO);
+    if (maxComp(sc) > 0.0) {
+        float s = disneySheenScale(rm, maxComp(sc), cosO, cosI);
+        base = base * s + disneyEvalSheen(sc, rm, cosO, cosI, h.z);
+        baseDiffuse *= s;
+    }
+    if (rm.coat <= 0.0) {
+        fDiff = baseDiffuse;
+        fSpec = base - baseDiffuse;
+        return base;
+    }
+    float ac = rm.coatRough * rm.coatRough;
+    float f0c = disneyCoatF0(rm);
+    float msC = 1.0 + f0c * (1.0 / ggxDirectionalAlbedo(cosO, ac) - 1.0);
+    vec3 fCoat = vec3(rm.coat * schlickFresnel(cosD, f0c) * ggxDL(h, ac) * ggxG2L(wo, wi, ac) / (4.0 * cosO * cosI) * msC);
+    vec3 coatAtt = cTint * (coatO * disneyCoatTransmit(rm, cosI));
+    fDiff = baseDiffuse * coatAtt;
+    fSpec = (base - baseDiffuse) * coatAtt + fCoat;
+    return base * coatAtt + fCoat;
+}
+
+float disneyPdf(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
+    if (wo.z <= 0.0) return 0.0;
+    float pCoat, pSpec, pSpecTrans, pDiffRefl, pTrans;
+    disneyLobeWeights(rm, pCoat, pSpec, pSpecTrans, pDiffRefl, pTrans);
+    if (wi.z <= 0.0) {
+        float pdf = 0.0;
+        if (pTrans > 0.0) pdf += pTrans * (-wi.z * INV_PI);
+        if (pSpecTrans > 0.0) pdf += pSpecTrans * disneyPdfSpecTrans(rm, wo, wi, frontFace);
+        return pdf;
+    }
+    vec3 h = normalize(wo + wi);
+    float cosD = dot(wo, h);
+    if (cosD <= 0.0) return 0.0;
+    float pdf = pDiffRefl * (wi.z * INV_PI) + pSpec * ggxVisiblePdfL(wo, h, disneyAlpha(rm)) / (4.0 * cosD);
+    if (pCoat > 0.0) pdf += pCoat * ggxVisiblePdfL(wo, h, rm.coatRough * rm.coatRough) / (4.0 * cosD);
+    return pdf;
+}
+
+// Lob seçimi + yön (disney.cpp sampleFull); false → örnek yok.
+bool disneySampleDir(ResolvedMat rm, vec3 wo, bool frontFace, float uc, vec2 u, out vec3 wi, out bool refracted) {
+    refracted = false;
+    wi = vec3(0.0, 0.0, 1.0);
+    float pCoat, pSpec, pSpecTrans, pDiffRefl, pTrans;
+    disneyLobeWeights(rm, pCoat, pSpec, pSpecTrans, pDiffRefl, pTrans);
+    if (uc < pCoat) {
+        vec3 h = ggxSampleVisibleNormalL(wo, rm.coatRough * rm.coatRough, u);
+        wi = 2.0 * dot(wo, h) * h - wo;
+        return wi.z > 0.0;
+    }
+    if (uc < pCoat + pSpec) {
+        vec3 h = ggxSampleVisibleNormalL(wo, disneyAlpha(rm), u);
+        wi = 2.0 * dot(wo, h) * h - wo;
+        return wi.z > 0.0;
+    }
+    if (uc < pCoat + pSpec + pSpecTrans) {
+        vec3 wm = ggxSampleVisibleNormalL(wo, max(disneyAlpha(rm), 1e-4), u);
+        float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
+        float cosI = dot(wm, wo);
+        float sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);
+        if (sin2T >= 1.0) return false;
+        wi = eta * (-wo) + (eta * cosI - sqrt(1.0 - sin2T)) * wm;
+        refracted = true;
+        return wi.z < 0.0;
+    }
+    wi = cosineSampleHemisphere(u);
+    if (uc >= pCoat + pSpec + pSpecTrans + pDiffRefl) {
+        wi.z = -wi.z;
+        refracted = true;
+    }
+    return true;
 }
 
 bool isMatDelta(ResolvedMat rm) {
@@ -803,75 +1209,13 @@ void evalBsdf(ResolvedMat rm, vec3 wo, vec3 wi, SurfHit sh,
         return;
     }
 
-    // Birleşik OpenPBR / Disney
-    float a = max(rm.roughness * rm.roughness, 0.002);
-    float f0s = abs(rm.ior - 1.5) > 1e-3 ? pow((rm.ior - 1.0) / (rm.ior + 1.0), 2.0) : (0.08 * rm.specular);
-    vec3 f0 = mix(vec3(f0s), rm.baseColor, rm.metallic);
-    float diffW = (1.0 - rm.metallic) * (1.0 - rm.specTrans);
-    float transW = (1.0 - rm.metallic) * rm.specTrans;
-
-    float wSpec = clamp(mix(0.25, 0.9, rm.metallic), 0.1, 0.95);
-    float wCoat = rm.coat > 0.0 ? 0.25 * rm.coat : 0.0;
-    float wTrans = transW * 0.6;
-    float wDiff = max(0.05, diffW * (1.0 - wSpec));
-    float wSum = wDiff + wSpec + wCoat + wTrans;
-    wDiff /= wSum; wSpec /= wSum; wCoat /= wSum; wTrans /= wSum;
-
-    if (NoO > 0.0 && NoI > 0.0) {
-        vec3 H = normalize(wo + wi);
-        float NoH = max(dot(sh.n, H), 1e-6);
-        float VoH = max(dot(wo, H), 1e-6);
-        // Difüz + Sheen
-        float fd90 = 0.5 + 2.0 * rm.roughness * VoH * VoH;
-        float fl = 1.0 + (fd90 - 1.0) * pow(1.0 - NoI, 5.0);
-        float fv = 1.0 + (fd90 - 1.0) * pow(1.0 - NoO, 5.0);
-        vec3 diff = rm.baseColor * (INV_PI * fl * fv * diffW);
-        if (rm.sheen > 0.0) {
-            diff += rm.sheenColor * (rm.sheen * pow(1.0 - VoH, 5.0) * diffW * INV_PI);
-        }
-        // GGX Speküler
-        vec3 F = schlickFresnel3(VoH, f0);
-        float D = ggxD(NoH, a);
-        float G = ggxG1(NoO, a) * ggxG1(NoI, a);
-        vec3 spec = F * (D * G / max(4.0 * NoO * NoI, 1e-6));
-        float pSpec = D * NoH / max(4.0 * VoH, 1e-6);
-        float pCoat = 0.0;
-        if (rm.coat > 0.0) {
-            float ac = max(rm.coatRough * rm.coatRough, 0.002);
-            float cf0 = pow((rm.coatIor - 1.0) / (rm.coatIor + 1.0), 2.0);
-            float Fc = schlickFresnel(VoH, cf0);
-            float Dc = ggxD(NoH, ac);
-            float Gc = ggxG1(NoO, ac) * ggxG1(NoI, ac);
-            vec3 atten = mix(vec3(1.0), rm.coatTint * (1.0 - Fc), rm.coat);
-            diff *= atten;
-            spec = spec * atten + rm.coatTint * (rm.coat * Fc * Dc * Gc / max(4.0 * NoO * NoI, 1e-6));
-            pCoat = Dc * NoH / max(4.0 * VoH, 1e-6);
-        }
-        fDiff = diff;
-        fSpec = spec;
-        fTotal = diff + spec;
-        pdfOut = wDiff * (NoI * INV_PI) + wSpec * pSpec + wCoat * pCoat;
-    } else if (NoO > 0.0 && NoI < 0.0 && transW > 0.0) {
-        float eta = sh.frontFace ? (1.0 / rm.ior) : rm.ior;
-        vec3 H = -(wo * eta + wi);
-        float hl = length(H);
-        if (hl < 1e-6) return;
-        H /= hl;
-        if (dot(H, sh.n) < 0.0) H = -H;
-        float VoH = dot(wo, H);
-        float IoH = dot(wi, H);
-        if (VoH * IoH >= 0.0) return;
-        float NoH = max(dot(sh.n, H), 1e-6);
-        float F = schlickFresnel(abs(VoH), f0s);
-        float D = ggxD(NoH, a);
-        float G = ggxG1(NoO, a) * ggxG1(abs(NoI), a);
-        float denom = eta * VoH + IoH;
-        float denom2 = max(denom * denom, 1e-6);
-        float factor = abs(VoH * IoH) / max(NoO * abs(NoI), 1e-6);
-        fTrans = rm.baseColor * (transW * (1.0 - F) * D * G * factor * (eta * eta) / denom2);
-        fTotal = fTrans;
-        pdfOut = wTrans * (D * NoH * abs(IoH) / denom2);
-    }
+    // Birleşik OpenPBR / Disney (materials/disney.cpp ile aynı model)
+    vec3 fs, ft;
+    makeFrame(sh.n, fs, ft);
+    vec3 woL = vec3(dot(wo, fs), dot(wo, ft), NoO);
+    vec3 wiL = vec3(dot(wi, fs), dot(wi, ft), NoI);
+    fTotal = disneyEval(rm, woL, wiL, sh.frontFace, fDiff, fSpec, fTrans);
+    pdfOut = disneyPdf(rm, woL, wiL, sh.frontFace);
 }
 
 struct BsdfSampleGpu {
@@ -997,44 +1341,15 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
         return bs;
     }
 
-    // Birleşik OpenPBR / Disney örneklemesi
-    float a = max(rm.roughness * rm.roughness, 0.002);
-    float diffW = (1.0 - rm.metallic) * (1.0 - rm.specTrans);
-    float transW = (1.0 - rm.metallic) * rm.specTrans;
-    float wSpec = clamp(mix(0.25, 0.9, rm.metallic), 0.1, 0.95);
-    float wCoat = rm.coat > 0.0 ? 0.25 * rm.coat : 0.0;
-    float wTrans = transW * 0.6;
-    float wDiff = max(0.05, diffW * (1.0 - wSpec));
-    float wSum = wDiff + wSpec + wCoat + wTrans;
-    wDiff /= wSum; wSpec /= wSum; wCoat /= wSum; wTrans /= wSum;
-
+    // Birleşik OpenPBR / Disney örneklemesi (disney.cpp sampleFull)
     float uc = rand1(rng);
     vec2 u2 = rand2(rng);
-    if (uc < wDiff) {
-        vec3 wl = cosineSampleHemisphere(u2);
-        bs.wi = normalize(toWorld(wl, fs, ft, sh.n));
-    } else if (uc < wDiff + wSpec) {
-        vec3 H = normalize(toWorld(sampleGgxH(u2, a), fs, ft, sh.n));
-        bs.wi = reflect(-wo, H);
-        if (dot(bs.wi, sh.n) <= 0.0) return bs;
-    } else if (uc < wDiff + wSpec + wCoat) {
-        float ac = max(rm.coatRough * rm.coatRough, 0.002);
-        vec3 H = normalize(toWorld(sampleGgxH(u2, ac), fs, ft, sh.n));
-        bs.wi = reflect(-wo, H);
-        if (dot(bs.wi, sh.n) <= 0.0) return bs;
-    } else {
-        float eta = sh.frontFace ? (1.0 / rm.ior) : rm.ior;
-        vec3 H = normalize(toWorld(sampleGgxH(u2, a), fs, ft, sh.n));
-        vec3 refr = refract(-wo, H, eta);
-        if (dot(refr, refr) < 1e-6) {
-            bs.wi = reflect(-wo, H);
-            if (dot(bs.wi, sh.n) <= 0.0) return bs;
-        } else {
-            bs.wi = normalize(refr);
-            if (dot(bs.wi, sh.n) >= 0.0) return bs;
-            bs.refracted = true;
-        }
-    }
+    vec3 woL = vec3(dot(wo, fs), dot(wo, ft), NoO);
+    vec3 wiL;
+    bool refr;
+    if (!disneySampleDir(rm, woL, sh.frontFace, uc, u2, wiL, refr)) return bs;
+    bs.wi = normalize(toWorld(wiL, fs, ft, sh.n));
+    bs.refracted = refr;
     vec3 fd, fsp, ftr;
     evalBsdf(rm, wo, bs.wi, sh, bs.f, bs.pdf, fd, fsp, ftr);
     bs.valid = bs.pdf > 1e-7 && max(bs.f.r, max(bs.f.g, bs.f.b)) > 0.0;

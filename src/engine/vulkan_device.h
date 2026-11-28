@@ -166,6 +166,7 @@ private:
     GpuBuffer m_envPixBuf;
     GpuBuffer m_linkBuf;
     GpuBuffer m_motionBuf;
+    GpuBuffer m_bsdfLutBuf; ///< binding 20: mikro-yüzey enerji tabloları (bir kez yüklenir)
 
     // Çıktı ve Wavefront tamponları
     GpuBuffer m_outBeautyBuf;

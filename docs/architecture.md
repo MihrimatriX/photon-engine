@@ -87,6 +87,17 @@ Katmanların görevleri:
     zamanında yüklenir, derlemede bağımlılık yoktur.
   - Arka ucu olmayan cihaz nedeniyle birlikte "kullanılamaz" görünür. Örnek: "Pascal, sm_61; RT
     çekirdeği yok (OptiX 9, DXR 1.1+ ve RTXPT çalışmaz)".
+- **`VulkanDevice`** (`engine/vulkan_device.*`, `engine/shaders/`): Vulkan 1.1 compute (megakernel ve
+  4 aşamalı wavefront), `VK_KHR_ray_query` donanım RT ve `HybridDevice` (GPU + CPU). GLSL çekirdekleri
+  önceden SPIR-V'e derlenir (`scripts/compile_shaders.sh`); derlemede Vulkan SDK gerekmez.
+  - Malzemeler CPU ile aynı modeldir: `pathtracer_common.glsl` içindeki Disney/OpenPBR BSDF,
+    `materials/disney.cpp`'nin karşılığıdır (EON difüz, F82 kenar tonu, çoklu saçılma telafisi,
+    Kulla–Conty katmanları, Charlie sheen, specular ağırlığı, difüz ve speküler geçirgenlik, VNDF
+    örnekleme). Enerji tabloları CPU'da bir kez kurulur ve binding 20 ile yüklenir; iki taraf aynı
+    sayıları okur. `VulkanV2.DisneyLobesMatchCpu` 15 malzemede ortalamayı %2 içinde tutar (1024
+    örnekte fark %0,5'in altında; eski GLSL modelinde pürüzlü metal %27 sönüktü).
+  - GPU'da henüz yok: anizotropi (teğet yok, izotrop α = r²), normal haritası, ince film, metalik
+    pullar ve yüzey altı saçılma (payı difüze eklenir).
 - **`RenderSession`**: mod politikasını taşır: parti boyu, durma koşulları (hedef, süre,
   uyarlamalı yakınsama), çıktılar (AOV, geçişler) ve gürültü gidermeli çözüm.
   - Final modda parti boyu ölçülen hıza göre ~`batchSeconds` sürecek şekilde büyür. Karo-önce

@@ -127,8 +127,12 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   (ZIP); başka makinede kaynak model olmadan açılır. Ayrıntı: `integrations/README.md`.
 
 **Cihazlar ve modlar**
-- Render iki eksende ayrılır: hangi cihazda (`RenderDevice`: bugün CPU; GPU arka uçları aynı
-  arayüze eklenecek) ve hangi modda (`RenderSession`: Etkileşimli viewport ya da Son render).
+- Render iki eksende ayrılır: hangi cihazda (`RenderDevice`: CPU ya da Vulkan GPU, aynı arayüz)
+  ve hangi modda (`RenderSession`: Etkileşimli viewport ya da Son render).
+- **Vulkan GPU yolu:** hesaplama çekirdeği (megakernel ya da wavefront), donanım ışın izleme
+  (`VK_KHR_ray_query`) ve GPU + CPU birlikte (hibrit). Malzemeler CPU ile aynı modelle hesaplanır
+  (katmanlı Disney/OpenPBR: 15 malzemede fark %0,5'in altında). GPU'da henüz yok: anizotropi, normal
+  haritası, ince film, metalik pullar, yüzey altı saçılma.
   Viewport, son render, turntable ve CLI tek yoldan geçer. Makinedeki GPU'lar donanım bilgisiyle
   listelenir (ör. GTX 1080: sm_61, RT çekirdeği yok). Ayrıntı: `docs/architecture.md` §2b.
 - **Gerçek zamanlı mod (oyun motoru gibi):** viewport'ta OpenGL ile anında PBR — GGX metal/pürüzlülük,

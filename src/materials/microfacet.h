@@ -8,6 +8,7 @@
 #include "core/math/vec.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace photon {
 
@@ -126,6 +127,15 @@ inline float charlieV(float cosI, float cosO) {
 /// Charlie·Neubelt lobunun yönlü albedosu E_sh(μ, r) (renk = 1). Neubelt görünürlüğü fiziksel
 /// bir modelden gelmediği için yatayda 1'i aşabilir; malzeme lobu bu tabloyla normalleştirir.
 float charlieSheenAlbedo(float cosTheta, float roughness);
+
+/// Enerji tablolarının düğüm sayısı (μ ve α / r eksenleri).
+inline constexpr int MICROFACET_LUT_N = 32;
+
+/// GPU yol izleyicisi için tabloların düz kopyası; GLSL `bsdfLut[]` (pathtracer_common.glsl) ile
+/// aynı düzen, N = MICROFACET_LUT_N: [0, N²) E, [N², 2N²) E_a, [2N², 3N²) E_b, sonra avg0, avg1,
+/// avg2 (N'er) ve en sonda Charlie sheen E_sh (N²). Satır = α (ya da r), sütun = μ.
+/// CPU ile aynı sayıları kullanmak GPU/CPU eşliğini tablo hatasından bağımsız tutar.
+std::vector<float> microfacetEnergyTables();
 
 /// x⁵ — std::pow(x, 5) yerine iki çarpma + bir çarpma (Schlick için).
 inline float pow5(float x) {

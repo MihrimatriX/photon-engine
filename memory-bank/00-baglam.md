@@ -147,8 +147,11 @@ Her çalışma oturumunun sonunda iki şey güncellenir: aşağıdaki "Kaldığ�
   - Küre ve silindir kesişiminde pbrt-v4 ayırtacı (F6.11): uzak küçük küre ışığının kenar ışınları ıskalanıyordu.
   - USD: Rect/Disk/Sphere/CylinderLight birebir (yaklaşık uyarısı kalktı). Test verisindeki `inputs:treatAsPoint` yanlıştı: bu OpenUSD sürümünde öznitelik ön eksiz `treatAsPoint`.
   - Mitsuba altın sahnesi `shape_lights` (.photon + .usda): oran 1.0002, medyan 0.0027, p95 0.0092. Çift yüzlü ışık oranı 1.105 yapardı.
+- **2026-11-28 (oturum 14, bulut, aynı dal, dördüncü PR):**
+  - F9.10 GPU malzeme eşitliği: GLSL Disney/OpenPBR BSDF CPU modelinin karşılığı oldu (EON, F82, çoklu saçılma, Kulla–Conty katmanları, Charlie sheen, specular ağırlığı, geçirgenlik, VNDF). Mikro-yüzey enerji tabloları CPU'dan binding 20 ile yüklenir. `VulkanV2.DisneyLobesMatchCpu`: 15 malzemede fark %27'den (pürüzlü metal) %0,5'in altına indi. Cam (ayrı `Dielectric`) zaten %0,5 içindeydi.
 - **Sıradaki adımlar:**
-  - Adım 2 devamı: MaterialX kütüphanesi (usdMtlx), OCIO/ACES 2, OpenVDB, Hydra delegesi (F7.15). Disney speküler ağırlığının (F7.14) GLSL'e taşınması. Mesh yayıcılar hâlâ çift yüzlü.
+  - Adım 2 devamı: MaterialX kütüphanesi (usdMtlx), OCIO/ACES 2, OpenVDB, Hydra delegesi (F7.15). Mesh yayıcılar hâlâ çift yüzlü.
+  - GPU'da kalan malzeme özellikleri (F9.11): anizotropi, normal haritası, ince film, pullar, SSS.
   - Gerçek 3ds Max / Maya / Blender ile canlı bağlantı ve doğrudan açma denemesi (bu ortamda yok); Windows'ta `CreateProcessW` yolu.
   - Gerçek zamanlı mod: TAA (zamansal kenar yumuşatma) ve GPU Katı modunda doku/ışık desteği.
   - OIDN ile yeni sahneler (SSS kanal gürültüsü) denenmeli; yüksek performanslı RTX/RDNA kartlarda Vulkan RT benchmark ölçümü ve `bench/BASELINE.md` güncellemesi.
