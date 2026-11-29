@@ -237,6 +237,19 @@ if(PHOTON_ENABLE_WEBP)
     if(TARGET webpdecoder)
         # Kodlayıcı, sharpyuv ve demux hedefleri yine tanımlanır; varsayılan derlemeye girmesinler.
         set_property(DIRECTORY "${libwebp_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL ON)
+        # libwebp 1.6.0 + MSVC: CMake derlemesi HAVE_CONFIG_H tanımlar ve cpu.h o durumda WEBP_MSC_*
+        # makrolarını vermez. MSVC __SSE2__/__SSE4_1__ tanımlamadığından SSE2/SSE4.1 çekirdekleri boş
+        # taslak kalır, /arch:AVX2'nin __AVX2__'si ise AVX2 çekirdeklerini açar. AVX2 çekirdekleri satır
+        # sonundaki (8'den az) pikselleri SSE2 başlatmasının doldurduğu işaretçilerle işler: NULL çağrı,
+        # her WebP çözümünde erişim ihlali. Upstream dc2a7e4 (2026-11-12) korumayı kaldırdı; o düzeltmeyi
+        # içeren sürüme geçilene dek makrolar burada verilir (SSE4.1/AVX2 yine çalışma anında denetlenir).
+        if(MSVC)
+            foreach(_webp_obj webpdecode webpdspdecode webputilsdecode)
+                if(TARGET ${_webp_obj})
+                    target_compile_definitions(${_webp_obj} PRIVATE WEBP_MSC_SSE2 WEBP_MSC_SSE41 WEBP_MSC_AVX2)
+                endif()
+            endforeach()
+        endif()
         set(PHOTON_WEBP_FOUND TRUE)
         message(STATUS "WebP: building libwebp 1.6.0 (decoder only)")
     endif()

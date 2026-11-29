@@ -81,6 +81,15 @@ LONG CALLBACK reportCrash(EXCEPTION_POINTERS* ep) {
         symbolsReady = SymInitialize(proc, nullptr, TRUE) != FALSE;
     }
     CONTEXT ctx = *ep->ContextRecord;
+    // Geçersiz bir işlev işaretçisine (ör. NULL) yapılan çağrı: komut adresi hiçbir modülde değildir
+    // ve açma bilgisi yoktur, StackWalk64 ilk adımda durur. Çağrı dönüş adresini yığına itmiştir;
+    // oradan, çağıran çerçeveden yürünür.
+    if (symbolsReady && rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && SymGetModuleBase64(proc, ctx.Rip) == 0 &&
+        ctx.Rsp) {
+        ctx.Rip = *reinterpret_cast<const DWORD64*>(ctx.Rsp);
+        ctx.Rsp += sizeof(DWORD64);
+        std::fprintf(stderr, "*** Call through an invalid function pointer; walking from the caller.\n");
+    }
     STACKFRAME64 frame{};
     frame.AddrPC.Offset = ctx.Rip;
     frame.AddrPC.Mode = AddrModeFlat;

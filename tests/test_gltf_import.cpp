@@ -27,6 +27,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -686,6 +687,21 @@ const uint8_t kWebP[] = {
     0x8d, 0xf9, 0x17, 0x10, 0x14, 0xfc, 0x1f, 0x9d, 0x80, 0xa0, 0xe8, 0xba, 0xe5, 0x22, 0x66, 0x0f,
     0xc2, 0x0d, 0x18, 0x22, 0xfa, 0x1f, 0x02, 0x00};
 
+// 13×4 kayıpsız WebP (method 6): satır başına 8 pikselden uzun, böylece AVX2/SSE çekirdeklerinin
+// hem ana döngüsü hem de satır sonu (8'den az piksel) yolu çalışır. Pikseller wideWebPPixel'den.
+const uint8_t kWideWebP[] = {
+    0x52, 0x49, 0x46, 0x46, 0x4c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x40, 0x00, 0x00, 0x00, 0x2f, 0x0c, 0xc0, 0x00, 0x10, 0xb9, 0x0a, 0x44, 0xf4, 0x3f, 0x76, 0x51,
+    0xf8, 0xe8, 0x7f, 0x18, 0x14, 0xb4, 0x91, 0xa4, 0xdc, 0xdd, 0x33, 0xf3, 0xbf, 0x7f, 0xbb, 0xef,
+    0x60, 0xc5, 0x82, 0x29, 0xee, 0x0b, 0x60, 0xbf, 0xff, 0x17, 0x08, 0x24, 0x63, 0x8f, 0x1a, 0x4e,
+    0x11, 0xa8, 0xb1, 0x94, 0x8c, 0x9c, 0x07, 0x25, 0x15, 0x35, 0x1f, 0x5a, 0x3a, 0x7a, 0xae, 0x06,
+    0x50, 0xfb, 0xc7, 0x01};
+
+std::array<uint8_t, 4> wideWebPPixel(int x, int y) {
+    return {static_cast<uint8_t>(x * 19 + y * 7), static_cast<uint8_t>(x * x + y * 3),
+            static_cast<uint8_t>(255 - x * 11 - y * 13), static_cast<uint8_t>(255 - ((x + y) % 4) * 40)};
+}
+
 void writeWebP(const fs::path& p) {
     std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(kWebP), sizeof(kWebP));
 }
@@ -705,6 +721,22 @@ TEST(GltfImport, WebPDecodesFromMemory) {
     const auto rgb = loadImageLDRMemory(kWebP, static_cast<int>(sizeof(kWebP)), TextureEncoding::Linear);
     ASSERT_TRUE(rgb.has_value());
     EXPECT_NEAR(rgb->getPixel(0, 1).b, 1.0f, 1e-6f);
+
+    // Geniş satırlar: SIMD ana döngüsü + satır sonu, RGBA ve RGB çıkışı.
+    ASSERT_TRUE(loadRGBA8Memory(kWideWebP, sizeof(kWideWebP), px, w, h));
+    ASSERT_EQ(w, 13);
+    ASSERT_EQ(h, 4);
+    ASSERT_EQ(px.size(), 13u * 4u * 4u);
+    const auto wide = loadImageLDRMemory(kWideWebP, static_cast<int>(sizeof(kWideWebP)), TextureEncoding::Linear);
+    ASSERT_TRUE(wide.has_value());
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 13; ++x) {
+            const std::array<uint8_t, 4> e = wideWebPPixel(x, y);
+            for (int c = 0; c < 4; ++c)
+                EXPECT_EQ(px[static_cast<size_t>((y * 13 + x) * 4 + c)], e[static_cast<size_t>(c)]) << x << "," << y;
+            EXPECT_NEAR(wide->getPixel(x, y).r, e[0] / 255.0f, 1e-4f) << x << "," << y;
+            EXPECT_NEAR(wide->getPixel(x, y).b, e[2] / 255.0f, 1e-4f) << x << "," << y;
+        }
 }
 
 TEST(GltfImport, WebPDecodesFromFile) {

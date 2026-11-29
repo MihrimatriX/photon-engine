@@ -12,7 +12,7 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | cgltf | `v1.15` | MIT | FetchContent, başlık (`photon_io`) |
 | meshoptimizer | `v1.3`; yalnız çözücü kaynakları (`vertexcodec`, `indexcodec`, `vertexfilter`), kitaplığın kendi CMake'i kullanılmaz | MIT | statik (`photon_meshopt` → `photon_io`); testler aynı dosyalardaki kodlayıcıyı da çağırır |
 | Draco (Google) | `1.5.9`; yalnız glTF bit akışı (`DRACO_GLTF_BITSTREAM`), araçlar, testler, kurulum kapalı; önce kurulu paket (`draco::draco`) aranır | Apache-2.0 | statik (`photon_io`), `PHOTON_ENABLE_DRACO`; testler kodlayıcıyı da kullanır |
-| libwebp (Google) | `v1.6.0`; yalnız çözücü kitaplık (`webpdecoder`), araçlar ve kodlayıcı derlenmez | BSD-3-Clause + patent izni (`PATENTS`) | statik (`photon_core`), `PHOTON_ENABLE_WEBP`; `COPYING` ve `PATENTS` → paket `lisanslar/` |
+| libwebp (Google) | `v1.6.0`; yalnız çözücü kitaplık (`webpdecoder`), araçlar ve kodlayıcı derlenmez | BSD-3-Clause + patent izni (`PATENTS`) | statik (`photon_core`), `PHOTON_ENABLE_WEBP`; MSVC'de `WEBP_MSC_*` makroları verilir (upstream dc2a7e4'ün karşılığı, CMakeLists.txt); `COPYING` ve `PATENTS` → paket `lisanslar/` |
 | nlohmann/json | vcpkg 3.12.0 (yedek: 3.11.3) | MIT | başlık (`photon_scene`, uygulama) |
 | googletest | `v1.14.0` | BSD-3-Clause | statik, yalnız testler |
 | glfw3 | vcpkg 3.5.1 (yedek: 3.4) | Zlib | dinamik (`glfw3.dll`) |
