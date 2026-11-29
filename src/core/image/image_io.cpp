@@ -1,6 +1,7 @@
 // image_io.cpp — Görüntü dosyası G/Ç uygulaması: stb_image (PNG/JPG/HDR okuma),
-// stb_image_write (PNG/JPG yazma) ve tinyexr (EXR okuma/yazma). Bu dosya her üç tek-başlık
-// kütüphanenin uygulamasını (IMPLEMENTATION makroları) derleyen tek yerdir.
+// stb_image_write (PNG/JPG yazma), tinyexr (EXR okuma/yazma) ve (derlemede varsa) libwebp (WebP
+// okuma). Bu dosya üç tek-başlık kütüphanenin uygulamasını (IMPLEMENTATION makroları) derleyen tek
+// yerdir.
 // Akış (yazma): doğrusal radyans → pozlama (EV) → ton eşleme → sRGB → dither → 8-bit.
 // Narrow paths are UTF-8 on every platform; on Windows stb converts them to UTF-16.
 #define STBI_WINDOWS_UTF8
@@ -23,6 +24,10 @@
 #pragma warning(pop)
 #endif
 
+#ifdef PHOTON_HAS_WEBP
+#include <webp/decode.h>
+#endif
+
 #include "core/image/image_io.h"
 #include "core/color/transfer.h"
 #include "core/platform/path.h"
@@ -34,6 +39,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -52,6 +58,48 @@ bool imageFileOk(const std::string& path) {
 
 bool imageDimsOk(int w, int h) {
     return w > 0 && h > 0 && w <= kMaxImageDim && h <= kMaxImageDim;
+}
+
+bool isWebP(const unsigned char* p, size_t n) {
+    return n >= 12 && std::memcmp(p, "RIFF", 4) == 0 && std::memcmp(p + 8, "WEBP", 4) == 0;
+}
+
+bool fileIsWebP(const std::string& path) {
+    std::ifstream f(pathFromUtf8(path), std::ios::binary);
+    unsigned char head[12] = {};
+    return f.read(reinterpret_cast<char*>(head), sizeof(head)) && isWebP(head, sizeof(head));
+}
+
+std::vector<unsigned char> readWholeFile(const std::string& path) {
+    std::vector<unsigned char> bytes;
+    if (!imageFileOk(path)) return bytes;
+    std::ifstream f(pathFromUtf8(path), std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return bytes;
+}
+
+/// WebP → 8 bit RGB (channels 3) ya da RGBA (4). stb_image WebP okumaz; glTF'te EXT_texture_webp,
+/// glTF-Transform/gltfpack çıktıları ve web'den inen dokular bu yoldan gelir. Kayıplı ve kayıpsız
+/// WebP aynı çağrıyla açılır; canlandırılmış WebP'nin yalnız ilk karesi okunur.
+bool decodeWebP(const unsigned char* bytes, size_t size, int channels, std::vector<uint8_t>& out, int& w, int& h) {
+#ifdef PHOTON_HAS_WEBP
+    if (!bytes || !isWebP(bytes, size) || size > kMaxImageFileBytes) return false;
+    if (!WebPGetInfo(bytes, size, &w, &h) || !imageDimsOk(w, h)) return false;
+    out.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * static_cast<size_t>(channels));
+    const int stride = w * channels;
+    const uint8_t* ok = channels == 4 ? WebPDecodeRGBAInto(bytes, size, out.data(), out.size(), stride)
+                                      : WebPDecodeRGBInto(bytes, size, out.data(), out.size(), stride);
+    if (!ok) out.clear();
+    return ok != nullptr;
+#else
+    (void)bytes, (void)size, (void)channels, (void)out, (void)w, (void)h;
+    return false;
+#endif
+}
+
+bool decodeWebPFile(const std::string& path, int channels, std::vector<uint8_t>& out, int& w, int& h) {
+    const std::vector<unsigned char> bytes = readWholeFile(path);
+    return decodeWebP(bytes.data(), bytes.size(), channels, out, w, h);
 }
 
 /// Kaydedilecek görüntünün ekran değerleri (rgb sıralı, [0, 1]). OCIO operatörlerinde toneMapRow
@@ -502,6 +550,14 @@ std::optional<Image> loadImageLDR(const std::string& path, TextureEncoding encod
         std::cerr << "LDR Load Error: missing or oversized file: " << path << std::endl;
         return std::nullopt;
     }
+    if (fileIsWebP(path)) {
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        if (decodeWebPFile(path, 3, px, w, h)) return imageFromRgb8(px.data(), w, h, encoding);
+        std::cerr << "LDR Load Error: " << (webpSupported() ? "corrupt WebP" : "WebP support not built")
+                  << " for path: " << path << std::endl;
+        return std::nullopt;
+    }
     int w = 0, h = 0, channels = 0;
     if (!stbi_info(path.c_str(), &w, &h, &channels)) {
         std::cerr << "LDR Load Error: " << stbi_failure_reason() << " for path: " << path << std::endl;
@@ -531,6 +587,11 @@ std::optional<Image> loadImageLDRMemory(const unsigned char* bytes, int size, Te
     if (!bytes || size <= 0) return std::nullopt;
     if (static_cast<uint64_t>(size) > kMaxImageFileBytes) return std::nullopt;
     int w = 0, h = 0, channels = 0;
+    if (isWebP(bytes, static_cast<size_t>(size))) {
+        std::vector<uint8_t> px;
+        if (!decodeWebP(bytes, static_cast<size_t>(size), 3, px, w, h)) return std::nullopt;
+        return imageFromRgb8(px.data(), w, h, encoding);
+    }
     if (!stbi_info_from_memory(bytes, size, &w, &h, &channels) || !imageDimsOk(w, h)) return std::nullopt;
     if (stbi_is_hdr_from_memory(bytes, size)) return std::nullopt;
     uint8_t* data = stbi_load_from_memory(bytes, size, &w, &h, &channels, 3);
@@ -544,9 +605,18 @@ std::optional<Image> loadImageLDRMemory(const unsigned char* bytes, int size, Te
 
 namespace photon {
 
+bool webpSupported() {
+#ifdef PHOTON_HAS_WEBP
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool loadRGBA8(const std::string& path, std::vector<uint8_t>& out, int& w, int& h) {
     int channels = 0;
     if (!imageFileOk(path)) return false;
+    if (fileIsWebP(path)) return decodeWebPFile(path, 4, out, w, h);
     uint8_t* data = stbi_load(path.c_str(), &w, &h, &channels, 4);
     if (!data) return false;
     if (!imageDimsOk(w, h)) {
@@ -560,6 +630,7 @@ bool loadRGBA8(const std::string& path, std::vector<uint8_t>& out, int& w, int& 
 
 bool loadRGBA8Memory(const unsigned char* bytes, int size, std::vector<uint8_t>& out, int& w, int& h) {
     if (!bytes || size <= 0 || static_cast<uint64_t>(size) > kMaxImageFileBytes) return false;
+    if (isWebP(bytes, static_cast<size_t>(size))) return decodeWebP(bytes, static_cast<size_t>(size), 4, out, w, h);
     int channels = 0;
     if (!stbi_info_from_memory(bytes, size, &w, &h, &channels) || !imageDimsOk(w, h)) return false;
     uint8_t* data = stbi_load_from_memory(bytes, size, &w, &h, &channels, 4);

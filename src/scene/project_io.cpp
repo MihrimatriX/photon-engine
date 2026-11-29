@@ -23,6 +23,8 @@
 #include "geometry/mesh.h"
 #include "core/platform/path.h"
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -232,7 +234,11 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     if (n.material) j["material"] = ctx.materialId(n.material);
     // Paketleme: her mesh ikili saklanır, kaynak dosya bağı yazılmaz (paket kendi kendine yeter).
     const bool packaging = ctx.paths.hooks && ctx.paths.hooks->storeMesh;
-    if (!packaging && !n.sourcePath.empty()) j["source"] = relPath(n.sourcePath, ctx.paths.base);
+    if (!packaging && !n.sourcePath.empty()) {
+        j["source"] = relPath(n.sourcePath, ctx.paths.base);
+        // 2: içe aktarma dosyanın düğüm ağacıyla (glTF 2026-11'den önce düz liste kaydediliyordu).
+        if (!n.legacyFlatImport) j["layout"] = 2;
+    }
     if (!packaging && n.sourceIndex >= 0) j["sourceIndex"] = n.sourceIndex;
     if (n.type == SceneNodeType::Sphere) j["radius"] = n.sphereRadius;
     if (packaging && n.type == SceneNodeType::Mesh && n.mesh) {
@@ -373,7 +379,11 @@ void rebuildSourceChildren(const json& children, SceneNode& parent,
 std::unique_ptr<SceneNode> sourceGroupFromJson(const json& j, LoadCtx& ctx) {
     const std::string src = resolvePath(j.value("source", std::string()), ctx.base);
     std::string err;
-    std::unique_ptr<SceneNode> group = importModelFile(src, &err);
+    ModelImportOptions options;
+    std::string ext = pathToUtf8(pathFromUtf8(src).extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    options.legacyFlatGltf = (ext == ".gltf" || ext == ".glb") && j.value("layout", 1) < 2;
+    std::unique_ptr<SceneNode> group = importModelFile(src, &err, options);
     if (!group) {
         ctx.warnings.push_back(err);
         return nullptr;

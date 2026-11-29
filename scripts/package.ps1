@@ -104,6 +104,13 @@ if (Test-Path (Join-Path $build '_deps\alembic-src')) {
     Copy-License 'alembic' @() @('alembic-src')
     Copy-License 'imath' @() @('imath-src')
 }
+# glTF sıkıştırması ve WebP dokular.
+Copy-License 'meshoptimizer' @() @('meshoptimizer-src')
+if (Test-Path (Join-Path $build '_deps\draco-src')) { Copy-License 'draco' @() @('draco-src') }
+if (Test-Path (Join-Path $build '_deps\libwebp-src')) {
+    Copy-License 'libwebp' @() @('libwebp-src')
+    Copy-Item (Join-Path $build '_deps\libwebp-src\PATENTS') "$out\lisanslar\libwebp-patents.txt"
+}
 # tinyexr'in BSD-3 metni ayrı dosyada değil, başlığın en üstündeki yorum bloğunda.
 $h = Get-Content (Join-Path $build '_deps\tinyexr-src\tinyexr.h') -TotalCount 120
 $end = 3; while ($end -lt $h.Count -and $h[$end] -notmatch '^\s*#') { $end++ }

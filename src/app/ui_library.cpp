@@ -298,7 +298,7 @@ void Application::drawLibraryTextures() {
     const ui::Palette& pal = ui::palette();
     if (ui::GhostButton(ICON_IMAGE_PLUS "  Doku ekle…", ImVec2(-FLT_MIN, 0))) {
         std::string path;
-        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp"}};
+        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
         if (showFileDialog(path, FileDialogMode::Open, "Doku seç", f, 1)) m_s.textures.push_back(path);
     }
     ImGui::Spacing();

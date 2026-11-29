@@ -183,8 +183,10 @@ int main(int argc, char** argv) {
         data.lights.push_back(l);
         data.camera = {{"target", {278, 273, 277.5}}, {"radius", 1050}, {"theta", PI * 0.5f}, {"phi", -PI * 0.5f}, {"fov", 40}};
     } else if (isSupportedModelFile(o.input)) {
-        auto node = importModelFile(o.input, &err);
+        std::vector<std::string> importWarnings;
+        auto node = importModelFile(o.input, &err, {}, &importWarnings);
         if (!node) { std::cerr << err << std::endl; return 1; }
+        for (const std::string& w : importWarnings) std::cerr << "Uyarı: " << w << std::endl;
         // Uygulamadaki "boş sahneye model" yolunun aynısı: modeli zemine oturt ve
         // ortala, "Ürün Stüdyosu" preset'ini (HDRI + softbox'lar) uygula.
         if (const AABB nb = SceneGraph::nodeWorldBounds(*node); nb.pMin.x <= nb.pMax.x) {

@@ -66,6 +66,7 @@ std::unique_ptr<SceneNode> cloneNodeRec(const SceneNode& src, bool cloneMaterial
     n->pickId = src.pickId;
     n->sourcePath = src.sourcePath;
     n->sourceIndex = src.sourceIndex;
+    n->legacyFlatImport = src.legacyFlatImport;
     if (src.material) {
         if (!cloneMaterials) {
             n->material = src.material;

@@ -48,6 +48,13 @@ target_include_directories(photon_core SYSTEM
 
 target_link_libraries(photon_core PRIVATE photon_build_flags)
 
+if(PHOTON_WEBP_FOUND)
+    target_link_libraries(photon_core PRIVATE webpdecoder)
+    # Çözücünün başlıkları kaynak ağacında src/webp/ altında (kurulumdaki <webp/decode.h> düzeni).
+    target_include_directories(photon_core SYSTEM PRIVATE "${libwebp_SOURCE_DIR}/src")
+    target_compile_definitions(photon_core PRIVATE PHOTON_HAS_WEBP=1)
+endif()
+
 if(PHOTON_OCIO_FOUND)
     target_link_libraries(photon_core PRIVATE OpenColorIO::OpenColorIO)
     target_compile_definitions(photon_core PUBLIC PHOTON_HAS_OCIO=1)

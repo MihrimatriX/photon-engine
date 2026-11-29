@@ -90,11 +90,15 @@ std::optional<Image> loadImageHDR(const std::string& path);
 /// Load EXR image (from OpenEXR .exr format)
 std::optional<Image> loadImageEXR(const std::string& path);
 
-/// Load an 8-bit PNG/JPG/TGA/BMP file. Fails for .hdr (use loadImageHDR).
+/// Bu derleme WebP okuyabiliyor mu (libwebp)? WebP dosyaları uzantıdan değil imzadan tanınır.
+bool webpSupported();
+
+/// Load an 8-bit PNG/JPG/TGA/BMP (and, when built with libwebp, WebP) file. Fails for .hdr (use
+/// loadImageHDR).
 std::optional<Image> loadImageLDR(const std::string& path,
                                   TextureEncoding encoding = TextureEncoding::SRGB);
 
-/// Decode a PNG/JPG/TGA blob already in memory. Empty if stb cannot read it.
+/// Decode a PNG/JPG/TGA (or WebP) blob already in memory. Empty if it cannot be read.
 std::optional<Image> loadImageLDRMemory(const unsigned char* bytes, int size,
                                         TextureEncoding encoding = TextureEncoding::SRGB);
 

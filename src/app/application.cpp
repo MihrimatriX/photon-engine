@@ -277,7 +277,7 @@ void Application::scanFolderAssets() {
         if (isSupportedModelFile(pathToUtf8(e.path()))) m_s.models.push_back(pathToUtf8(e.path()));
     std::sort(m_s.models.begin(), m_s.models.end());
     for (const auto& e : fs::directory_iterator(pathFromUtf8(m_s.assetsRoot) / "textures", ec))
-        if (hasExt(e.path(), {".png", ".jpg", ".jpeg", ".tga", ".bmp"}))
+        if (hasExt(e.path(), {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}))
             m_s.textures.push_back(pathToUtf8(e.path()));
 }
 
@@ -350,7 +350,7 @@ void Application::processDrops() {
             applyEnvironment(a);
         } else if (hasExt(fp, {".photon", ".photonpack"})) {
             confirmDiscard([this, p] { openProject(p); });
-        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp"})) {
+        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})) {
             if (std::find(m_s.textures.begin(), m_s.textures.end(), p) == m_s.textures.end()) m_s.textures.push_back(p);
             SceneNode* n = selectedNode();
             auto d = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;

@@ -401,8 +401,9 @@ image.h — RGB görüntü: dokular, ortam (HDR) haritaları, çözülmüş rend
 ### `src/core/image/image_io.cpp`
 
 image_io.cpp — Görüntü dosyası G/Ç uygulaması: stb_image (PNG/JPG/HDR okuma),
-stb_image_write (PNG/JPG yazma) ve tinyexr (EXR okuma/yazma). Bu dosya her üç tek-başlık
-kütüphanenin uygulamasını (IMPLEMENTATION makroları) derleyen tek yerdir.
+stb_image_write (PNG/JPG yazma), tinyexr (EXR okuma/yazma) ve (derlemede varsa) libwebp (WebP
+okuma). Bu dosya üç tek-başlık kütüphanenin uygulamasını (IMPLEMENTATION makroları) derleyen tek
+yerdir.
 Akış (yazma): doğrusal radyans → pozlama (EV) → ton eşleme → sRGB → dither → 8-bit.
 Narrow paths are UTF-8 on every platform; on Windows stb converts them to UTF-16.
 
@@ -993,17 +994,41 @@ dosya yanında aranır, gömülüyse doku önbelleğine çıkarılır.
 
 ### `src/io/gltf_loader.cpp`
 
-gltf_loader.cpp — cgltf ile glTF 2.0 okuma ve motor türlerine dönüştürme.
-glTF, ikili tamponlara işaret eden bir JSON'dur: buffer → bufferView → accessor zinciri.
-Bu zincirdeki her uzunluk/ofset güvenilmez girdi sayılıp burada doğrulanır.
-Dönüşümler: düğüm matrisi (sütun-öncelikli) → Transform, konum/normal → dünya uzayı,
-pbrMetallicRoughness → DisneyMaterial, baseColor dokusu → albedo görüntüsü.
+gltf_loader.cpp — cgltf ile glTF 2.0 okuma ve ortak içe aktarma katmanına (ImportedModel) çevirme.
+
+glTF, ikili tamponlara işaret eden bir JSON'dur: buffer → bufferView → accessor zinciri. Bu
+zincirdeki her uzunluk/ofset güvenilmez girdi sayılıp burada doğrulanır (sparse ve sıkıştırılmış
+görünümler dahil); tek bozuk indeks ya da NaN dosyayı reddeder (ya hep ya hiç).
+
+Dönüşümler:
+  - Düğüm ağacı ImportedNode'a (yerel dönüşüm, ad); mesh'ler düğümün yerel uzayında, aynı
+    primitive'i kullanan düğümler aynı TriangleMesh'i paylaşır (EXT_mesh_gpu_instancing dahil).
+  - İskeletli mesh varsayılan duruşta (eklemlerin dünya matrisi × ters bağlama matrisi) dünya
+    uzayına çözülür; morf hedefleri düğümün/mesh'in varsayılan ağırlıklarıyla uygulanır.
+  - Malzeme: pbrMetallicRoughness + KHR_materials_* → DisneyMaterial; tam geçirgen, dokusuz
+    yalıtkan → Dielectric (hacim soğurması, ince duvar, dispersiyon). Dokular dosya yoluyla bağlanır
+    (gömülüler doku önbelleğine yazılır) ki proje kaydı ve malzeme paneli onları görsün. Faktör ×
+    doku çarpımları, normal ölçeği ve alfa kipleri türetilmiş dokuya pişirilir; motorun dokuyla
+    taşıyamadığı girişlerde (vernik, sheen, emisyon dokusu, ...) doku ortalaması kullanılır ve
+    uyarı verilir. KHR_texture_transform mesh UV'lerine uygulanır.
+  - KHR_lights_punctual → ImportedLight, kameralar → ImportedCamera (dünya uzayında).
+  - Sıkıştırma: EXT_meshopt_compression (meshoptimizer), KHR_draco_mesh_compression (Draco, derlemede
+    varsa). EXT_texture_webp görüntüsü yedek PNG/JPEG'den önce seçilir (libwebp, derlemede varsa).
 
 ### `src/io/gltf_loader.h`
 
 gltf_loader.h — glTF 2.0 (.gltf / .glb) sahne yükleyicisinin arayüzü.
-Düğüm ağacı dünya uzayına düzleştirilir; her üçgen primitive ayrı bir TriangleMesh olur,
-PBR metallic-roughness malzemesi DisneyMaterial'e çevrilir.
+
+loadModel ortak içe aktarma katmanını (ImportedModel) doldurur: düğüm ağacı ve adlar korunur,
+aynı mesh'i kullanan düğümler geometriyi paylaşır, KHR_lights_punctual ışıkları ve kameralar
+alınır, iskeletli ve morf hedefli mesh'ler varsayılan duruşlarıyla gelir. Malzemeler
+pbrMetallicRoughness + KHR_materials_* uzantılarından motorun Disney/OpenPBR malzemesine (tam
+geçirgen yalıtkanlarda cam malzemesine) çevrilir; faktör × doku çarpımları dokuya pişirilir,
+KHR_texture_transform mesh UV'lerine uygulanır. Sıkıştırma: EXT_meshopt_compression ve
+(derlemede varsa) KHR_draco_mesh_compression; WebP dokular (EXT_texture_webp) libwebp ile.
+
+load eski düz biçimdir: her primitive dünya uzayına gömülü ayrı bir mesh. Hiyerarşiden önce
+kaydedilmiş projeler parçalarını bu sırayla eşler.
 
 ### `src/io/imported_model.cpp`
 

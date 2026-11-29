@@ -145,14 +145,96 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(stb tinyobjloader tinyexr)
 
-# cgltf – single-header glTF 2.0 loader
+# cgltf – single-header glTF 2.0 loader (1.15: KHR_materials_anisotropy / dispersion /
+# diffuse_transmission, EXT_texture_webp ayrıştırma)
 FetchContent_Declare(
     cgltf
     GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
-    GIT_TAG        v1.13
+    GIT_TAG        v1.15
     SOURCE_SUBDIR  photon-headers-only
 )
 FetchContent_MakeAvailable(cgltf)
+
+# meshoptimizer (MIT) – yalnız çözücüler: EXT_meshopt_compression (gltfpack, glTF-Transform).
+# Kütüphanenin kendi CMake'i yerine üç kaynak dosyası derlenir.
+FetchContent_Declare(
+    meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG        v1.3
+    SOURCE_SUBDIR  photon-headers-only
+)
+FetchContent_MakeAvailable(meshoptimizer)
+add_library(photon_meshopt STATIC
+    "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp"
+    "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp"
+    "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp")
+target_include_directories(photon_meshopt SYSTEM PUBLIC "${meshoptimizer_SOURCE_DIR}/src")
+set_target_properties(photon_meshopt PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Draco (Google, Apache-2.0): KHR_draco_mesh_compression ile sıkıştırılmış glTF geometrisi.
+# Önce kurulu paket (vcpkg "draco"), yoksa sabit sürüm kaynaktan statik derlenir: yalnız glTF bit
+# akışının özellikleri (DRACO_GLTF_BITSTREAM), araçlar, testler ve kurulum kapalı.
+option(PHOTON_ENABLE_DRACO "Draco-compressed glTF (KHR_draco_mesh_compression)" ON)
+set(PHOTON_DRACO_FOUND FALSE)
+if(PHOTON_ENABLE_DRACO)
+    find_package(draco CONFIG QUIET)
+    if(draco_FOUND AND TARGET draco::draco)
+        set(PHOTON_DRACO_FOUND TRUE)
+        message(STATUS "Draco: found ${draco_VERSION}")
+    else()
+        set(DRACO_GLTF_BITSTREAM ON CACHE BOOL "" FORCE)
+        set(DRACO_BUILD_EXECUTABLES OFF CACHE BOOL "" FORCE)
+        set(DRACO_TESTS OFF CACHE BOOL "" FORCE)
+        set(DRACO_INSTALL OFF CACHE BOOL "" FORCE)
+        set(DRACO_JS_GLUE OFF CACHE BOOL "" FORCE)
+        # Draco BUILD_SHARED_LIBS açıkken ayrıca paylaşılan kitaplık kurar; motor statik bağlar.
+        # PIC: diğer gömülü kitaplıklar gibi (ileride paylaşılan eklentiye de bağlanabilsin).
+        set(_photon_shared_libs "${BUILD_SHARED_LIBS}")
+        set(_photon_pic "${CMAKE_POSITION_INDEPENDENT_CODE}")
+        set(BUILD_SHARED_LIBS OFF)
+        set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+        FetchContent_Declare(draco
+            GIT_REPOSITORY https://github.com/google/draco.git
+            GIT_TAG        1.5.9
+            GIT_SHALLOW    TRUE
+            SYSTEM)
+        FetchContent_MakeAvailable(draco)
+        set(BUILD_SHARED_LIBS "${_photon_shared_libs}")
+        set(CMAKE_POSITION_INDEPENDENT_CODE "${_photon_pic}")
+        if(TARGET draco::draco)
+            set(PHOTON_DRACO_FOUND TRUE)
+            message(STATUS "Draco: building 1.5.9 (glTF bitstream only)")
+        endif()
+    endif()
+endif()
+
+# libwebp (Google, BSD-3): WebP dokular (EXT_texture_webp, glTF-Transform/gltfpack çıktıları, web
+# dokuları). Yalnız çözücü kitaplık (webpdecoder) bağlanır; araçlar ve kodlayıcı derlenmez.
+option(PHOTON_ENABLE_WEBP "WebP texture decoding (libwebp)" ON)
+set(PHOTON_WEBP_FOUND FALSE)
+if(PHOTON_ENABLE_WEBP)
+    foreach(_webp_opt ANIM_UTILS CWEBP DWEBP GIF2WEBP IMG2WEBP VWEBP WEBPINFO LIBWEBPMUX WEBPMUX EXTRAS)
+        set(WEBP_BUILD_${_webp_opt} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    set(_photon_shared_libs "${BUILD_SHARED_LIBS}")
+    set(_photon_pic "${CMAKE_POSITION_INDEPENDENT_CODE}")
+    set(BUILD_SHARED_LIBS OFF)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    FetchContent_Declare(libwebp
+        GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+        GIT_TAG        v1.6.0
+        GIT_SHALLOW    TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(libwebp)
+    set(BUILD_SHARED_LIBS "${_photon_shared_libs}")
+    set(CMAKE_POSITION_INDEPENDENT_CODE "${_photon_pic}")
+    if(TARGET webpdecoder)
+        # Kodlayıcı, sharpyuv ve demux hedefleri yine tanımlanır; varsayılan derlemeye girmesinler.
+        set_property(DIRECTORY "${libwebp_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL ON)
+        set(PHOTON_WEBP_FOUND TRUE)
+        message(STATUS "WebP: building libwebp 1.6.0 (decoder only)")
+    endif()
+endif()
 
 # ufbx – FBX (ikili/ASCII) yükleyici, MIT ya da kamu malı (tek .c + .h). Deponun tamamı
 # (~78 MB test verisi) yerine yalnız iki dosya, sabit sürüm ve SHA-256 ile indirilir.

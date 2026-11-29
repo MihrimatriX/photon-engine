@@ -159,6 +159,33 @@ profilleri yalnız koni olarak, SSS/dispersiyon/kostik yok, görüntüleyiciden 
 Işıklar ve ortam da belgede sade tanımlar olarak tutulur (`LightDesc`, `EnvironmentDesc`); her
 derlemede `buildLights()` / `buildEnvironment()` ile değişmez render nesnelerine dönüşür.
 
+### 3a. İçe aktarma (io/, scene/model_import)
+
+FBX, glTF, Alembic ve USD yükleyicileri ortak `ImportedModel`'i doldurur (io/imported_model.h): düğüm
+ağacı yerel dönüşümlerle, mesh'ler düğümün yerel uzayında, aynı kaynağı kullanan düğümler aynı
+`TriangleMesh`'i paylaşır. `importModelFile` bunu `SceneGraph` grubuna çevirir; `meshes[i]`'nin sırası
+`sourceIndex` olur ve proje dosyası parçaları bu sırayla eşler.
+
+**glTF (io/gltf_loader.cpp, cgltf 1.15).** Her (düğüm, primitive) bir parça; geometri önbelleği
+(primitive, düğüm) anahtarlıdır ama düğüm yalnız iskeletli ya da düğüme özel morf ağırlıklı mesh'te
+anahtara girer, gerisi paylaşılır. İskelet ve morf varsayılan duruşta pişirilir (iskeletli mesh, glTF
+kuralıyla, düğüm dönüşümünü yok sayıp köke birim dönüşümle konur). `EXT_mesh_gpu_instancing` örnekleri
+mesh'i paylaşan çocuk düğümlerdir. Sıkıştırma okumadan önce açılır: meshopt görünümleri `view->data`'ya
+(sahipliği cgltf'te, `cgltf_free` bırakır), Draco primitive'i kendi okuyucusuyla.
+
+Malzemeler motorun Disney/OpenPBR malzemesine gider; tam geçirgen, dokusuz, opak yalıtkan `Dielectric`
+olur (hacim varsa soğurma ve Abbe = 20 / dispersiyon, yoksa ince duvar + ince film). Motor dokuyu yalnız
+taban rengi, pürüz/metal, normal ve opaklıkta taşır: faktör × doku çarpımı bu dördünde türetilmiş dokuya
+pişirilir (taban rengi doğrusal EXR, diğerleri PNG), diğer dokulu girişler dokunun ortalamasıyla alınır
+ve uyarıya yazılır. `KHR_texture_transform` mesh UV'sine uygulanır (tek UV kümesi: taban renginin);
+dönüş yönü spesifikasyonun metnine ve Khronos TextureTransformTest'e uyar (README'deki GLSL'in tersi).
+Işık şiddeti glTF'in sayısal değeriyle alınır; modelin merkezindeki toplam ışınım 50'yi aşarsa dosya
+fotometrik birim yazmıştır (Blender W × 683) ve 683'e bölünür.
+
+Hiyerarşiden önce kaydedilmiş projelerde glTF parçaları dünya uzayına gömülü düz bir liste olarak
+eşleniyordu: bu projelerin kaynak grubunda `"layout": 2` yoktur, `ModelImportOptions::legacyFlatGltf`
+ile aynı düz biçimde açılır ve `SceneNode::legacyFlatImport` yeniden kayıtta korunur.
+
 ## 4. Geri al
 
 `UndoStack<DocSnapshot>`: her düzenlemeden önce belgenin tam kopyası (ağaç + ışıklar + ortam).

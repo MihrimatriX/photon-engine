@@ -124,7 +124,16 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   pişirilmez; uyarı düğümün adını verir ve sabit değer kullanılır.
 - **Alembic (.abc)** (Houdini, Maya, Marvelous Designer, Blender, C4D önbellekleri): Xform hiyerarşisi,
   PolyMesh ve SubD, yüz kümeleri malzeme parçası olur, seçilen kare okunur; birim yazan uygulamadan tahmin edilir.
-- OBJ, glTF / GLB. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi;
+- **glTF 2.0 (.gltf, .glb)** (Blender, Sketchfab, three.js, glTF-Transform/gltfpack çıktıları): düğüm
+  hiyerarşisi ve adlar, paylaşılan mesh'ler ve `EXT_mesh_gpu_instancing` örnekleri, KHR_lights_punctual
+  ışıkları ve kameralar, iskeletli ve morf hedefli mesh'lerin varsayılan duruşu. Malzemeler
+  metal/pürüzlülük ve speküler/parlaklıktan, `KHR_materials_*` uzantılarının tamamıyla (geçirgenlik,
+  hacim soğurması, IOR, dispersiyon, vernik, sheen, speküler, ince film, anizotropi, difüz geçirgenlik,
+  emisyon gücü, ışıksız); tam geçirgen yalıtkanlar motorun cam malzemesine geçer. `KHR_texture_transform`,
+  sparse ve nicemlenmiş öznitelikler, **Draco** ve **meshopt** sıkıştırması, **WebP** dokular
+  (`EXT_texture_webp`). Henüz yok: KTX2/BasisU dokular, emisyon dokusu (ortalaması alınır), animasyon,
+  malzeme varyantı seçimi (varsayılanlar alınır); her biri içe aktarma uyarısıyla bildirilir.
+- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi;
   "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
   bırakma, **son dosyalar** menüsü.
 

@@ -22,7 +22,12 @@ target_include_directories(photon_io SYSTEM PRIVATE ${tinyobjloader_SOURCE_DIR} 
 target_include_directories(photon_io PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_compile_features(photon_io PUBLIC cxx_std_20)
 
-target_link_libraries(photon_io PRIVATE photon_build_flags photon_ufbx)
+target_link_libraries(photon_io PRIVATE photon_build_flags photon_ufbx photon_meshopt)
+
+if(PHOTON_DRACO_FOUND)
+    target_link_libraries(photon_io PRIVATE draco::draco)
+    target_compile_definitions(photon_io PRIVATE PHOTON_HAS_DRACO=1)
+endif()
 
 if(PHOTON_ALEMBIC_FOUND)
     target_sources(photon_io PRIVATE alembic_loader.cpp)

@@ -26,13 +26,15 @@ uint64_t fnv1a64(const unsigned char* p, size_t n) {
     return h;
 }
 
-/// Bayt imzasından uzantı (stb'nin okuyabildiği biçimler).
+/// Bayt imzasından uzantı (görüntü okuyucunun açabildiği biçimler; WebP libwebp ile derlenmişse).
 const char* sniffImageExtension(const unsigned char* p, size_t n) {
     if (n >= 8 && std::memcmp(p, "\x89PNG\r\n\x1a\n", 8) == 0) return ".png";
     if (n >= 3 && p[0] == 0xFF && p[1] == 0xD8 && p[2] == 0xFF) return ".jpg";
     if (n >= 2 && p[0] == 'B' && p[1] == 'M') return ".bmp";
     if (n >= 10 && std::memcmp(p, "#?RADIANCE", 10) == 0) return ".hdr";
     if (n >= 4 && p[0] == 0x76 && p[1] == 0x2f && p[2] == 0x31 && p[3] == 0x01) return ".exr";
+    if (n >= 12 && std::memcmp(p, "RIFF", 4) == 0 && std::memcmp(p + 8, "WEBP", 4) == 0)
+        return webpSupported() ? ".webp" : nullptr;
     // TGA'nın sihirli sayısı yok: başlık alanlarından makul bir kontrol.
     if (n >= 18 && (p[2] == 2 || p[2] == 3 || p[2] == 10 || p[2] == 11) && (p[16] == 8 || p[16] == 24 || p[16] == 32))
         return ".tga";

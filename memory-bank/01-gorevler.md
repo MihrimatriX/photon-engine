@@ -290,13 +290,11 @@ Nasıl okunur:
 - [x] **F7.5** Beer–Lambert soğurma ve ortam takibi; cam rengi yansımaları boyamaz. `[materials-13]`
 - [x] **F7.6** (2026-11-27: M1, 8-bit kompakt mipmap dokular + ışın konisi LOD; `tests/test_texture_lod.cpp`) Doku depolama 8-bit + LUT, makul boyut sınırı; mipmap ve ışın konisi (RTG bölüm 20). `[color-13]`
 - [ ] **F7.7** MikkTSpace ya da glTF `TANGENT`, handedness ile. `[geometry-10]`
-- [ ] **F7.8** Faktör × doku çarpımı, ORM kanal seçimi, alfa/opaklık. `[materials-11]` `[color-12]`
-- [~] **F7.9** (2026-11-27: M1, KHR_materials_{ior,transmission,clearcoat,sheen,specular} okunuyor. Kalan: volume, emissive_strength, texture_transform, TANGENT, sparse/Draco/meshopt — yol haritası Adım 2) glTF:
-  - malzemeler eksiksiz okunur ve uzantılar desteklenir: transmission, ior, volume, clearcoat, sheen, specular, emissive_strength, texture_transform,
-  - aynı doku primitive başına yeniden decode edilmez,
-  - sparse accessor desteği; Draco/meshopt için sessiz bozulma yerine açık hata.
-  
+- [x] **F7.8** (2026-11-29, glTF yükleyicisinde: taban rengi, pürüz/metal, normal ölçeği ve alfa (MASK eşiği, BLEND faktörü) türetilmiş dokulara pişirilir; diğer dokulu girişler ortalamayla) Faktör × doku çarpımı, ORM kanal seçimi, alfa/opaklık. `[materials-11]` `[color-12]`
+- [x] **F7.9** (2026-11-29, yol haritası Adım 2e) glTF: düğüm ağacı ve adlar (`ImportedModel`), paylaşılan mesh, `EXT_mesh_gpu_instancing`, KHR_lights_punctual (fotometrik birim sezgisi) ve kameralar, iskelet/morf varsayılan duruşu, sparse, `KHR_mesh_quantization`, şerit/yelpaze, `KHR_texture_transform` (dönüş yönü Khronos TextureTransformTest'e göre), tüm `KHR_materials_*` (tam geçirgen → `Dielectric`: hacim soğurması, dispersiyon → Abbe, ince duvar + ince film), speküler/parlaklık, ışıksız, emisyon gücü; `EXT_meshopt_compression` (meshoptimizer 1.3), `KHR_draco_mesh_compression` (Draco 1.5.9), `EXT_texture_webp` (libwebp 1.6.0, uygulamanın doku seçicilerinde de WebP). Eski projeler `"layout"` anahtarı olmadan düz biçimde açılır. Kanıt: `tests/test_gltf_import.cpp` (14), Khronos örnek modelleri (23 + 7 Draco + WebP CarConcept) elle karşılaştırıldı. Kalanlar F7.20.
+
   `[io-8]` `[io-9]` `[io-13]`
+- [ ] **F7.20** glTF'te kalanlar: KTX2/BasisU dokular (KTX-Software, Apache-2.0), emisyon dokusu (motorda dokulu emisyon + ışık örneklemesinde doku ağırlığı; şimdilik ortalama), ikinci UV kümesi ve doku başına farklı `KHR_texture_transform` (motor mesh başına tek UV taşır), anizotropi yönü ve dokusu, `KHR_materials_variants` seçimi (şimdilik varsayılanlar; uygulamada varyant listesi), animasyon (iskelet/morf/düğüm), `TANGENT` (F7.7), aynalanmış örnekte sarma yönü.
 - [~] **F7.10** (2026-11-27: M1, `DisneyMaterial` OpenPBR tarzı katmanlarla birleşti (taban IOR, iletim, vernik IOR/tonu, sheen rengi, EON difüz). Kalan: OpenPBR şartnamesinin parametre adlarıyla birebir giriş/çıkış ve MaterialX — yol haritası Adım 2) OpenPBR Surface'e geçiş. Disney referans olarak kalır; her lob fırın ve chi-kare kapısından geçer.
 - [x] **F7.11** (2026-10-24: integratörde, Cycles bevel benzeri) Yuvarlatılmış kenar (bevel) gölgelendiricisi.
 - [x] **F7.12** (2026-11-27: M1, `setIor`, `setSpecularTransmission`) Disney'de eksik loblar (specTrans, IOR) OpenPBR ile gelir.

@@ -253,11 +253,14 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
     const std::filesystem::path p = pathFromUtf8(path);
 
     std::unique_ptr<SceneNode> group;
-    if (ext == ".fbx" || ext == ".abc" || isUsdExtension(ext)) {
+    const bool gltf = ext == ".gltf" || ext == ".glb";
+    if (ext == ".fbx" || ext == ".abc" || isUsdExtension(ext) || (gltf && !options.legacyFlatGltf)) {
         ImportedModel model;
         std::string err;
         if (ext == ".fbx") {
             model = FbxLoader::load(path, &err);
+        } else if (gltf) {
+            model = GltfLoader::loadModel(path, &err);
         } else if (isUsdExtension(ext)) {
 #ifdef PHOTON_HAS_USD
             model = UsdLoader::load(path, &err, options.unitMeters);
@@ -291,10 +294,12 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
             auto r = ObjLoader::load(path, defaultMat.get());
             meshes = std::move(r.meshes);
             materials = std::move(r.materials);
-        } else if (ext == ".gltf" || ext == ".glb") {
+        } else if (gltf) {
+            // Hiyerarşiden önce kaydedilmiş proje: parçalar dünya uzayına gömülü, aynı sırada.
             auto r = GltfLoader::load(path, defaultMat.get());
             meshes = std::move(r.meshes);
             materials = std::move(r.materials);
+            if (warnings) warnings->insert(warnings->end(), r.warnings.begin(), r.warnings.end());
         } else {
             if (error) *error = "Desteklenmeyen biçim (" + ext + "). FBX, OBJ, glTF" +
                                 std::string(alembicAvailable() ? " veya Alembic" : " ") + " kullanın.";
@@ -305,6 +310,7 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
             return nullptr;
         }
         group = std::make_unique<SceneNode>(pathToUtf8(p.stem()), SceneNodeType::Group);
+        group->legacyFlatImport = gltf;
         for (size_t i = 0; i < meshes.size(); ++i) {
             auto node = std::make_unique<SceneNode>("Parça " + std::to_string(i + 1), SceneNodeType::Mesh);
             node->mesh = meshes[i];

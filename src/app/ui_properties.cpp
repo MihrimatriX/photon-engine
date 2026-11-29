@@ -285,7 +285,7 @@ bool Application::textureSlot(const char* label, std::string& path) {
     ImGui::PushStyleColor(ImGuiCol_Text, path.empty() ? pal.textFaint : pal.text);
     if (ImGui::Button(text.c_str(), ImVec2(ImGui::GetContentRegionAvail().x - clearW, 0))) {
         std::string p = path;
-        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp"}};
+        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
         if (showFileDialog(p, FileDialogMode::Open, label, f, 1)) {
             path = p;
             changed = true;

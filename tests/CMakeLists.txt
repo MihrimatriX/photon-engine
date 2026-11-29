@@ -54,6 +54,7 @@ add_executable(photon_tests
     test_usd_import.cpp
     test_materialx.cpp
     test_color_management.cpp
+    test_gltf_import.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 
@@ -64,6 +65,13 @@ target_link_libraries(photon_tests PRIVATE
 )
 if(WIN32)
     target_link_libraries(photon_tests PRIVATE ws2_32) # canlı bağlantı soketleri
+endif()
+
+# glTF testleri sıkıştırılmış tamponları kendileri üretir: meshoptimizer ve Draco kodlayıcısı.
+target_link_libraries(photon_tests PRIVATE photon_meshopt)
+if(PHOTON_DRACO_FOUND)
+    target_link_libraries(photon_tests PRIVATE draco::draco)
+    target_compile_definitions(photon_tests PRIVATE PHOTON_TEST_DRACO=1)
 endif()
 
 if(PHOTON_MATERIALX_FOUND)

@@ -41,6 +41,7 @@ struct SceneNode {
     uint64_t uid = allocateNodeUid();
     std::string sourcePath;                  ///< İçe aktarılan dosya (.obj/.gltf), grup düğümünde
     int sourceIndex = -1;                    ///< Kaynak dosyadaki mesh sırası (proje yeniden yüklemede)
+    bool legacyFlatImport = false;           ///< glTF eski düz biçimde açıldı (eski proje; bkz. ModelImportOptions)
 
     SceneNode* parent = nullptr;
 
