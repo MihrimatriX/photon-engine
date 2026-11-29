@@ -55,6 +55,7 @@ add_executable(photon_tests
     test_materialx.cpp
     test_color_management.cpp
     test_gltf_import.cpp
+    test_crash_report.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 
@@ -65,6 +66,12 @@ target_link_libraries(photon_tests PRIVATE
 )
 if(WIN32)
     target_link_libraries(photon_tests PRIVATE ws2_32) # canlı bağlantı soketleri
+endif()
+if(MSVC)
+    # Çökme raporu (test_crash_report.cpp) yığını DbgHelp ile simgeler: PDB için /DEBUG, Release ile
+    # aynı yerleşim için /OPT:REF /OPT:ICF.
+    target_link_libraries(photon_tests PRIVATE dbghelp)
+    target_link_options(photon_tests PRIVATE /DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO)
 endif()
 
 # glTF testleri sıkıştırılmış tamponları kendileri üretir: meshoptimizer ve Draco kodlayıcısı.

@@ -78,6 +78,12 @@ if(MSVC)
     # /bigobj: googletest ve nlohmann/json yoğun test dosyaları COFF bölüm sınırını (65k) aşar.
     add_compile_options(/MP /bigobj)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
+    # Testler derlenirken nesnelere hata ayıklama bilgisi gömülür (/Z7, kod üretimi değişmez): CI'da
+    # bir test çökerse photon_tests yığını işlev adı ve satırla basar (tests/test_crash_report.cpp).
+    # Yalnız /DEBUG ile bağlanan photon_tests bu bilgiyi kullanır; paketlenen exe'ler etkilenmez.
+    if(PHOTON_BUILD_TESTS)
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/Z7>)
+    endif()
 endif()
 
 # Linked PRIVATE by every photon_* target.

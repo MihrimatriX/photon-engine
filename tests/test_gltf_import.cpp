@@ -677,25 +677,52 @@ TEST(GltfImport, RequiredUnsupportedExtensionFails) {
     EXPECT_NE(err.find("KHR_future_magic"), std::string::npos) << err;
 }
 
-TEST(GltfImport, WebPTextures) {
+namespace {
+
+// 2×2 kayıpsız WebP: kırmızı, yeşil / mavi, yarı saydam beyaz.
+const uint8_t kWebP[] = {
+    0x52, 0x49, 0x46, 0x46, 0x30, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x23, 0x00, 0x00, 0x00, 0x2f, 0x01, 0x40, 0x00, 0x10, 0x1f, 0x20, 0x10, 0x48, 0xde, 0x1f, 0x3a,
+    0x8d, 0xf9, 0x17, 0x10, 0x14, 0xfc, 0x1f, 0x9d, 0x80, 0xa0, 0xe8, 0xba, 0xe5, 0x22, 0x66, 0x0f,
+    0xc2, 0x0d, 0x18, 0x22, 0xfa, 0x1f, 0x02, 0x00};
+
+void writeWebP(const fs::path& p) {
+    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(kWebP), sizeof(kWebP));
+}
+
+} // namespace
+
+TEST(GltfImport, WebPDecodesFromMemory) {
     if (!webpSupported()) GTEST_SKIP() << "Bu derlemede WebP yok";
-    // 2×2 kayıpsız WebP: kırmızı, yeşil / mavi, yarı saydam beyaz.
-    static const uint8_t kWebP[] = {
-        0x52, 0x49, 0x46, 0x46, 0x30, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
-        0x23, 0x00, 0x00, 0x00, 0x2f, 0x01, 0x40, 0x00, 0x10, 0x1f, 0x20, 0x10, 0x48, 0xde, 0x1f, 0x3a,
-        0x8d, 0xf9, 0x17, 0x10, 0x14, 0xfc, 0x1f, 0x9d, 0x80, 0xa0, 0xe8, 0xba, 0xe5, 0x22, 0x66, 0x0f,
-        0xc2, 0x0d, 0x18, 0x22, 0xfa, 0x1f, 0x02, 0x00};
     std::vector<uint8_t> px;
     int w = 0, h = 0;
     ASSERT_TRUE(loadRGBA8Memory(kWebP, sizeof(kWebP), px, w, h));
     ASSERT_EQ(w, 2);
     ASSERT_EQ(h, 2);
+    ASSERT_EQ(px.size(), 16u);
     const uint8_t expected[16] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128};
     for (int i = 0; i < 16; ++i) EXPECT_EQ(px[static_cast<size_t>(i)], expected[i]) << i;
-    std::ofstream(testDir() / "tex.webp", std::ios::binary).write(reinterpret_cast<const char*>(kWebP), sizeof(kWebP));
-    const auto img = loadImageLDR((testDir() / "tex.webp").string(), TextureEncoding::Linear);
+    const auto rgb = loadImageLDRMemory(kWebP, static_cast<int>(sizeof(kWebP)), TextureEncoding::Linear);
+    ASSERT_TRUE(rgb.has_value());
+    EXPECT_NEAR(rgb->getPixel(0, 1).b, 1.0f, 1e-6f);
+}
+
+TEST(GltfImport, WebPDecodesFromFile) {
+    if (!webpSupported()) GTEST_SKIP() << "Bu derlemede WebP yok";
+    writeWebP(testDir() / "tex_file.webp");
+    const auto img = loadImageLDR((testDir() / "tex_file.webp").string(), TextureEncoding::Linear);
     ASSERT_TRUE(img.has_value());
     EXPECT_NEAR(img->getPixel(1, 0).g, 1.0f, 1e-6f);
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    ASSERT_TRUE(loadRGBA8((testDir() / "tex_file.webp").string(), px, w, h));
+    ASSERT_EQ(px.size(), 16u);
+    EXPECT_EQ(px[15], 128);
+}
+
+TEST(GltfImport, WebPTextures) {
+    if (!webpSupported()) GTEST_SKIP() << "Bu derlemede WebP yok";
+    writeWebP(testDir() / "tex.webp");
 
     // EXT_texture_webp: WebP kaynağı yedek PNG'den önce gelir; gömülü WebP de doku önbelleğine yazılır.
     const uint8_t white[4] = {255, 255, 255, 255};
@@ -719,7 +746,9 @@ TEST(GltfImport, WebPTextures) {
     const ImportedModel m = loadOk(path);
     ASSERT_EQ(m.meshes.size(), 2u);
     for (const char* name : {"Dis", "Gomulu"}) {
-        const auto* d = dynamic_cast<const DisneyMaterial*>(partNamed(m, name)->material.get());
+        const ImportedMesh* part = partNamed(m, name);
+        ASSERT_NE(part, nullptr) << name;
+        const auto* d = dynamic_cast<const DisneyMaterial*>(part->material.get());
         ASSERT_NE(d, nullptr) << name;
         EXPECT_EQ(fs::path(d->albedoMap()).extension(), ".webp") << name;
     }
