@@ -425,6 +425,13 @@ if(PHOTON_ENABLE_OPENVDB)
     find_package(OpenVDB 14 CONFIG QUIET COMPONENTS nanovdb)
     if(OpenVDB_FOUND AND TARGET OpenVDB::openvdb AND TARGET OpenVDB::nanovdb)
         set(PHOTON_OPENVDB_FOUND TRUE)
+        # NanoVDB dil sürümünü __cplusplus ile seçer (GridBuilder.h: C++17+ → invoke_result, değilse
+        # C++20'de kaldırılmış result_of). MSVC /Zc:__cplusplus olmadan 199711L bildirir, başlık
+        # derlenmez. Bayrak yalnız başlık içi seçimleri değiştirir; openvdb.dll ABI'si etkilenmez.
+        if(MSVC)
+            set_property(TARGET OpenVDB::nanovdb APPEND PROPERTY INTERFACE_COMPILE_OPTIONS
+                $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
+        endif()
         message(STATUS "OpenVDB: found ${OpenVDB_VERSION} (${OpenVDB_DIR})")
     else()
         message(STATUS "OpenVDB: not found — run scripts/build_openvdb.ps1 / build_openvdb.sh (.vdb volumes off)")
