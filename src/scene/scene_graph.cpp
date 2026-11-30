@@ -60,6 +60,9 @@ std::unique_ptr<SceneNode> cloneNodeRec(const SceneNode& src, bool cloneMaterial
     n->localTransform = src.localTransform;
     n->mesh = src.mesh;
     n->sphereRadius = src.sphereRadius;
+    n->volume = src.volume;
+    n->volumePath = src.volumePath;
+    n->volumeParams = src.volumeParams;
     n->visible = src.visible;
     n->visibilityMask = src.visibilityMask;
     n->transformTrack = src.transformTrack;
@@ -215,6 +218,11 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
             outScene.setMaterialName(mat.get(), node.name + "_Mat");
         }
         outScene.addShape(sphere);
+    } else if (node.type == SceneNodeType::Volume && node.volume) {
+        // Heterojen hacim: ızgaralar paylaşılır, parametreler kopyalanır (izole derleme kendiliğinden).
+        // Hareket bulanıklığı yok: enstantanenin başındaki dönüşüm.
+        auto vol = std::make_shared<GridVolume>(node.volume, node.volumeParams, world0, node.uid);
+        if (vol->valid()) outScene.addVolume(std::move(vol));
     }
 
     for (const auto& child : node.children) {
@@ -255,6 +263,9 @@ AABB SceneGraph::nodeWorldBounds(const SceneNode& node) {
                 Vec3f c = world.transformPoint(Vec3f(0, 0, 0));
                 box.merge(c - Vec3f(n.sphereRadius));
                 box.merge(c + Vec3f(n.sphereRadius));
+            } else if (n.type == SceneNodeType::Volume && n.volume) {
+                const AABB b = volumeObjectBounds(*n.volume, n.volumeParams);
+                if (b.pMin.x <= b.pMax.x) box.merge(world.transformAABB(b));
             }
             for (const auto& c : n.children) walk(*c, world);
         }

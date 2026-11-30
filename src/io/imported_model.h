@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace photon {
@@ -31,6 +32,16 @@ struct ImportedNode {
     Transform local;          ///< ebeveyne göre
     std::vector<int> meshes;  ///< ImportedModel::meshes sırası
     std::vector<ImportedNode> children;
+    std::vector<int> volumes; ///< ImportedModel::volumes sırası (düğümün yerel uzayında)
+};
+
+/// Hacim (USD: UsdVolVolume + UsdVolOpenVDBAsset alanları). Izgaralar burada okunmaz: sahne
+/// tarafı (model_import) dosyayı paylaşımlı önbellekten yükler.
+struct ImportedVolume {
+    std::string name;
+    std::string vdbPath; ///< yerel .vdb dosyası (USDZ içindeyse önbelleğe çıkarılmış)
+    /// Alan adı (USD ilişkisinin adı: density, temperature, flame...) → dosyadaki ızgara adı.
+    std::vector<std::pair<std::string, std::string>> fields;
 };
 
 /// DCC kamerasının bir anahtarı. Konumlar dosyanın dünya uzayında (kök düğümün ebeveyni).
@@ -86,8 +97,11 @@ struct ImportedModel {
     std::vector<ImportedCamera> cameras;
     std::vector<ImportedLight> lights;
     std::vector<ImportedEnvironment> environments; ///< ilki kullanılır
+    std::vector<ImportedVolume> volumes;
     std::vector<std::string> warnings;
-    bool empty() const { return meshes.empty() && cameras.empty() && lights.empty() && environments.empty(); }
+    bool empty() const {
+        return meshes.empty() && cameras.empty() && lights.empty() && environments.empty() && volumes.empty();
+    }
 };
 
 /// Üçgen köşelerini (konum, normal, UV) toplar; aynı köşeleri birleştirerek indeksli bir mesh kurar.
@@ -128,6 +142,8 @@ bool orientWindingToNormals(const std::vector<Vec3f>& positions, const std::vect
 /// bir dosya yolu olur: malzeme paneli, proje dosyası ve yeniden açma onu normal doku gibi görür.
 /// Tanınmayan biçim ya da yazma hatasında boş döner.
 std::string cacheEmbeddedTexture(const void* data, size_t size);
+/// Aynısı, biçimi bilinen herhangi bir gömülü dosya için (ör. USDZ içindeki .vdb): @p ext noktalı uzantı.
+std::string cacheEmbeddedFile(const void* data, size_t size, const char* ext);
 
 /// Gömülü doku önbelleğinin klasörü (testler başka yere yönlendirebilir; boş = varsayılan).
 void setEmbeddedTextureCacheDir(const std::string& dir);

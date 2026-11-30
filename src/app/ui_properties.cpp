@@ -21,6 +21,7 @@
 #include "core/image/imager.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
+#include "volumes/grid_volume.h"
 
 #include <imgui_stdlib.h>
 #include <algorithm>
@@ -217,7 +218,9 @@ void Application::drawProperties() {
                     ui::Tooltip("Parçalar grubun yerine geçer, dünyadaki yerleri değişmez (Ctrl+Shift+G)");
                 }
             }
-            if (ui::Section(ICON_SCAN_EYE, "Işın görünürlüğü", node->visibilityMask != VisAll)) {
+            if (node->type == SceneNodeType::Volume) drawVolumeProps(*node);
+            if (node->type != SceneNodeType::Volume &&
+                ui::Section(ICON_SCAN_EYE, "Işın görünürlüğü", node->visibilityMask != VisAll)) {
                 auto visToggle = [&](const char* label, const char* id, uint8_t bit, const char* tip) {
                     ui::Prop(label, tip);
                     bool on = (node->visibilityMask & bit) != 0;
@@ -244,7 +247,7 @@ void Application::drawProperties() {
                     }
                 }
             }
-            if (ui::Section(ICON_INFO, "Bilgi", false)) {
+            if (node->type != SceneNodeType::Volume && ui::Section(ICON_INFO, "Bilgi", false)) {
                 size_t tris = 0, parts = 0;
                 std::function<void(const SceneNode&)> walk = [&](const SceneNode& s) {
                     if (s.mesh) {
@@ -272,6 +275,170 @@ void Application::drawProperties() {
     }
     ImGui::EndChild();
     ImGui::End();
+}
+
+// ── Hacim (OpenVDB): ızgara seçimi, Principled Volume parametreleri, hazır ayarlar ──
+// Parametreler düğümdedir; her değişiklik sahneyi yeniden derler (majorant ızgarası dosya başına
+// önbellekte, yalnız ızgara/emisyon seçimi ya da sıcaklık eşlemesi değişince yeniden kurulur: o
+// kaydırıcılar bırakılınca uygulanır).
+void Application::drawVolumeProps(SceneNode& node) {
+    const ui::Palette& pal = ui::palette();
+    VolumeParams& p = node.volumeParams;
+    const VolumeAsset* asset = node.volume.get();
+    if (!asset) {
+        ui::Hint("VDB dosyası yüklenemedi. Dosyayı bulup yeniden içe aktarın.");
+        if (!node.volumePath.empty()) ImGui::TextColored(pal.textFaint, "%s", node.volumePath.c_str());
+        return;
+    }
+    // Değişiklik öncesi geri al noktası: kaydırıcı yerel kopyada döner, değer ancak sonra yazılır.
+    auto sliderF = [&](const char* label, const char* id, float& v, float lo, float hi, const char* fmt,
+                       const char* tip, ImGuiSliderFlags flags = 0, bool onRelease = false) {
+        ui::Prop(label, tip);
+        float x = v;
+        if (ui::SliderF(id, &x, lo, hi, fmt, flags)) {
+            undoPoint(*this, ImGui::GetID(id));
+            v = x;
+            if (!onRelease) markDocumentChanged(true);
+        }
+        if (onRelease && ImGui::IsItemDeactivatedAfterEdit()) markDocumentChanged();
+    };
+    auto colorProp = [&](const char* label, const char* id, Color3f& c, const char* tip) {
+        ui::Prop(label, tip);
+        Color3f x = c;
+        if (colorEdit(id, x)) {
+            undoPoint(*this, ImGui::GetID(id));
+            c = x;
+            markDocumentChanged(true);
+        }
+    };
+    auto gridCombo = [&](const char* label, const char* id, std::string& grid, const char* none, const char* tip) {
+        ui::Prop(label, tip);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const char* shown = grid.empty() ? none : grid.c_str();
+        if (!ImGui::BeginCombo(id, shown)) return;
+        if (none && ImGui::Selectable(none, grid.empty())) {
+            pushUndo();
+            grid.clear();
+            markDocumentChanged();
+        }
+        for (const auto& g : asset->grids) {
+            if (ImGui::Selectable(g->name().c_str(), g->name() == grid)) {
+                pushUndo();
+                grid = g->name();
+                markDocumentChanged();
+            }
+        }
+        ImGui::EndCombo();
+    };
+
+    if (ui::Section(ICON_CLOUD, "Hacim")) {
+        // Hazır ayarlar: ızgara seçimine dokunmaz, görünümü ayarlar.
+        const float hb = (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f;
+        auto preset = [&](const char* label, const char* tip, auto&& apply) {
+            if (ui::GhostButton(label, ImVec2(hb, 0))) {
+                pushUndo();
+                apply();
+                markDocumentChanged();
+            }
+            ui::Tooltip(tip);
+        };
+        preset(ICON_CLOUD " Duman", "Gri, yarı soğuran duman: albedo 0,6, yönsüz saçılma, ışık yaymaz", [&] {
+            p.albedo = Color3f(0.6f);
+            p.anisotropy = 0.0f;
+            p.emissionStrength = 0.0f;
+            p.blackbodyIntensity = 0.0f;
+        });
+        ImGui::SameLine(0, 4);
+        preset(ICON_CLOUD " Bulut", "Neredeyse hiç soğurmayan, ileri saçan su damlacıkları: albedo 0,99, g 0,8. "
+                                    "Çok saçılma ister; Render → yol derinliğini yükseltin", [&] {
+            p.albedo = Color3f(0.99f);
+            p.anisotropy = 0.8f;
+            p.emissionStrength = 0.0f;
+            p.blackbodyIntensity = 0.0f;
+        });
+        ImGui::SameLine(0, 4);
+        preset(ICON_FLAME " Ateş", "Sıcaklık ızgarası varsa kara cisim ışıması (fiziksel şiddet); yoksa alev ya da "
+                                   "yoğunluk ızgarasından turuncu emisyon", [&] {
+            p.albedo = Color3f(0.5f);
+            p.anisotropy = 0.0f;
+            if (!p.temperatureGrid.empty()) {
+                p.blackbodyIntensity = 1.0f;
+                p.emissionStrength = 0.0f;
+            } else {
+                p.blackbodyIntensity = 0.0f;
+                p.emissionStrength = 1.0f;
+                p.emissionColor = Color3f(1.0f, 0.45f, 0.12f);
+            }
+        });
+        ImGui::Spacing();
+        if (ui::BeginProps("volp")) {
+            gridCombo("Yoğunluk ızgarası", "##vdg", p.densityGrid, "(yok: yalnız ışıma)",
+                      "Işığı söndüren ve saçan alan. Yoksa hacim görünmez bir ışık kaynağıdır");
+            sliderF("Yoğunluk", "##vd", p.density, 0.0f, 1000.0f, "%.3f",
+                    "Izgara değerinin çarpanı (1 / metre): 1 → ızgara değeri 1 olan yerde ışık ortalama 1 m ilerler",
+                    ImGuiSliderFlags_Logarithmic);
+            colorProp("Renk", "##valb", p.albedo,
+                      "Saçılma rengi (albedo): beyaz bulut gibi hiç soğurmaz, koyu duman gibi soğurur");
+            sliderF("Yön (anizotropi)", "##vg", p.anisotropy, -0.95f, 0.95f, "%.2f",
+                    "Henyey–Greenstein g: 0 her yöne, > 0 ileri (bulut, sis: ışığa karşı parlar), < 0 geri saçılma");
+            ui::EndProps();
+        }
+    }
+    if (ui::Section(ICON_FLAME, "Işıma (emisyon ve ateş)", p.emissionStrength > 0.0f || p.blackbodyIntensity > 0.0f)) {
+        if (ui::BeginProps("vole")) {
+            sliderF("Emisyon gücü", "##ves", p.emissionStrength, 0.0f, 1000.0f, "%.3f",
+                    "Hacmin kendi ışığı (W/m³·sr ölçeğinde): emisyon ızgarası × renk × güç", ImGuiSliderFlags_Logarithmic,
+                    true);
+            if (p.emissionStrength > 0.0f) {
+                colorProp("Emisyon rengi", "##vec", p.emissionColor, nullptr);
+                gridCombo("Emisyon ızgarası", "##veg", p.emissionGrid, "(yoğunluk)",
+                          "Işımanın dağılımı (alev, flame). Boşsa yoğunluk ızgarası kullanılır");
+            }
+            gridCombo("Sıcaklık ızgarası", "##vtg", p.temperatureGrid, "(yok)",
+                      "Kara cisim ışıması için sıcaklık alanı (temperature, heat)");
+            if (!p.temperatureGrid.empty()) {
+                sliderF("Kara cisim", "##vbb", p.blackbodyIntensity, 0.0f, 10.0f, "%.3f",
+                        "1 = fiziksel şiddet (Stefan–Boltzmann, T⁴); renk sıcaklıktan gelir (kızıl → sarı → beyaz)",
+                        ImGuiSliderFlags_Logarithmic, true);
+                if (p.blackbodyIntensity > 0.0f) {
+                    colorProp("Ton", "##vbt", p.blackbodyTint, "Kara cisim renginin çarpanı (1 = fiziksel renk)");
+                    sliderF("Sıcaklık ölçeği", "##vts", p.temperatureScale, 0.0f, 5000.0f, "%.0f K",
+                            "T = kayma + ölçek × ızgara değeri (Kelvin). Blender ve Houdini: 1000", 0, true);
+                    sliderF("Sıcaklık kayması", "##vto", p.temperatureOffset, -2000.0f, 2000.0f, "%.0f K",
+                            "Izgara değerine eklenen sabit sıcaklık", 0, true);
+                    const float tMax = p.temperatureOffset +
+                                       p.temperatureScale * (asset->find(p.temperatureGrid) ? asset->find(p.temperatureGrid)->maxValue() : 0.0f);
+                    if (tMax > 0.0f) {
+                        const Color3f c = blackbodyColor(tMax);
+                        const float m = std::max({c.r, c.g, c.b, 1e-6f});
+                        ui::Prop("En sıcak", "Izgaranın en büyük değerinin sıcaklığı ve rengi");
+                        ImGui::ColorButton("##vtc", ImVec4(c.r / m, c.g / m, c.b / m, 1.0f), ImGuiColorEditFlags_NoTooltip,
+                                           ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+                        ImGui::SameLine(0, 6);
+                        ImGui::Text("%.0f K", static_cast<double>(tMax));
+                    }
+                }
+            }
+            ui::EndProps();
+        }
+    }
+    if (ui::Section(ICON_INFO, "Bilgi", false)) {
+        for (const auto& g : asset->grids) {
+            const IndexBox& b = g->activeBox();
+            const int dx = b.empty() ? 0 : b.hi[0] - b.lo[0] + 1;
+            const int dy = b.empty() ? 0 : b.hi[1] - b.lo[1] + 1;
+            const int dz = b.empty() ? 0 : b.hi[2] - b.lo[2] + 1;
+            ImGui::TextColored(pal.textDim, "%s: %d × %d × %d voksel, %.3g … %.3g", g->name().c_str(), dx, dy, dz,
+                               static_cast<double>(g->minValue()), static_cast<double>(g->maxValue()));
+        }
+        ImGui::TextColored(pal.textDim, "Bellek: %s", ui::formatBytes(asset->memoryBytes()).c_str());
+        const AABB b = SceneGraph::nodeWorldBounds(node);
+        if (b.pMin.x <= b.pMax.x) {
+            const Vec3f d = b.pMax - b.pMin;
+            ImGui::TextColored(pal.textDim, "Boyut: %.3f × %.3f × %.3f", d.x, d.y, d.z);
+        }
+        if (!node.volumePath.empty()) ImGui::TextColored(pal.textFaint, "%s", node.volumePath.c_str());
+    }
 }
 
 bool Application::textureSlot(const char* label, std::string& path) {
@@ -328,6 +495,11 @@ void Application::drawMaterialProps() {
     std::vector<SceneNode*> holders;
     collectMaterialNodes(*node, holders);
     if (holders.empty()) {
+        if (node->type == SceneNodeType::Volume) {
+            ui::Hint("Hacmin görünümü (yoğunluk, renk, ışıma) Nesne sekmesindedir.");
+            if (ui::GhostButton("Nesne sekmesine git")) m_s.rightTab = 0;
+            return;
+        }
         ui::Hint("Bu düğümde malzemeli parça yok.");
         return;
     }

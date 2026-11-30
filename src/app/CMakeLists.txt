@@ -53,6 +53,7 @@ add_custom_command(TARGET photon_app POST_BUILD
 )
 photon_copy_usd_runtime(photon_app)
 photon_copy_ocio_runtime(photon_app)
+photon_copy_openvdb_runtime(photon_app)
 photon_copy_oidn_dlls(photon_app)
 
 # Hakkında penceresindeki sürüm; tek kaynak kök CMakeLists'teki project(VERSION).

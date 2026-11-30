@@ -38,6 +38,13 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   düzeltmesi (Hanika 2021). Aynı sahne 0.01× ve 10000× ölçekte aynı görüntüyü verir.
 - **Katılımcı ortamlar:** renkli cam ve sıvılarda Beer–Lambert soğurması, bulanık sıvılarda saçılma
   (spektral MIS serbest uçuş, Henyey–Greenstein), iç içe hacimler için ortam yığını.
+- **Heterojen hacimler (OpenVDB 14 + NanoVDB):** duman, bulut, ateş. `.vdb` dosyası sürükle-bırak ya da
+  USD'den (`UsdVolVolume`); ızgaralar NanoVDB'ye çevrilip paylaşılır. Seyrek majorant ızgarasında 3B DDA ile
+  boş bölgeler atlanır; çarpışma delta izlemeyle, gölge geçirgenliği oran izlemeyle (yansız) bulunur; hacim
+  içinde ışık örneklemesi + Henyey–Greenstein faz MIS'i. Cycles *Principled Volume* anlamında yoğunluk,
+  renkli albedo, yön (g), emisyon ve **kara cisim** ışıması (sıcaklık ızgarası, Stefan–Boltzmann şiddeti).
+  Renkli dumanda Mitsuba 3 ile ortalama farkı %0.02, 8×8 blok farkı medyanı %0.15. Şimdilik yalnız CPU'da: hacimli sahne GPU
+  seçiliyken de CPU ile render edilir.
 - **Rastgele yürüyüş yüzey altı saçılımı (SSS)** (Chiang 2016 / Cycles): mum, yeşim, ten, sabun, süt, mermer.
 - **Spektral dispersiyon:** Abbe sayısından Cauchy n(λ); yol ilk dispersiyonlu camda bir dalga boyu
   seçer (önem örneklemeli, beyaza normalize CIE ağırlıkları). Elmas "ateşi", prizma gökkuşağı.
@@ -113,7 +120,12 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   UsdPreviewSurface ve MaterialX **OpenPBR** / Standard Surface / glTF PBR (sabitler, dokular, UV
   dönüşümü). UsdLux ışıkları (fiziksel birimlerle), **DomeLight HDRI ortamı** ve kameralar (alan
   derinliği dahil). Dikdörtgen, disk, küre ve silindir (tüp) ışıkları motorda birebir aynı şekil ve
-  tek yüzlülükle gelir (yalnız ShapingAPI'li küre ışığı yarıçapsız spot olur).
+  tek yüzlülükle gelir (yalnız ShapingAPI'li küre ışığı yarıçapsız spot olur). **UsdVol hacimleri**
+  (`Volume` + `OpenVDBAsset` alanları: density, temperature, flame) `.vdb` dosyasından gelir.
+- **OpenVDB (.vdb)** (Houdini, EmberGen, Blender duman/ateş önbellekleri): skaler ızgaralar (float, double,
+  half); ayarlar ızgara adlarından seçilir (yoğunluk; `temperature`/`heat` → kara cisim; `flame`/`fire` →
+  emisyon). Özellikler panelinde **Duman / Bulut / Ateş** hazır ayarları, ızgara seçimi, yoğunluk, renk,
+  yön, emisyon ve sıcaklık eşlemesi. Vektör ızgaraları (hız, renk) ve frustum dönüşümleri atlanır.
 - **MaterialX (.mtlx)** (MaterialX 1.39, USD'nin usdMtlx eklentisiyle): `.mtlx` dosyasını pencereye
   bırakın ya da Dosya → MaterialX malzemesi aç; malzemeler Kütüphane → Malzeme → **MaterialX**
   kategorisine eklenir, seçili parça varsa ilki ona uygulanır. USD sahnesindeki `@x.mtlx@` başvuruları da
@@ -133,7 +145,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   sparse ve nicemlenmiş öznitelikler, **Draco** ve **meshopt** sıkıştırması, **WebP** dokular
   (`EXT_texture_webp`). Henüz yok: KTX2/BasisU dokular, emisyon dokusu (ortalaması alınır), animasyon,
   malzeme varyantı seçimi (varsayılanlar alınır); her biri içe aktarma uyarısıyla bildirilir.
-- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi;
+- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi; VDB için de birim ve eksen;
   "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
   bırakma, **son dosyalar** menüsü.
 
@@ -190,6 +202,8 @@ $env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpk
 powershell -ExecutionPolicy Bypass -File scripts\build_usd.ps1
 #    ve OpenColorIO (renk yönetimi, ACES 2.0; ~5 dk) — third_party/ocio
 powershell -ExecutionPolicy Bypass -File scripts\build_ocio.ps1
+#    ve OpenVDB (duman, bulut, ateş hacimleri; build_usd'den sonra, ~10 dk) — third_party/openvdb
+powershell -ExecutionPolicy Bypass -File scripts\build_openvdb.ps1
 
 # 4) Yapılandır, derle, test et
 cmake --preset release
@@ -210,6 +224,7 @@ sudo apt install build-essential cmake ninja-build libgl-dev libx11-dev libxrand
 bash scripts/fetch_deps.sh   # isteğe bağlı: Embree 4 + OIDN 2 (Linux paketleri)
 bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD + oneTBB + MaterialX (~15 dk, bir kez)
 bash scripts/build_ocio.sh   # isteğe bağlı: OpenColorIO 2.6 (ACES 2.0, renk uzayları; ~5 dk, bir kez)
+bash scripts/build_openvdb.sh  # isteğe bağlı: OpenVDB 14 (.vdb hacimleri; build_usd'den sonra, ~10 dk, bir kez)
 cmake --preset fetch-release -DGLFW_BUILD_WAYLAND=OFF
 cmake --build --preset fetch-release
 ctest --preset fetch-release
@@ -267,13 +282,14 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 | `PHOTON_ENABLE_ALEMBIC` | `ON` | `.abc` içe aktarma (kurulu Alembic ya da 1.8.12 kaynaktan; CMake ≥ 3.29) |
 | `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma; USD MaterialX desteğiyle derlendiyse `.mtlx` ve düğüm grafikleri de (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
 | `PHOTON_ENABLE_OCIO` | `ON` | `third_party/ocio` bulunursa OpenColorIO renk yönetimi: ACES 2.0, OCIO görünümleri, doku renk uzayları (bir kez: `scripts/build_ocio.ps1` / `build_ocio.sh`) |
+| `PHOTON_ENABLE_OPENVDB` | `ON` | `third_party/openvdb` bulunursa `.vdb` hacimleri (duman, bulut, ateş) ve USD hacimleri (bir kez: `scripts/build_openvdb.ps1` / `build_openvdb.sh`, oneTBB için önce `build_usd`) |
 | `PHOTON_ENABLE_ASAN` | `OFF` | AddressSanitizer |
 
 ---
 
 ## Kullanım
 
-1. Modeli (FBX / USD / Alembic / OBJ / glTF / GLB) pencereye sürükleyin; içe aktarma penceresinde birimi ve
+1. Modeli (FBX / USD / Alembic / OBJ / glTF / GLB) ya da hacmi (VDB) pencereye sürükleyin; içe aktarma penceresinde birimi ve
    yukarı ekseni onaylayın. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
@@ -303,7 +319,8 @@ src/
 │                  fiziksel gök, ışık sınırları + ışık BVH'si
 ├── camera/        perspektif, ince mercek (alan derinliği), ortografik
 ├── samplers/      bağımsız, tabakalı, Owen-Sobol
-├── integrators/   yol izleyici (ortamlar, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
+├── integrators/   yol izleyici (ortamlar, heterojen hacimler, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
+├── volumes/       OpenVDB okuma/yazma (NanoVDB'ye), majorant ızgarası + DDA, delta/oran izleme, kara cisim
 ├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
 ├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, proje dosyası, geri al

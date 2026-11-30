@@ -12,6 +12,7 @@
 //                  "children": [...] } ] }
 // Aynı malzemeyi paylaşan düğümler "materials" tablosunda tek kayda işaret eder.
 #include "scene/project_io.h"
+#include "volumes/vdb_file.h"
 #include "scene/camera_animation.h"
 #include "scene/mesh_binary.h"
 #include "scene/model_import.h"
@@ -210,6 +211,40 @@ struct SaveCtx {
     }
 };
 
+json volumeParamsJson(const VolumeParams& p) {
+    json j;
+    j["densityGrid"] = p.densityGrid;
+    j["temperatureGrid"] = p.temperatureGrid;
+    j["emissionGrid"] = p.emissionGrid;
+    j["density"] = p.density;
+    j["albedo"] = col3(p.albedo);
+    j["anisotropy"] = p.anisotropy;
+    j["emissionStrength"] = p.emissionStrength;
+    j["emissionColor"] = col3(p.emissionColor);
+    j["blackbody"] = p.blackbodyIntensity;
+    j["blackbodyTint"] = col3(p.blackbodyTint);
+    j["temperatureScale"] = p.temperatureScale;
+    j["temperatureOffset"] = p.temperatureOffset;
+    return j;
+}
+
+VolumeParams volumeParamsFromJson(const json& j) {
+    VolumeParams p;
+    p.densityGrid = j.value("densityGrid", p.densityGrid);
+    p.temperatureGrid = j.value("temperatureGrid", p.temperatureGrid);
+    p.emissionGrid = j.value("emissionGrid", p.emissionGrid);
+    p.density = j.value("density", p.density);
+    p.albedo = readCol3(j, "albedo", p.albedo);
+    p.anisotropy = j.value("anisotropy", p.anisotropy);
+    p.emissionStrength = j.value("emissionStrength", p.emissionStrength);
+    p.emissionColor = readCol3(j, "emissionColor", p.emissionColor);
+    p.blackbodyIntensity = j.value("blackbody", p.blackbodyIntensity);
+    p.blackbodyTint = readCol3(j, "blackbodyTint", p.blackbodyTint);
+    p.temperatureScale = j.value("temperatureScale", p.temperatureScale);
+    p.temperatureOffset = j.value("temperatureOffset", p.temperatureOffset);
+    return p;
+}
+
 json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     json j;
     j["name"] = n.name;
@@ -230,6 +265,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
         case SceneNodeType::Mesh: j["type"] = "mesh"; break;
         case SceneNodeType::Sphere: j["type"] = "sphere"; break;
         case SceneNodeType::Light: j["type"] = "light"; break;
+        case SceneNodeType::Volume: j["type"] = "volume"; break;
     }
     if (n.material) j["material"] = ctx.materialId(n.material);
     // Paketleme: her mesh ikili saklanır, kaynak dosya bağı yazılmaz (paket kendi kendine yeter).
@@ -241,6 +277,11 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     }
     if (!packaging && n.sourceIndex >= 0) j["sourceIndex"] = n.sourceIndex;
     if (n.type == SceneNodeType::Sphere) j["radius"] = n.sphereRadius;
+    if (n.type == SceneNodeType::Volume) {
+        // .vdb yolu proje klasörüne göreli (paketlemede dosya pakete alınır).
+        if (!n.volumePath.empty()) j["vdb"] = ctx.paths(n.volumePath);
+        j["volume"] = volumeParamsJson(n.volumeParams);
+    }
     if (packaging && n.type == SceneNodeType::Mesh && n.mesh) {
         j["geometry"] = {{"bin", ctx.paths.hooks->storeMesh(*n.mesh)}};
     } else if (n.type == SceneNodeType::Mesh && n.mesh && !(insideSource && n.sourceIndex >= 0)) {
@@ -408,6 +449,17 @@ std::unique_ptr<SceneNode> nodeFromJson(const json& j, LoadCtx& ctx) {
         n = std::make_unique<SceneNode>("Küre", SceneNodeType::Sphere);
         applyCommon(*n, j, ctx);
         n->sphereRadius = j.value("radius", 1.0f);
+    } else if (type == "volume") {
+        // Dosya bulunamazsa düğüm (yolu ve ayarlarıyla) yine kurulur: yeniden kayıt onu kaybetmez.
+        n = std::make_unique<SceneNode>("Hacim", SceneNodeType::Volume);
+        applyCommon(*n, j, ctx);
+        n->volumePath = resolvePath(j.value("vdb", std::string()), ctx.base);
+        if (auto vp = j.find("volume"); vp != j.end() && vp->is_object()) n->volumeParams = volumeParamsFromJson(*vp);
+        if (!n->volumePath.empty()) {
+            std::string err;
+            n->volume = loadVdbShared(n->volumePath, &err);
+            if (!n->volume) ctx.warnings.push_back(err);
+        }
     } else {
         n = std::make_unique<SceneNode>("Grup", SceneNodeType::Group);
         applyCommon(*n, j, ctx);

@@ -997,6 +997,13 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
     }
     dl->AddText(ImVec2(bp.x + 32.0f, bp.y + 5.0f), ui::col(pal.text), line1);
     dl->AddText(ImVec2(bp.x + 32.0f, bp.y + 7.0f + t1.y), ui::col(pal.textDim), line2);
+    // İstenen cihaz kullanılamadıysa (açılamadı ya da sahnede GPU'nun desteklemediği hacim var) neden.
+    if (!isRasterMode(m_s.viewMode) && !st.deviceNote.empty()) {
+        const ImVec2 tn = ImGui::CalcTextSize(st.deviceNote.c_str());
+        const ImVec2 np(origin.x + size.x - tn.x - 22.0f, bp.y + boxH + 8.0f);
+        dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 4.0f), ImVec2(np.x + tn.x + 8.0f, np.y + tn.y + 4.0f), ui::col(pal.bg1, 0.9f), 6.0f);
+        dl->AddText(np, ui::col(pal.warning), st.deviceNote.c_str());
+    }
 
     // Odak / yansıma seçme modu ipucu.
     if (m_s.pickFocus || m_s.pickHighlight) {

@@ -6,7 +6,9 @@
 Her referans sahnesinin küçük çözünürlüklü kopyası (en uzun kenar 64–96 piksel) için:
   <sahne>.photon        PhotonEngine projesi (HDRI, depodaki assets/ dosyasını göreli yolla gösterir)
   <sahne>.usda          aynı sahne OpenUSD olarak (içe aktarıcının render eşitliği testi)
-  <sahne>_mitsuba.exr   Mitsuba 3 (llvm_ad_rgb, path, kutu filtre) çok yüksek örnekli render
+  <sahne>_mitsuba.exr   Mitsuba 3 (llvm_ad_rgb, path / volpath, kutu filtre) çok yüksek örnekli render
+  <sahne>.vdb           hacimli sahnelerde yoğunluk ızgarası (photon_render --vol-to-vdb ile; PHOTON_RENDER
+                        ortam değişkeni ikiliyi gösterir, varsayılan build/fetch-release/photon_render)
 tests/test_golden_reference.cpp bu dosyaları okur. Sahne tanımı değişirse bu betik yeniden çalıştırılır.
 """
 from __future__ import annotations
@@ -22,7 +24,7 @@ import refscenes as rs  # noqa: E402
 from compare import render_mitsuba  # noqa: E402
 
 GOLDEN_RES = {"cornell_diffuse": (64, 64), "cornell_specular": (64, 64), "hdri_materials": (96, 48),
-              "shape_lights": (96, 64)}
+              "shape_lights": (96, 64), "volume_smoke": (96, 64)}
 
 
 def main():

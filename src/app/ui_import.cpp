@@ -28,6 +28,7 @@ const char* formatNote(const std::string& ext) {
     if (ext == ".max") return "3ds Max sahnesi: kurulu 3ds Max arka planda FBX'e çevirir (ilk açılış uzun sürebilir)";
     if (ext == ".ma" || ext == ".mb") return "Maya sahnesi: kurulu Maya (mayapy) arka planda FBX'e çevirir";
     if (ext == ".blend") return "Blender sahnesi: kurulu Blender arka planda FBX'e çevirir";
+    if (ext == ".vdb") return "OpenVDB hacmi (duman, bulut, ateş): ızgara adlarından ayar seçilir; Blender için Z yukarı";
     return "";
 }
 
@@ -54,11 +55,11 @@ void Application::drawImportDialog() {
     bool anyUnitless = false, anyAlembic = false, anyFbx = false;
     for (const auto& p : m_s.importQueue) {
         const std::string ext = lowerExt(p);
-        anyUnitless = anyUnitless || ext == ".obj" || ext == ".abc";
+        anyUnitless = anyUnitless || ext == ".obj" || ext == ".abc" || ext == ".vdb";
         anyAlembic = anyAlembic || ext == ".abc";
         anyFbx = anyFbx || ext == ".fbx" || ext == ".max" || ext == ".ma" || ext == ".mb" || ext == ".blend";
         ImGui::PushFont(ui::fonts().semibold, 0.0f);
-        ImGui::TextUnformatted((std::string(ICON_BOX "  ") + ui::fileName(p)).c_str());
+        ImGui::TextUnformatted((std::string(ext == ".vdb" ? ICON_CLOUD "  " : ICON_BOX "  ") + ui::fileName(p)).c_str());
         ImGui::PopFont();
         ImGui::TextColored(pal.textDim, "%s", formatNote(ext));
     }
@@ -66,7 +67,7 @@ void Application::drawImportDialog() {
     ImGui::Spacing();
 
     if (ui::BeginProps("imp", 0.36f)) {
-        ui::Prop("Birim", "Dosyadaki 1 birimin karşılığı. Otomatik: OBJ'de metre, Alembic'te yazan uygulamadan "
+        ui::Prop("Birim", "Dosyadaki 1 birimin karşılığı. Otomatik: OBJ ve VDB'de metre, Alembic'te yazan uygulamadan "
                           "tahmin (Maya, Cinema 4D: santimetre). FBX ve glTF kendi birimini bildirir.");
         ImGui::BeginDisabled(!anyUnitless);
         const char* units[] = {"Otomatik", "mm", "cm", "m", "inç"};

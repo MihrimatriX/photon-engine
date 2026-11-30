@@ -343,17 +343,19 @@ void RenderController::threadMain() {
         lk.unlock();
 
         // Cihaz: istek değiştiyse yeniden aç; açılamazsa CPU'ya düş (viewport hiç boş kalmasın).
+        // Sahnenin desteklenmeyen bir özelliği varsa (GPU'da hacim) istek CPU'ya çevrilir.
         std::string deviceNote;
-        if (!m_device || deviceId != m_activeDeviceId) {
+        const std::string wantId = deviceForScene(deviceId, scene.get(), &deviceNote);
+        if (!m_device || wantId != m_activeDeviceId) {
             std::string err;
-            std::unique_ptr<RenderDevice> dev = createDevice(deviceId, &err);
+            std::unique_ptr<RenderDevice> dev = createDevice(wantId, &err);
             if (!dev) {
                 deviceNote = err;
                 dev = createDevice("cpu");
             }
             m_session.reset(); // oturum eski cihaza başvurur: önce o bırakılır
             m_device = std::move(dev);
-            m_activeDeviceId = deviceId;
+            m_activeDeviceId = wantId;
             m_session = std::make_unique<RenderSession>(*m_device);
             m_uploadedScene = nullptr;
             m_needBegin = true;

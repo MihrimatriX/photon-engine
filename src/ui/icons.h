@@ -111,6 +111,8 @@
 #define ICON_CIRCLE                  "\xEE\x81\xB6" // U+E076
 #define ICON_SHELL                   "\xEE\x93\xB7" // U+E4F7
 #define ICON_VECTOR_SQUARE           "\xEE\x99\xBC" // U+E67C
+#define ICON_CLOUD                   "\xEE\x82\x88" // U+E088
+#define ICON_FLAME                   "\xEE\x83\x92" // U+E0D2
 
 // Font yüklerken ikon aralığı (1.92 dinamik yükler; yine de birleşim sınırı için).
 #define ICON_MIN_LUCIDE 0xE000

@@ -10,6 +10,8 @@
 //   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
 //   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
 //   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
+//   photon_render --vol-to-vdb yogunluk.vol cikti.vdb [ızgara-adı]
+//     (Mitsuba .vol yoğun ızgarası → OpenVDB; referans sahneleri iki motorda aynı veriyle kurulur)
 // stats.json: süre, örnek sayısı, Mray/s (milyon birincil ışın / saniye).
 // Render, uygulamanın son render'ıyla aynı yoldan geçer: RenderDevice + RenderSession (Final).
 #include "scene/project_io.h"
@@ -25,6 +27,7 @@
 #include "core/image/imager.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
+#include "volumes/vdb_file.h"
 
 #include <nlohmann/json.hpp>
 
@@ -37,6 +40,9 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <cstdint>
+#include <functional>
+#include <vector>
 
 using namespace photon;
 
@@ -81,7 +87,64 @@ void usage() {
                  "              [--device auto|cpu|vulkan:0|hybrid] [--gpu-mode auto|megakernel|wavefront|rt] [--list-devices]\n"
                  "              [--tonemap pbr-neutral|agx|aces2|aces1|filmic|reinhard|linear|ocio]\n"
                  "              [--ocio-config dosya.ocio] [--ocio-display ad] [--ocio-view ad] [--ocio-look ad]\n"
-                 "                (OCIO: varsayılan yapılandırma $OCIO, yoksa yerleşik ACES 2.1)\n";
+                 "                (OCIO: varsayılan yapılandırma $OCIO, yoksa yerleşik ACES 2.1)\n"
+                 "photon_render --vol-to-vdb girdi.vol cikti.vdb [ızgara-adı]  (Mitsuba yoğun ızgarası → OpenVDB)\n";
+}
+
+/// Mitsuba 3 .vol (sürüm 3, float32, tek kanal) yoğun ızgarasını OpenVDB'ye çevirir. Voksel merkezleri
+/// Mitsuba'daki gibi kutunun içinde hücre ortalarıdır: (i + 0.5) / n. Sıfır vokseller etkin yazılmaz
+/// (arka plan 0 ile aynı değer).
+int volToVdb(const std::string& in, const std::string& out, const std::string& gridName) {
+    std::ifstream f(pathFromUtf8(in), std::ios::binary);
+    char magic[3];
+    uint8_t version = 0;
+    int32_t enc = 0, res[3] = {0, 0, 0}, channels = 0;
+    float bbox[6];
+    f.read(magic, 3);
+    f.read(reinterpret_cast<char*>(&version), 1);
+    f.read(reinterpret_cast<char*>(&enc), 4);
+    f.read(reinterpret_cast<char*>(res), 12);
+    f.read(reinterpret_cast<char*>(&channels), 4);
+    f.read(reinterpret_cast<char*>(bbox), 24);
+    if (!f || std::string(magic, 3) != "VOL" || version != 3 || enc != 1 || channels != 1 || res[0] <= 0 || res[1] <= 0 ||
+        res[2] <= 0) {
+        std::cerr << "Geçersiz ya da desteklenmeyen .vol (sürüm 3, float32, tek kanal): " << in << std::endl;
+        return 2;
+    }
+    const size_t n = static_cast<size_t>(res[0]) * static_cast<size_t>(res[1]) * static_cast<size_t>(res[2]);
+    std::vector<float> values(n);
+    f.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(n * sizeof(float)));
+    if (!f) {
+        std::cerr << "Eksik veri: " << in << std::endl;
+        return 2;
+    }
+    const Vec3f lo(bbox[0], bbox[1], bbox[2]), size(bbox[3] - bbox[0], bbox[4] - bbox[1], bbox[5] - bbox[2]);
+    const Vec3f voxel(size.x / static_cast<float>(res[0]), size.y / static_cast<float>(res[1]), size.z / static_cast<float>(res[2]));
+    const Transform xf = Transform::translate(lo + voxel * 0.5f) * Transform::scale(voxel);
+    auto dense = makeDenseGrid(gridName, res[0], res[1], res[2], std::move(values), xf);
+    // Yalnız sıfırdan farklı vokseller: dosya küçük kalır, örnekleme aynıdır.
+    struct Sparse final : VolumeGrid {
+        explicit Sparse(const VolumeGrid& g) : src(g) {
+            m_name = g.name();
+            m_indexToObject = g.indexToObject();
+        }
+        float sample(const Vec3f& p) const override { return src.sample(p); }
+        void forEachActive(const std::function<void(const IndexBox&, float)>& fn) const override {
+            src.forEachActive([&](const IndexBox& b, float v) {
+                if (v != 0.0f) fn(b, v);
+            });
+        }
+        size_t memoryBytes() const override { return 0; }
+        const VolumeGrid& src;
+    } sparse(*dense);
+    std::string err;
+    if (!writeVdb(out, {&sparse}, &err)) {
+        std::cerr << "VDB yazılamadı: " << err << std::endl;
+        return 2;
+    }
+    std::cout << in << " → " << out << " (" << res[0] << "×" << res[1] << "×" << res[2] << ", ızgara \"" << gridName
+              << "\")" << std::endl;
+    return 0;
 }
 
 void printDevices() {
@@ -120,6 +183,7 @@ std::unique_ptr<Camera> cameraFromJson(const nlohmann::json& c, float aspect) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 4 && std::string(argv[1]) == "--vol-to-vdb") return volToVdb(argv[2], argv[3], argc >= 5 ? argv[4] : "density");
     Options o;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -288,6 +352,11 @@ int main(int argc, char** argv) {
     }
     // Son render oturumu: hedef örnek, süre sınırı ya da (uyarlamalıda) yakınsama durdurur.
     // Süre sınırıyla biten render da gürültü giderilir (eskiden giderilmiyordu).
+    // Hacimli sahne GPU istese de CPU'da (hacimler henüz yalnız CPU yol izleyicisinde).
+    if (std::string note; device->info().kind != DeviceKind::Cpu && deviceForScene(o.device, scene.get(), &note) == "cpu") {
+        if (!note.empty()) std::cerr << note << std::endl;
+        device = createDevice("cpu", &deviceError);
+    }
     device->setScene(scene);
     RenderSession session(*device);
     SessionConfig sc;

@@ -12,7 +12,7 @@ Bu sayfa ağacın bugünkü halini anlatır. Planlanan işler: [`memory-bank/01-
 ```
 photon_app ──► photon_ui (tema, widget, orbit kamera, dosya diyaloğu) ──► imgui, photon_core
      ├──► photon_scene ──► photon_engine ──► integrators, io, camera, samplers, lights,
-     │                         │              materials, geometry, core
+     │                         │              materials, geometry, volumes (OpenVDB/NanoVDB), core
      │                         ├──► embree4 (varsa)     └──► OIDN (varsa)
      │                         
      └──► imguizmo, glfw, OpenGL
@@ -199,6 +199,9 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
 ```
  kesişim ─► (kameraya görünmez ışık? içinden geç)
    │
+   ├─ sahnede VDB hacmi varsa: [0, t_yüzey] aralığında delta izleme (VolumeSet::sample);
+   │     yol boyunca hacim emisyonu eklenir; çarpışma olduysa hacim köşesi: NEE (oran izlemeli
+   │     gölge) + HG faz MIS'i, throughput ×= albedo, 'continue' (sekme sayılır)
    ├─ ortam yığınının tepesinde bir Medium varsa: Beer–Lambert / serbest uçuş
    │     saçılma olduysa ─► HG faz yönü, 'continue' (sekme sayılmaz)
    ├─ ıskaladı: arka plan / ortam (+ güneş konisi), MIS
@@ -220,6 +223,19 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
 - **Ortamlar:** `Medium {σa, σs, g}` homojen. Renkli σt'de kanal throughput'a orantılı seçilir,
   pdf kanalların karışımıdır (spektral MIS, PBRT-v4 §14.2). İçeride NEE yapılmaz: ışıklar kırıcı
   sınırın dışındadır; saçılmadan sonra bulunan yayım tam ağırlık alır.
+- **Heterojen hacimler** (`volumes/`): `.vdb` okuması OpenVDB ile, render NanoVDB ile (salt okunur,
+  iş parçacığı güvenli; trilineer örnekleyici 8 komşuyu tek inişle bulur). `GridVolume` hacmin indis
+  uzayını C³ voksellik (C = max(4, ⌈en büyük kenar / 64⌉)) hücrelere böler; her hücre trilineer
+  desteğiyle birlikte en büyük yoğunluğu tutar (majorant, dosya başına önbellekli: yoğunluk ölçeği ve
+  düğüm dönüşümü değişince yeniden kurulmaz). Işın hücreler arasında 3B DDA ile yürür, boş hücreler tek
+  adımda geçilir. Çarpışma: delta izleme (analog); gölge: oran izleme + T < 0.1'de Rus ruleti; emisyon:
+  geçici çarpışmalarda Σ ε/σ̄ (yansız), emisyonlu hücrelerde σ̄ ≥ 4/(C·voksel) tabanı. Örtüşen hacimler:
+  bağımsız ilk çarpışmaların en yakını; emisyon aynı tohumla t ≤ t* için yeniden yürütülür. Parametreler
+  Cycles Principled Volume anlamında (yoğunluk, albedo, g, emisyon, kara cisim T⁴). Hacim köşesinde
+  ışıkların normali yoktur (sıfır normal). Doğrulama: `tests/test_volumes.cpp` (analitik geçirgenlik,
+  üstel çarpışma dağılımı, emisyon integrali, Stefan–Boltzmann, beyaz fırın) ve Mitsuba 3 altın
+  görüntüsü `volume_smoke` (.photon ve UsdVol). GPU cihazları hacmi henüz desteklemez:
+  `deviceForScene` hacimli sahneyi CPU'ya yönlendirir ve viewport bunu not olarak gösterir.
 - **SSS:** Chiang 2016 ters çevirmesi (A, d → α, σt), anizotropide benzerlik ilkesi; yürüyüş
   `randomWalkSubsurface` (en çok 256 adım, 8. adımdan sonra Rus ruleti).
 - **Dispersiyon:** `core/color/spectral.*`: Wyman–Sloan–Shirley CIE eğrileri → doğrusal sRGB,

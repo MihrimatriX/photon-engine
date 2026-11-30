@@ -4,7 +4,8 @@
 #
 # Bağımlılıklar vcpkg'siz gelir (fetch-release preset'i, CMake FetchContent); Intel OIDN ve
 # Embree'nin resmi Windows paketleri scripts/fetch_deps.ps1 ile third_party/'ye iner, OpenUSD
-# scripts/build_usd.ps1, OpenColorIO scripts/build_ocio.ps1 ile kaynaktan derlenir (önbellekli).
+# scripts/build_usd.ps1, OpenColorIO scripts/build_ocio.ps1, OpenVDB scripts/build_openvdb.ps1 ile
+# kaynaktan derlenir (önbellekli).
 name: Windows
 
 on:
@@ -56,6 +57,13 @@ jobs:
           path: third_party/ocio
           key: ocio-${{ runner.os }}-${{ hashFiles('scripts/build_ocio.ps1') }}
 
+      - name: OpenVDB önbelleği
+        id: openvdb-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: third_party/openvdb
+          key: openvdb-${{ runner.os }}-${{ hashFiles('scripts/build_openvdb.ps1') }}
+
       - name: OIDN ve Embree (resmi Windows paketleri)
         shell: pwsh
         run: ./scripts/fetch_deps.ps1
@@ -101,6 +109,18 @@ jobs:
           path: third_party/ocio
           key: ocio-${{ runner.os }}-${{ hashFiles('scripts/build_ocio.ps1') }}
 
+      # OpenVDB oneTBB'ye bağlanır: OpenUSD adımının kurduğu third_party/tbb ile aynı sürüm.
+      - name: OpenVDB (kaynaktan, önbellekli)
+        shell: pwsh
+        run: ./scripts/build_openvdb.ps1
+
+      - name: OpenVDB önbelleğini kaydet
+        if: steps.openvdb-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/openvdb
+          key: openvdb-${{ runner.os }}-${{ hashFiles('scripts/build_openvdb.ps1') }}
+
       - name: Yapılandır
         shell: pwsh
         run: |
@@ -112,6 +132,7 @@ jobs:
           }
           if (-not ($cfg -match 'MaterialX: found')) { throw 'MaterialX bulunamadı' }
           if (-not ($cfg -match 'OpenColorIO: found')) { throw 'OpenColorIO bulunamadı' }
+          if (-not ($cfg -match 'OpenVDB: found')) { throw 'OpenVDB bulunamadı' }
 
       - name: Derle
         shell: pwsh

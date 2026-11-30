@@ -1,6 +1,7 @@
 // model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic ve OpenUSD
 // yükleyicilerini sahne ağacına bağlar.
 #include "scene/model_import.h"
+#include "volumes/vdb_file.h"
 #include "scene/dcc_convert.h"
 #include "io/alembic_loader.h"
 #include "io/fbx_loader.h"
@@ -44,10 +45,46 @@ bool usdAvailable() {
 
 bool isUsdExtension(const std::string& e) { return e == ".usd" || e == ".usda" || e == ".usdc" || e == ".usdz"; }
 
-/// Hiyerarşik içe aktarma sonucunu sahne düğümlerine çevirir. Tek mesh'li ve çocuksuz düğüm
-/// tek bir mesh düğümüne katlanır (sahne panelinde "Gövde › Gövde" yerine yalnız "Gövde").
+/// USD hacmi → hacim düğümü. Ayarlar alan adlarından (density, temperature, flame...) seçilir ve
+/// dosyadaki ızgara adlarına çevrilir. Dosya okunamazsa nullptr ve uyarı.
+std::unique_ptr<SceneNode> volumeNode(const ImportedVolume& iv, const Transform& local,
+                                      std::vector<std::string>* warnings) {
+    std::string err;
+    auto asset = loadVdbShared(iv.vdbPath, &err, warnings);
+    if (!asset) {
+        if (warnings) warnings->push_back(iv.name + ": " + err);
+        return nullptr;
+    }
+    std::vector<std::string> fieldNames;
+    for (const auto& f : iv.fields) fieldNames.push_back(f.first);
+    VolumeParams p = defaultVolumeParams(fieldNames);
+    auto gridOf = [&](std::string& name) {
+        if (name.empty()) return;
+        for (const auto& f : iv.fields)
+            if (f.first == name) {
+                name = f.second;
+                break;
+            }
+        if (!asset->find(name)) {
+            if (warnings) warnings->push_back(iv.name + ": ızgara yok: " + name);
+            name.clear();
+        }
+    };
+    gridOf(p.densityGrid);
+    gridOf(p.temperatureGrid);
+    gridOf(p.emissionGrid);
+    auto node = std::make_unique<SceneNode>(iv.name, SceneNodeType::Volume);
+    node->volume = std::move(asset);
+    node->volumePath = iv.vdbPath;
+    node->volumeParams = p;
+    node->localTransform = local;
+    return node;
+}
+
+/// Hiyerarşik içe aktarma sonucunu sahne düğümlerine çevirir. Tek mesh'li (ya da tek hacimli) ve
+/// çocuksuz düğüm tek bir düğüme katlanır (sahne panelinde "Gövde › Gövde" yerine yalnız "Gövde").
 std::unique_ptr<SceneNode> toSceneNode(const ImportedNode& in, const ImportedModel& model,
-                                       const std::shared_ptr<Material>& fallback) {
+                                       const std::shared_ptr<Material>& fallback, std::vector<std::string>* warnings) {
     auto meshNode = [&](int k, const std::string& name, const Transform& local) {
         const ImportedMesh& im = model.meshes[static_cast<size_t>(k)];
         auto node = std::make_unique<SceneNode>(name, SceneNodeType::Mesh);
@@ -57,12 +94,17 @@ std::unique_ptr<SceneNode> toSceneNode(const ImportedNode& in, const ImportedMod
         node->localTransform = local;
         return node;
     };
-    if (in.meshes.size() == 1 && in.children.empty())
+    if (in.meshes.size() == 1 && in.children.empty() && in.volumes.empty())
         return meshNode(in.meshes[0], model.meshes[static_cast<size_t>(in.meshes[0])].name, in.local);
+    if (in.volumes.size() == 1 && in.children.empty() && in.meshes.empty())
+        return volumeNode(model.volumes[static_cast<size_t>(in.volumes[0])], in.local, warnings);
     auto group = std::make_unique<SceneNode>(in.name, SceneNodeType::Group);
     group->localTransform = in.local;
     for (int k : in.meshes) group->addChild(meshNode(k, model.meshes[static_cast<size_t>(k)].name, Transform()));
-    for (const ImportedNode& c : in.children) group->addChild(toSceneNode(c, model, fallback));
+    for (int k : in.volumes)
+        if (auto v = volumeNode(model.volumes[static_cast<size_t>(k)], Transform(), warnings)) group->addChild(std::move(v));
+    for (const ImportedNode& c : in.children)
+        if (auto n = toSceneNode(c, model, fallback, warnings)) group->addChild(std::move(n));
     return group;
 }
 
@@ -71,7 +113,20 @@ std::unique_ptr<SceneNode> toSceneNode(const ImportedNode& in, const ImportedMod
 bool isSupportedModelFile(const std::string& path) {
     const std::string e = lowerExtension(path);
     return e == ".obj" || e == ".gltf" || e == ".glb" || e == ".fbx" || (e == ".abc" && alembicAvailable()) ||
-           (isUsdExtension(e) && usdAvailable()) || isDccNativeFile(path);
+           (isUsdExtension(e) && usdAvailable()) || isDccNativeFile(path) || isSupportedVolumeFile(path);
+}
+
+bool isSupportedVolumeFile(const std::string& path) { return vdbSupported() && lowerExtension(path) == ".vdb"; }
+
+std::unique_ptr<SceneNode> importVolumeFile(const std::string& path, std::string* error,
+                                            std::vector<std::string>* warnings) {
+    auto asset = loadVdbShared(path, error, warnings);
+    if (!asset) return nullptr;
+    auto node = std::make_unique<SceneNode>(pathToUtf8(pathFromUtf8(path).stem()), SceneNodeType::Volume);
+    node->volume = asset;
+    node->volumePath = path;
+    node->volumeParams = defaultVolumeParams(*asset);
+    return node;
 }
 
 bool materialFileImportAvailable() {
@@ -103,6 +158,7 @@ std::string supportedModelPatterns() {
     std::string p = "*.fbx;*.obj;*.gltf;*.glb";
     if (usdAvailable()) p += ";*.usd;*.usda;*.usdc;*.usdz";
     if (alembicAvailable()) p += ";*.abc";
+    if (vdbSupported()) p += ";*.vdb";
     return p + ";*.max;*.ma;*.mb;*.blend";
 }
 
@@ -249,6 +305,19 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
         if (error) *error = "Dosya bulunamadı: " + path;
         return nullptr;
     }
+    if (ext == ".vdb") {
+        // Hacim: tek düğüm. .vdb birimsizdir (Houdini ve Blender metre yazar); birim ve Z yukarı
+        // düzeltmesi düğümün dönüşümüne biner, ızgaralar dokunulmadan paylaşılır.
+        auto vol = importVolumeFile(path, error, warnings);
+        if (!vol) return nullptr;
+        Transform fix;
+        if (options.zUp) fix = Transform::rotateX(-0.5f * PI);
+        float s = options.scale > 0.0f ? options.scale : 1.0f;
+        if (options.unitMeters > 0.0f) s *= options.unitMeters;
+        if (s != 1.0f) fix = Transform::scale(Vec3f(s)) * fix;
+        vol->localTransform = fix;
+        return vol;
+    }
     auto defaultMat = std::make_shared<DisneyMaterial>(Color3f(0.72f), 0.0f, 0.4f, 0.5f);
     const std::filesystem::path p = pathFromUtf8(path);
 
@@ -284,9 +353,12 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
         group = std::make_unique<SceneNode>(pathToUtf8(p.stem()), SceneNodeType::Group);
         group->localTransform = model.root.local;
         for (int k : model.root.meshes)
-            group->addChild(toSceneNode(ImportedNode{model.meshes[static_cast<size_t>(k)].name, Transform(), {k}, {}},
-                                        model, defaultMat));
-        for (const ImportedNode& c : model.root.children) group->addChild(toSceneNode(c, model, defaultMat));
+            group->addChild(toSceneNode(ImportedNode{model.meshes[static_cast<size_t>(k)].name, Transform(), {k}, {}, {}},
+                                        model, defaultMat, warnings));
+        for (int k : model.root.volumes)
+            if (auto v = volumeNode(model.volumes[static_cast<size_t>(k)], Transform(), warnings)) group->addChild(std::move(v));
+        for (const ImportedNode& c : model.root.children)
+            if (auto n = toSceneNode(c, model, defaultMat, warnings)) group->addChild(std::move(n));
     } else {
         std::vector<std::shared_ptr<TriangleMesh>> meshes;
         std::vector<std::shared_ptr<Material>> materials;

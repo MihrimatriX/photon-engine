@@ -17,6 +17,7 @@
 #include <ImGuizmo.h>
 
 #include <algorithm>
+#include <functional>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -580,6 +581,17 @@ int Application::run() {
         m_s.gizmoOp = 1;
     }
     else if (ui == "filter") m_s.sceneFilter = "küre";
+    else if (ui == "volume") {
+        // İlk hacim düğümü seçili, Nesne sekmesinde hacim ayarları (hacim panelinin görsel kontrolü).
+        std::function<SceneNode*(SceneNode&)> firstVolume = [&](SceneNode& n) -> SceneNode* {
+            if (n.type == SceneNodeType::Volume) return &n;
+            for (auto& c : n.children)
+                if (SceneNode* v = firstVolume(*c)) return v;
+            return nullptr;
+        };
+        if (SceneNode* v = firstVolume(*m_s.graph.root())) selectNode(v->uid);
+        m_s.rightTab = 0;
+    }
     else if (ui == "solid") setViewMode(ViewMode::Solid);
     else if (ui == "wire") { setViewMode(ViewMode::Wire); selectFirst(); }
     else if (ui == "normals") setViewMode(ViewMode::Normals);

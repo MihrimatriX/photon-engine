@@ -1,4 +1,4 @@
-// scene_node.h — Sahne ağacının tek bir düğümü (grup, mesh ya da küre).
+// scene_node.h — Sahne ağacının tek bir düğümü (grup, mesh, küre ya da hacim).
 //
 // Her düğümün hiç tekrar kullanılmayan bir kimliği (uid) vardır: seçim, geri al
 // ve viewport'ta tıklayarak seçme bu kimlikle çalışır; ham işaretçiler silinen
@@ -10,6 +10,7 @@
 #include "geometry/mesh.h"
 #include "materials/material.h"
 #include "scene/transform_animation.h"
+#include "volumes/grid_volume.h"
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -18,7 +19,7 @@
 
 namespace photon {
 
-enum class SceneNodeType { Group, Mesh, Sphere, Light };
+enum class SceneNodeType { Group, Mesh, Sphere, Light, Volume };
 
 /// Uygulama ömrü boyunca artan kimlik sayacı (0 = geçersiz).
 inline uint64_t allocateNodeUid() {
@@ -34,6 +35,9 @@ struct SceneNode {
     std::shared_ptr<TriangleMesh> mesh;      ///< Değişmez geometri; kopyalar paylaşır
     std::shared_ptr<Material> material;
     float sphereRadius = 0.0f;
+    std::shared_ptr<const VolumeAsset> volume; ///< Hacim düğümü: .vdb ızgaraları (kopyalar paylaşır; dosya yoksa boş)
+    std::string volumePath;                    ///< .vdb dosyası (proje kaydı; volume boşken de korunur)
+    VolumeParams volumeParams;                 ///< yoğunluk, renk, emisyon, kara cisim
     bool visible = true;
     uint8_t visibilityMask = VisAll;         ///< Işın türü görünürlük maskesi (Kamera/Difüz/Parlak/Geçirgen/Gölge)
     TransformTrack transformTrack;           ///< Nesne hareket bulanıklığı ve dönüşüm animasyonu anahtarları

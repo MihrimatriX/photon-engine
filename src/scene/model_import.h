@@ -49,7 +49,8 @@ struct ImportExtras {
 /// grubun Y ekseni etrafındaki dönüşü eklenir.
 void transformImportExtras(ImportExtras& extras, const Transform& toWorld);
 
-/// Desteklenen model uzantısı mı (.obj, .gltf, .glb, .fbx, .abc, .usd, .usda, .usdc, .usdz)?
+/// Desteklenen model uzantısı mı (.obj, .gltf, .glb, .fbx, .abc, .usd, .usda, .usdc, .usdz; OpenVDB
+/// derlemesinde .vdb hacimleri de: importModelFile onları tek bir hacim düğümü olarak döndürür)?
 bool isSupportedModelFile(const std::string& path);
 
 /// Dosya diyaloğu filtresi için desteklenen uzantılar ("*.obj;*.fbx;...").
@@ -65,6 +66,14 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
                                            const ModelImportOptions& options = {},
                                            std::vector<std::string>* warnings = nullptr,
                                            ImportExtras* extras = nullptr);
+
+/// OpenVDB hacmi mi (.vdb) ve bu derleme okuyabiliyor mu?
+bool isSupportedVolumeFile(const std::string& path);
+/// .vdb dosyasını bir hacim düğümü olarak açar (duman, bulut, ateş). Izgara adlarından varsayılan
+/// ayarlar seçilir (yoğunluk; sıcaklık → kara cisim; alev → emisyon). Aynı dosya bellekteyse
+/// paylaşılır. Başarısızsa nullptr ve @p error.
+std::unique_ptr<SceneNode> importVolumeFile(const std::string& path, std::string* error = nullptr,
+                                            std::vector<std::string>* warnings = nullptr);
 
 /// MaterialX belgesi mi (.mtlx) ve bu derlemede okunabilir mi?
 bool isSupportedMaterialFile(const std::string& path);
