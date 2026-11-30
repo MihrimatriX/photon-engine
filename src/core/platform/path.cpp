@@ -19,6 +19,9 @@ fs::path executableDir() {
     wchar_t buf[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) return fs::path(buf).parent_path();
+#elif defined(__linux__)
+    std::error_code ec;
+    if (const fs::path exe = fs::read_symlink("/proc/self/exe", ec); !ec && !exe.empty()) return exe.parent_path();
 #endif
     return fs::current_path();
 }

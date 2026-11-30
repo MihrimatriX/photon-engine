@@ -10,6 +10,8 @@
 //   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
 //   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
 //   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
+//   photon_render --hydra sahne.usda [--camera /Kamera] [...]
+//     (USD sahnesi Hydra üzerinden: UsdImaging → hdPhoton; usdview/Solaris ile aynı yol)
 //   photon_render --vol-to-vdb yogunluk.vol cikti.vdb [ızgara-adı]
 //     (Mitsuba .vol yoğun ızgarası → OpenVDB; referans sahneleri iki motorda aynı veriyle kurulur)
 // stats.json: süre, örnek sayısı, Mray/s (milyon birincil ışın / saniye).
@@ -28,6 +30,9 @@
 #include "core/math/constants.h"
 #include "core/platform/path.h"
 #include "volumes/vdb_file.h"
+#ifdef PHOTON_HAS_HYDRA
+#include "hydra/hydra_driver.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -75,6 +80,8 @@ struct Options {
     std::string tonemap;        ///< boş → projedeki değer
     OcioView ocio;              ///< --ocio-* (biri verilirse ton eşleme "ocio" olur)
     bool ocioSet = false;
+    bool hydra = false;         ///< --hydra: USD sahnesi Hydra render delegesi (hdPhoton) üzerinden
+    std::string camera;         ///< --camera: Hydra'da kamera prim yolu
 };
 
 void usage() {
@@ -88,6 +95,9 @@ void usage() {
                  "              [--tonemap pbr-neutral|agx|aces2|aces1|filmic|reinhard|linear|ocio]\n"
                  "              [--ocio-config dosya.ocio] [--ocio-display ad] [--ocio-view ad] [--ocio-look ad]\n"
                  "                (OCIO: varsayılan yapılandırma $OCIO, yoksa yerleşik ACES 2.1)\n"
+                 "photon_render --hydra sahne.usd[a|c|z] [--camera /Kamera] [--out ...] [--spp N] [--res GxY]\n"
+                 "              [--bounces N] [--device ...] [--filter ...] [--filter-width ...] [--time saniye]\n"
+                 "              [--tonemap ...]  (Hydra: UsdImaging → hdPhoton; gürültü giderme yok)\n"
                  "photon_render --vol-to-vdb girdi.vol cikti.vdb [ızgara-adı]  (Mitsuba yoğun ızgarası → OpenVDB)\n";
 }
 
@@ -182,6 +192,70 @@ std::unique_ptr<Camera> cameraFromJson(const nlohmann::json& c, float aspect) {
 
 } // namespace
 
+/// --hydra: sahneyi Hydra (UsdImaging → hdPhoton) üzerinden render eder. Eklenti, çalıştırılabilirin
+/// yanındaki hydra/ dizininden yüklenir: dışarıdaki bir uygulamanın (usdview, Solaris) izlediği yol.
+int renderHydra(const Options& o) {
+#ifdef PHOTON_HAS_HYDRA
+    ToneMapOperator tmo = ToneMapOperator::PBRNeutral;
+    if (!o.tonemap.empty() && !toneMapFromId(o.tonemap, tmo)) {
+        std::cerr << "Bilinmeyen ton eşleme: " << o.tonemap << std::endl;
+        return 2;
+    }
+    if (o.ocioSet) {
+        OcioView v = o.ocio;
+        std::string ocioError;
+        if (!setOcioView(v, &ocioError)) std::cerr << "Uyarı: " << ocioError << " (ACES 2.0 kullanılıyor)\n";
+        tmo = ToneMapOperator::Ocio;
+    }
+    hydra::HydraRenderOptions opt;
+    opt.width = o.width;
+    opt.height = o.height;
+    opt.spp = o.spp;
+    if (o.bounces > 0) opt.maxBounces = o.bounces;
+    opt.camera = o.camera;
+    opt.device = o.device;
+    if (!o.filter.empty()) {
+        PixelFilterType t;
+        if (!parsePixelFilter(o.filter.c_str(), t)) {
+            std::cerr << "Bilinmeyen filtre: " << o.filter << std::endl;
+            return 2;
+        }
+        opt.pixelFilter = pixelFilterName(t);
+    }
+    opt.pixelFilterWidth = o.filterWidth;
+    opt.timeLimit = o.timeLimit;
+    const auto t0 = std::chrono::steady_clock::now();
+    const hydra::HydraRenderResult r = hydra::renderUsdWithHydra(o.input, opt);
+    for (const std::string& w : r.warnings) std::cerr << "Uyarı: " << w << std::endl;
+    if (!r.image) {
+        std::cerr << r.error << std::endl;
+        return 1;
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const std::string ext = pathToUtf8(pathFromUtf8(o.out).extension());
+    bool ok;
+    if (ext == ".exr") ok = saveImageEXR(*r.image, o.out);
+    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(*r.image, o.out, tmo, 0.0f);
+    else ok = saveImagePNG(*r.image, o.out, tmo, 0.0f);
+    std::cout << "Hydra: " << seconds << " sn (" << o.width << "x" << o.height << " @ " << r.samples << " spp, "
+              << r.device << ")\n";
+    if (!o.stats.empty()) {
+        nlohmann::json s = {{"renderSeconds", seconds}, {"width", o.width}, {"height", o.height},
+                            {"spp", r.samples}, {"device", r.device}, {"hydra", true}, {"output", o.out}};
+        std::ofstream(pathFromUtf8(o.stats)) << s.dump(2) << "\n";
+    }
+    if (!ok) {
+        std::cerr << "Çıktı yazılamadı: " << o.out << std::endl;
+        return 1;
+    }
+    return 0;
+#else
+    (void)o;
+    std::cerr << "Bu derlemede Hydra desteği yok (OpenUSD görüntüleme modülleri bulunamadı)" << std::endl;
+    return 2;
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc >= 4 && std::string(argv[1]) == "--vol-to-vdb") return volToVdb(argv[2], argv[3], argc >= 5 ? argv[4] : "density");
     Options o;
@@ -214,6 +288,8 @@ int main(int argc, char** argv) {
         else if (a == "--ocio-display") { o.ocio.display = next(); o.ocioSet = true; }
         else if (a == "--ocio-view") { o.ocio.view = next(); o.ocioSet = true; }
         else if (a == "--ocio-look") { o.ocio.look = next(); o.ocioSet = true; }
+        else if (a == "--hydra") o.hydra = true;
+        else if (a == "--camera") o.camera = next();
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (!a.empty() && a[0] != '-') o.input = a;
         else { usage(); return 2; }
@@ -223,6 +299,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (o.input.empty() && !o.cornell) { usage(); return 2; }
+    if (o.hydra) return renderHydra(o);
     std::string deviceError;
     std::unique_ptr<RenderDevice> device = createDevice(o.device, &deviceError);
     if (!device) {

@@ -2,6 +2,7 @@
 // düğümü olarak yükleme.
 #pragma once
 
+#include "io/imported_model.h"
 #include "scene/camera_animation.h"
 #include "scene/document.h"
 #include "scene/scene_node.h"
@@ -48,6 +49,19 @@ struct ImportExtras {
 /// çarpılır (aynı uzaklık oranında aynı aydınlık); alan ışığı boyutları ölçeklenir. Ortamın dönüşüne
 /// grubun Y ekseni etrafındaki dönüşü eklenir.
 void transformImportExtras(ImportExtras& extras, const Transform& toWorld);
+
+/// Dünya uzayında (metre, Y yukarı) içe aktarılmış ışık ve kubbeleri belge tanımlarına çevirir;
+/// içe aktarıcının kuralıyla aynı (Hydra delegesi kullanır). Kamera alanı boş kalır.
+ImportExtras importExtrasFromWorld(const std::vector<ImportedLight>& lights,
+                                   const std::vector<ImportedEnvironment>& environments);
+
+/// İçe aktarılmış hacim (USD UsdVolVolume / Hydra hacmi) → hacim düğümü: ızgaralar paylaşımlı
+/// önbellekten, ayarlar alan adlarından. Dosya okunamazsa nullptr ve @p warnings'e bir satır.
+std::unique_ptr<SceneNode> importedVolumeNode(const ImportedVolume& volume, const Transform& local,
+                                              std::vector<std::string>* warnings = nullptr);
+
+/// İçe aktarıcının malzemesiz parçalara verdiği nötr gri plastik (her çağrıda yeni kopya).
+std::shared_ptr<Material> defaultImportMaterial();
 
 /// Desteklenen model uzantısı mı (.obj, .gltf, .glb, .fbx, .abc, .usd, .usda, .usdc, .usdz; OpenVDB
 /// derlemesinde .vdb hacimleri de: importModelFile onları tek bir hacim düğümü olarak döndürür)?

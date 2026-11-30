@@ -72,6 +72,7 @@ third_party/embree/
 third_party/usd
 third_party/tbb
 third_party/materialx
+third_party/opensubdiv
 third_party/ocio
 third_party/openvdb
 

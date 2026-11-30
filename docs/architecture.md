@@ -17,7 +17,9 @@ photon_app ──► photon_ui (tema, widget, orbit kamera, dosya diyaloğu) ─
      │                         
      └──► imguizmo, glfw, OpenGL
 photon_render (CLI) ──► photon_scene (render: RenderDevice + RenderSession, uygulamayla aynı yol)
-photon_tests ──► photon_engine, photon_scene, gtest
+     └──► photon_hydra_driver (--hydra) ──► usd_ms: UsdImaging ──PlugRegistry──► hdPhoton
+hdPhoton (Hydra eklentisi, paylaşımlı) ──► photon_scene, photon_engine, photon_io (statik içinde), usd_ms
+photon_tests ──► photon_engine, photon_scene, photon_hydra_driver, gtest
 ```
 
 ## 2. Bir karenin yolculuğu (viewport)
@@ -185,6 +187,42 @@ fotometrik birim yazmıştır (Blender W × 683) ve 683'e bölünür.
 Hiyerarşiden önce kaydedilmiş projelerde glTF parçaları dünya uzayına gömülü düz bir liste olarak
 eşleniyordu: bu projelerin kaynak grubunda `"layout": 2` yoktur, `ModelImportOptions::legacyFlatGltf`
 ile aynı düz biçimde açılır ve `SceneNode::legacyFlatImport` yeniden kayıtta korunur.
+
+### 3b. Hydra render delegesi (hydra/)
+
+hdPhoton, OpenUSD'nin Hydra 1.0 render delegesi arayüzünü uygular; uygulama (usdview, Solaris,
+`photon_render --hydra`) sahneyi UsdImaging sahne indeksinden verir, hdPhoton motorun render yolunu
+(`buildRenderScene` → `RenderDevice` → `RenderSession`) çalıştırır. Çeviri içe aktarıcıyla paylaşılır
+(`io/usd_convert.h`, `usdconv::Converter`): iki kol aynı sahneyi kurar ve aynı Mitsuba referanslarını
+aynı eşiklerle tutar (`tests/test_hydra.cpp`).
+
+- **Prim'ler** (`prims.*`): `Sync` yalnız kirli bitleri okur ve `SceneState`'teki kayda yazar (mesh,
+  malzeme, ışık, hacim, alan; her kayıt bir sürüm numarası taşır). Mesh: topoloji, noktalar, normaller,
+  UV kümeleri, `displayColor`, GeomSubset'ler, örnekleyici dönüşümleri (iç içe örnekleyiciler çarpılır).
+  Örtük şekiller (sphere, cube, cylinder, cone, capsule, plane) sahne indeksinin şemalarından okunup
+  içe aktarıcının üçgenleyicisine bellek içi bir UsdGeom prim'i olarak verilir.
+- **Malzemeler**: Hydra'nın düz `HdMaterialNetwork2`'si bellek içi bir UsdStage'e aynı yollarla UsdShade
+  olarak geri yazılır (düğüm adları malzemeye göreli gelir; giriş türleri `typeName:` girdisinden, yoksa
+  Sdr'den; `colorSpace:` girdisi öznitelik meta verisine, UsdUVTexture'da `sourceColorSpace`'e). Uç
+  bağlantısı `ND_*` düğümündeyse `mtlx` bağlamına, değilse evrensel bağlama konur ve içe aktarıcının
+  `Converter::material`'ı çalışır. Böylece MaterialX grafikleri, doku pişirme ve OpenPBR eşlemesi tek yerde.
+- **Işıklar**: Hydra parametrelerinden bellek içi bir UsdLux prim'i (dönüşüm, `inputs:*`, ShapingAPI,
+  `poleAxis` varsa DomeLight_1) kurulup `Converter::light` → `importExtrasFromWorld` ile `LightDesc`'e
+  çevrilir. Kubbe yoksa ortam ışığı yoktur (UsdLux kuralı), arka plan siyah.
+- **Render geçişi** (`render_pass.*`): kamera Hydra'nın görünüm/izdüşüm matrislerinden geri kurulur
+  (dikey FOV, en-boy, pencere kaydırması, ortografik; fStop/odak varsa ince mercek). Sahne sürümü, ayar
+  sürümü, kamera, veri penceresi ya da AOV bağlaması değişince işçi iş parçacığı yeniden başlar; her
+  parti (0.25 sn) renk tamponuna yazılır. Hydra tamponunda satır 0 alttadır.
+- **Kilitler**: `SceneState::mutex` kayıtları, `converterMutex` paylaşılan çeviriciyi korur; BVH kilitsiz
+  kurulur (ağaç kayıtlardan bağımsız, mesh ve malzemeler değişmez paylaşımlı).
+- **Eklenti**: `HdPhotonRendererPlugin` global ad alanındadır (TfType adı plugInfo.json'dakiyle aynı
+  olmalı). Linux'ta semboller gizli ve statik kitaplıklar `--exclude-libs` ile dışa verilmez: aynı
+  süreçte başka bir Photon kopyasıyla çakışmaz. `renderer_plugin.cpp` C++17'yle ayrı nesne kitaplığında
+  derlenir: USD 26.11'in `retainedDataSource.h`'si C++20'de derlenmez (DR 2237).
+- **Sınırlar**: usdMtlx'in belge düzeyindeki renk uzayı (customLayerData) Hydra'dan görünmez; MeshLightAPI
+  (geometri ışığı) Hydra'da desteklenmez; hacim parametreleri (yoğunluk ölçeği, albedo, g) varsayılandır
+  (USD'de standart hacim malzemesi yok); DomeLight_1 `poleAxis = scene` Y-yukarı varsayar; Hydra'da
+  sahnenin `metersPerUnit`/`upAxis`'i uygulanmaz (Hydra kuralı: uygulama sahne birimini verir).
 
 ## 4. Geri al
 

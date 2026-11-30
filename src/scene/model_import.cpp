@@ -248,6 +248,25 @@ void collectExtras(const ImportedModel& model, ImportExtras& out) {
 
 } // namespace
 
+ImportExtras importExtrasFromWorld(const std::vector<ImportedLight>& lights,
+                                   const std::vector<ImportedEnvironment>& environments) {
+    ImportedModel model;
+    model.lights = lights;
+    model.environments = environments;
+    ImportExtras out;
+    collectExtras(model, out);
+    return out;
+}
+
+std::unique_ptr<SceneNode> importedVolumeNode(const ImportedVolume& volume, const Transform& local,
+                                              std::vector<std::string>* warnings) {
+    return volumeNode(volume, local, warnings);
+}
+
+std::shared_ptr<Material> defaultImportMaterial() {
+    return std::make_shared<DisneyMaterial>(Color3f(0.72f), 0.0f, 0.4f, 0.5f);
+}
+
 void transformImportExtras(ImportExtras& extras, const Transform& toWorld) {
     // Ortalama ölçek: birim dönüşümü ve kullanıcı ölçeği tekdüzedir.
     const float s = (toWorld.transformVector(Vec3f(1, 0, 0)).length() + toWorld.transformVector(Vec3f(0, 1, 0)).length() +
@@ -318,7 +337,7 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
         vol->localTransform = fix;
         return vol;
     }
-    auto defaultMat = std::make_shared<DisneyMaterial>(Color3f(0.72f), 0.0f, 0.4f, 0.5f);
+    auto defaultMat = defaultImportMaterial();
     const std::filesystem::path p = pathFromUtf8(path);
 
     std::unique_ptr<SceneNode> group;

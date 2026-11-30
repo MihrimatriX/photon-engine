@@ -21,6 +21,13 @@ option(PHOTON_BUILD_CLI    "Build photon_render command-line renderer" ON)
 option(PHOTON_ENABLE_SIMD  "Enable AVX2/FMA SIMD instructions"  ON)
 option(PHOTON_ENABLE_ASAN "AddressSanitizer on photon_* targets" OFF)
 option(PHOTON_WARNINGS_AS_ERRORS "Treat warnings in photon_* targets as errors" ON)
+# Hydra render delegesi (hdPhoton): USD görüntüleme modülleriyle derlenmiş OpenUSD bulunursa
+# usdview, Houdini Solaris gibi Hydra uygulamalarına "Photon" renderer'ı olarak yüklenir.
+# Eklenti paylaşımlı kitaplıktır: motorun statik kitaplıkları Linux'ta PIC derlenir.
+option(PHOTON_ENABLE_HYDRA "Build the hdPhoton Hydra render delegate when OpenUSD has imaging" ON)
+if(PHOTON_ENABLE_HYDRA AND NOT WIN32)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 # OIDN (Intel Open Image Denoise, Apache-2.0). Not a vcpkg port: the official
 # prebuilt package goes into third_party/oidn (scripts/fetch_deps.ps1).
 # ON = use it when found; OFF = never link it.
@@ -338,6 +345,11 @@ if(PHOTON_ENABLE_USD)
     if(NOT DEFINED MaterialX_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/materialx/lib/cmake/MaterialX")
         set(MaterialX_DIR "${CMAKE_SOURCE_DIR}/third_party/materialx/lib/cmake/MaterialX")
     endif()
+    # Görüntüleme modülleriyle (Hydra) derlenmiş USD'nin pxrConfig'i OpenSubdiv paketini arar; kitaplık
+    # usd_ms'in içine statik girdiği için yalnız yapılandırma dosyaları gerekir.
+    if(NOT OpenSubdiv_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/opensubdiv/lib/cmake/OpenSubdiv")
+        set(OpenSubdiv_DIR "${CMAKE_SOURCE_DIR}/third_party/opensubdiv/lib/cmake/OpenSubdiv")
+    endif()
     find_package(pxr CONFIG QUIET)
     if(pxr_FOUND AND TARGET usd_m)
         set(PHOTON_USD_FOUND TRUE)
@@ -355,6 +367,18 @@ if(PHOTON_ENABLE_USD)
         endif()
     else()
         message(STATUS "OpenUSD: not found — run scripts/build_usd.ps1 / build_usd.sh (USD import off)")
+    endif()
+endif()
+
+# Hydra: USD görüntüleme (hd, hdsi, usdImaging) ile derlenmişse. scripts/build_usd.* bunları açar.
+set(PHOTON_HYDRA_FOUND FALSE)
+if(PHOTON_ENABLE_HYDRA AND PHOTON_USD_FOUND)
+    if(EXISTS "${PHOTON_USD_DIR}/include/pxr/imaging/hd/renderDelegate.h" AND
+       EXISTS "${PHOTON_USD_DIR}/include/pxr/usdImaging/usdImaging/sceneIndex.h")
+        set(PHOTON_HYDRA_FOUND TRUE)
+        message(STATUS "Hydra: found (hdPhoton render delegate will be built)")
+    else()
+        message(STATUS "Hydra: not found — OpenUSD built without imaging; rerun scripts/build_usd.ps1 / build_usd.sh")
     endif()
 endif()
 
@@ -493,6 +517,10 @@ add_subdirectory(src/engine)
 # Scene graph is CPU-only. Tests use it with the desktop app off.
 add_subdirectory(src/scene)
 
+if(PHOTON_HYDRA_FOUND)
+    add_subdirectory(src/hydra)
+endif()
+
 # Desktop UI application (GLFW + ImGui)
 option(PHOTON_BUILD_APP "Build photon_app desktop UI" ON)
 if(PHOTON_BUILD_APP)
@@ -577,6 +605,10 @@ endif()
 if(PHOTON_BUILD_CLI)
     add_executable(photon_render src/main.cpp)
     target_link_libraries(photon_render PRIVATE photon_scene photon_engine photon_build_flags)
+    if(PHOTON_HYDRA_FOUND)
+        target_link_libraries(photon_render PRIVATE photon_hydra_driver)
+        photon_copy_hydra_plugin(photon_render)
+    endif()
     photon_copy_usd_runtime(photon_render)
     photon_copy_ocio_runtime(photon_render)
     photon_copy_openvdb_runtime(photon_render)

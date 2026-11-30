@@ -117,6 +117,13 @@ endif()
 target_compile_definitions(photon_tests PRIVATE PHOTON_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
                                                PHOTON_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
 
+if(PHOTON_HYDRA_FOUND)
+    # Hydra golden testleri hdPhoton eklentisini PlugRegistry ile yükler (photon_render --hydra gibi).
+    target_sources(photon_tests PRIVATE test_hydra.cpp)
+    target_link_libraries(photon_tests PRIVATE photon_hydra_driver)
+    photon_copy_hydra_plugin(photon_tests)
+endif()
+
 photon_copy_usd_runtime(photon_tests)
 photon_copy_ocio_runtime(photon_tests)
 photon_copy_openvdb_runtime(photon_tests)

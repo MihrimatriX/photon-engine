@@ -7,9 +7,11 @@
 #   scripts/build_usd.sh            # ~10–15 dk (4 çekirdek), bir kez
 #   JOBS=16 scripts/build_usd.sh
 #
-# Yalnız çekirdek kitaplıklar derlenir: tek paylaşılan kitaplık (usd_ms), Python, görüntüleme (Hydra),
-# araçlar ve testler kapalı. Yükleyici yalnız sahne birleştirme, UsdGeom/UsdShade/UsdLux okumaya ihtiyaç
-# duyar. USD'nin TBB başlıkları ile motorun bağlandığı TBB aynı sürüm olmalı (tbb::detail::dN ad alanı
+# Tek paylaşılan kitaplık (usd_ms): çekirdek + Hydra (hd, hdsi, hdMtlx) + UsdImaging; Python, OpenGL,
+# Storm (hdSt/hdx), usdview, araçlar ve testler kapalı. Yükleyici sahne birleştirme, UsdGeom/UsdShade/
+# UsdLux okur; hdPhoton (src/hydra) Hydra render delegesi olarak UsdImaging sahne indeksinden beslenir.
+# Hydra'nın pxOsd'si OpenSubdiv ister: yalnız CPU, statik ve PIC derlenip usd_ms'in içine girer.
+# USD'nin TBB başlıkları ile motorun bağlandığı TBB aynı sürüm olmalı (tbb::detail::dN ad alanı
 # ABI'nin parçası): bu yüzden oneTBB burada sabitlenir ve USD ona karşı derlenir. Sürüm, OIDN'nin
 # paketlediğiyle aynıdır (2023.1.0, libtbb 12.19); Embree 4.4'ün istediği 12.17'den yenidir.
 # MaterialX yalnız çekirdek + dosya biçimi (Core, Format), statik ve PIC: usd_ms'in içine girer, böylece
@@ -20,6 +22,7 @@ set -euo pipefail
 
 USD_VERSION="v26.11.1"
 MATERIALX_VERSION="v1.39.5"
+OPENSUBDIV_VERSION="v3_6_1"
 TBB_VERSION="2023.1.0"
 TBB_SHA256_LINUX="349d0e8b08cae4a5ab2668d54ff4e90b0fa012a332de6fb156961ddc119cd617"
 
@@ -29,6 +32,7 @@ JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 TBB_DEST="$ROOT/third_party/tbb"
 USD_DEST="$ROOT/third_party/usd"
 MTLX_DEST="$ROOT/third_party/materialx"
+OSD_DEST="$ROOT/third_party/opensubdiv"   # statik, usd_ms'e gömülür; pxrConfig paketi arar
 mkdir -p "$WORK"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -82,22 +86,44 @@ else
     echo "MaterialX zaten var: $MTLX_DEST"
 fi
 
-# 3. OpenUSD kaynağı (sabit etiket)
+# 3. OpenSubdiv (sabit etiket; USD 26.11'in build_usd.py'siyle aynı): yalnız CPU çekirdeği (osdCPU),
+#    statik + PIC; OpenGL, CUDA, OpenCL, TBB, OpenMP ve örnekler kapalı.
+if [[ ! -f "$OSD_DEST/lib/cmake/OpenSubdiv/OpenSubdivConfig.cmake" ]]; then
+    if [[ ! -d "$WORK/osd-src/.git" ]]; then
+        git clone --depth 1 --branch "$OPENSUBDIV_VERSION" https://github.com/PixarAnimationStudios/OpenSubdiv.git "$WORK/osd-src"
+    fi
+    cmake -S "$WORK/osd-src" -B "$WORK/osd-build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$OSD_DEST" \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DNO_EXAMPLES=ON -DNO_TUTORIALS=ON -DNO_REGRESSION=ON -DNO_DOC=ON -DNO_TESTS=ON \
+        -DNO_OMP=ON -DNO_TBB=ON -DNO_CUDA=ON -DNO_OPENCL=ON -DNO_CLEW=ON -DNO_DX=ON -DNO_METAL=ON \
+        -DNO_OPENGL=ON -DNO_GLEW=ON -DNO_GLFW=ON -DNO_PTEX=ON
+    cmake --build "$WORK/osd-build" --target install -j "$JOBS"
+    cp "$WORK/osd-src/LICENSE.txt" "$OSD_DEST/LICENSE.txt"
+    echo "OpenSubdiv $OPENSUBDIV_VERSION -> $OSD_DEST"
+else
+    echo "OpenSubdiv zaten var: $OSD_DEST"
+fi
+
+# 4. OpenUSD kaynağı (sabit etiket)
 if [[ ! -d "$WORK/usd-src/.git" ]]; then
     git clone --depth 1 --branch "$USD_VERSION" https://github.com/PixarAnimationStudios/OpenUSD.git "$WORK/usd-src"
 fi
 
-# 4. Yapılandır, derle, kur
+# 5. Yapılandır, derle, kur
 cmake -S "$WORK/usd-src" -B "$WORK/usd-build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$USD_DEST" \
     -DTBB_DIR="$TBB_DEST/lib/cmake/tbb" \
     -DMaterialX_DIR="$MTLX_DEST/lib/cmake/MaterialX" \
+    -DOpenSubdiv_DIR="$OSD_DEST/lib/cmake/OpenSubdiv" \
     -DBUILD_SHARED_LIBS=ON \
     -DPXR_BUILD_MONOLITHIC=ON \
     -DPXR_ENABLE_PYTHON_SUPPORT=OFF \
-    -DPXR_BUILD_IMAGING=OFF \
-    -DPXR_BUILD_USD_IMAGING=OFF \
+    -DPXR_BUILD_IMAGING=ON \
+    -DPXR_BUILD_USD_IMAGING=ON \
     -DPXR_BUILD_USDVIEW=OFF \
     -DPXR_BUILD_USD_TOOLS=OFF \
     -DPXR_BUILD_USD_VALIDATION=OFF \
@@ -116,5 +142,6 @@ cmake -S "$WORK/usd-src" -B "$WORK/usd-build" -G Ninja \
     -DPXR_BUILD_DRACO_PLUGIN=OFF
 cmake --build "$WORK/usd-build" --target install -j "$JOBS"
 cp "$WORK/usd-src/LICENSE.txt" "$USD_DEST/LICENSE.txt"
+cp "$OSD_DEST/LICENSE.txt" "$USD_DEST/LICENSE-opensubdiv.txt"
 echo "OpenUSD $USD_VERSION -> $USD_DEST"
 echo "Yeniden yapılandırın: cmake --preset <ön ayar>  (OpenUSD: found ... satırı görünmeli)"

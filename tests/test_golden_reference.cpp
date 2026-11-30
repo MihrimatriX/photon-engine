@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include "camera/perspective_camera.h"
+#include "golden_compare.h"
 #include "core/image/image_io.h"
 #include "engine/render_session.h"
 #include "scene/document.h"
@@ -32,14 +33,7 @@ using namespace photon;
 
 namespace {
 
-struct GoldenCase {
-    const char* name;
-    int spp;
-    double meanTol;     ///< kanal ortalaması göreli toleransı
-    double blockMedian; ///< 8×8 blok |göreli fark| medyanı üst sınırı
-    double blockP95;    ///< 8×8 blok |göreli fark| %95'lik üst sınırı
-    double expectedMean = 1.0; ///< beklenen Photon/Mitsuba ortalama oranı (bilinen model farkı)
-};
+using golden::GoldenCase;
 
 std::shared_ptr<const Camera> orbitCamera(const nlohmann::json& c, float aspect) {
     // photon_render ile aynı orbit → bakış dönüşümü (main.cpp cameraFromJson, perspektif kolu).
@@ -48,16 +42,6 @@ std::shared_ptr<const Camera> orbitCamera(const nlohmann::json& c, float aspect)
     const float r = c.value("radius", 5.0f), th = c.value("theta", 1.15f), ph = c.value("phi", 0.45f);
     const Vec3f eye = target + Vec3f(std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph)) * r;
     return std::make_shared<PerspectiveCamera>(eye, target, Vec3f(0, 1, 0), c.value("fov", 35.0f), aspect);
-}
-
-double luminanceMean(const Image& img, int x0, int y0, int w, int h) {
-    double s = 0.0;
-    for (int y = y0; y < y0 + h; ++y)
-        for (int x = x0; x < x0 + w; ++x) {
-            const Color3f p = img.getPixel(x, y);
-            s += (p.r + p.g + p.b) / 3.0;
-        }
-    return s / (w * h);
 }
 
 /// Sahneyi render edip Mitsuba referansıyla karşılaştırır.
@@ -88,43 +72,7 @@ void renderAndCompare(const GoldenCase& gc, const std::string& label, const Scen
     session.begin(camera(static_cast<float>(rs.width) / rs.height), rs, sc);
     while (session.advance()) {
     }
-    const Image img = session.resolve();
-    ASSERT_EQ(img.width(), ref->width());
-    ASSERT_EQ(img.height(), ref->height());
-
-    // 1. Kanal ortalamaları.
-    double sa[3] = {0, 0, 0}, sr[3] = {0, 0, 0};
-    for (int y = 0; y < img.height(); ++y)
-        for (int x = 0; x < img.width(); ++x)
-            for (int c = 0; c < 3; ++c) {
-                sa[c] += img.getPixel(x, y)[c];
-                sr[c] += ref->getPixel(x, y)[c];
-            }
-    for (int c = 0; c < 3; ++c) {
-        ASSERT_GT(sr[c], 0.0);
-        EXPECT_NEAR(sa[c] / sr[c], gc.expectedMean, gc.meanTol) << label << " kanal " << c;
-    }
-
-    // 2. 8×8 blok göreli farkı (neredeyse siyah bloklar hariç).
-    constexpr int B = 8;
-    std::vector<double> rel;
-    double maxRef = 0.0;
-    for (int by = 0; by + B <= img.height(); by += B)
-        for (int bx = 0; bx + B <= img.width(); bx += B) maxRef = std::max(maxRef, luminanceMean(*ref, bx, by, B, B));
-    for (int by = 0; by + B <= img.height(); by += B)
-        for (int bx = 0; bx + B <= img.width(); bx += B) {
-            const double r = luminanceMean(*ref, bx, by, B, B);
-            if (r < 0.02 * maxRef) continue;
-            rel.push_back(std::abs(luminanceMean(img, bx, by, B, B) - r) / r);
-        }
-    ASSERT_FALSE(rel.empty());
-    std::sort(rel.begin(), rel.end());
-    const double median = rel[rel.size() / 2];
-    const double p95 = rel[std::min(rel.size() - 1, static_cast<size_t>(0.95 * static_cast<double>(rel.size())))];
-    EXPECT_LT(median, gc.blockMedian) << label;
-    EXPECT_LT(p95, gc.blockP95) << label;
-    std::printf("[golden] %s: ortalama oranı %.4f %.4f %.4f, blok medyan %.4f, p95 %.4f\n", label.c_str(),
-                sa[0] / sr[0], sa[1] / sr[1], sa[2] / sr[2], median, p95);
+    golden::compareToReference(session.resolve(), *ref, gc, label);
 }
 
 void runGolden(const GoldenCase& gc) {

@@ -33,6 +33,13 @@ if ($hasUsd) {
     New-Item -ItemType Directory -Force -Path "$out\plugin" | Out-Null
     Copy-Item -Recurse (Join-Path $app 'plugin\usd') "$out\plugin"
 }
+# Hydra render delegesi (hdPhoton.dll + plugInfo.json): photon_render --hydra bunu exe'nin yanındaki
+# hydra\ klasöründen yükler; usdview gibi aynı USD derlemesini kullanan uygulamalar PXR_PLUGINPATH_NAME ile.
+$hydraDir = Join-Path $build 'hydra'
+if ($hasUsd -and (Test-Path (Join-Path $hydraDir 'plugInfo.json'))) {
+    New-Item -ItemType Directory -Force -Path "$out\hydra" | Out-Null
+    Copy-Item (Join-Path $hydraDir 'hdPhoton.dll'), (Join-Path $hydraDir 'plugInfo.json') "$out\hydra"
+}
 
 # VC++ çalışma zamanı: Microsoft "app-local" dağıtıma izin verir; böylece hedef
 # makinede vc_redist kurulu olmasa (ya da eski sürüm olsa) da çalışır. Geliştirici
@@ -69,6 +76,9 @@ if ($hasUsd) {
     $mtlxLicense = Join-Path $repo 'third_party\materialx\LICENSE'
     if (Test-Path $mtlxLicense) { Copy-Item $mtlxLicense "$out\lisanslar\materialx.txt" }
     Copy-Item (Join-Path $repo 'third_party\tbb\LICENSE.txt') "$out\lisanslar\onetbb.txt"
+    # OpenSubdiv usd_ms.dll'in içine statik bağlanır (Hydra'lı USD derlemesi).
+    $osdLicense = Join-Path $repo 'third_party\usd\LICENSE-opensubdiv.txt'
+    if (Test-Path $osdLicense) { Copy-Item $osdLicense "$out\lisanslar\opensubdiv.txt" }
 }
 # OpenColorIO ve DLL'ine gömülü bağımlılıkları (yaml-cpp, expat, pystring, Imath, minizip-ng, zlib,
 # xxHash, SampleICC).
