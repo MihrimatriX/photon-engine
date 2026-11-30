@@ -2,6 +2,7 @@
 #include "hydra/prims.h"
 
 #include "core/image/image.h"
+#include "core/platform/path.h"
 #include "scene/model_import.h"
 
 #include <pxr/base/gf/half.h>
@@ -507,7 +508,7 @@ void Field::Sync(HdSceneDelegate* d, HdRenderParam* p, HdDirtyBits* bits) {
         std::string file = a.GetResolvedPath().empty() ? a.GetAssetPath() : a.GetResolvedPath();
         if (!file.empty() && ArIsPackageRelativePath(file)) file = usdconv::localAssetFile(file, ".vdb");
         std::error_code ec;
-        if (file.empty() || !std::filesystem::exists(std::filesystem::u8path(file), ec))
+        if (file.empty() || !std::filesystem::exists(pathFromUtf8(file), ec))
             addWarning(p, id.GetName() + ": .vdb dosyası bulunamadı (" + a.GetAssetPath() + ")");
         else r.filePath = file;
     }

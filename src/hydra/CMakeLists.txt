@@ -6,9 +6,13 @@
 # başka bir Photon kopyasıyla çakışmaz.
 
 set(_hydra_warn_off)
+set(_hydra_defs)
 if(MSVC)
     # USD başlıkları /W4'te çok sayıda uyarı verir (usd_loader.cpp ile aynı liste).
     set(_hydra_warn_off "/wd4244;/wd4305;/wd4267;/wd4100;/wd4127")
+    # hd/dataSource.h shared_ptr için std::atomic_load/store kullanır; MSVC STL bunu C++20'de kullanımdan
+    # kalkmış sayar (STL4029, C4996) ve /WX hatası olur. Başlık USD'nin, uyarı yalnız bu yüzden susturulur.
+    set(_hydra_defs "_SILENCE_CXX20_OLD_SHARED_PTR_ATOMIC_SUPPORT_DEPRECATION_WARNING")
 else()
     # TfHashMap eski <ext/hash_map> başlığını içerir (GCC "#warning" verir).
     set(_hydra_warn_off "-Wno-deprecated")
@@ -39,6 +43,7 @@ add_library(hdPhoton SHARED
 target_link_libraries(hdPhoton PRIVATE photon_scene photon_engine photon_io usd_m photon_build_flags)
 target_include_directories(hdPhoton PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_compile_options(hdPhoton PRIVATE ${_hydra_warn_off})
+target_compile_definitions(hdPhoton PRIVATE ${_hydra_defs})
 set_target_properties(hdPhoton PROPERTIES
     PREFIX ""                       # her platformda hdPhoton.so / hdPhoton.dll
     CXX_VISIBILITY_PRESET hidden
@@ -56,6 +61,7 @@ target_link_libraries(photon_hydra_driver PUBLIC photon_core PRIVATE photon_io u
 target_include_directories(photon_hydra_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_compile_definitions(photon_hydra_driver PUBLIC PHOTON_HAS_HYDRA=1)
 target_compile_options(photon_hydra_driver PRIVATE ${_hydra_warn_off})
+target_compile_definitions(photon_hydra_driver PRIVATE ${_hydra_defs})
 add_dependencies(photon_hydra_driver hdPhoton)
 
 # Eklentiyi ve plugInfo.json'u hedefin yanındaki hydra/ klasörüne kopyalar (sürücünün varsayılan yolu).

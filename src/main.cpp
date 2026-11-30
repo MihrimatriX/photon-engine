@@ -215,7 +215,7 @@ int renderHydra(const Options& o) {
     opt.camera = o.camera;
     opt.device = o.device;
     if (!o.filter.empty()) {
-        PixelFilterType t;
+        PixelFilterType t = PixelFilterType::Box;
         if (!parsePixelFilter(o.filter.c_str(), t)) {
             std::cerr << "Bilinmeyen filtre: " << o.filter << std::endl;
             return 2;
