@@ -122,6 +122,13 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   derinliği dahil). Dikdörtgen, disk, küre ve silindir (tüp) ışıkları motorda birebir aynı şekil ve
   tek yüzlülükle gelir (yalnız ShapingAPI'li küre ışığı yarıçapsız spot olur). **UsdVol hacimleri**
   (`Volume` + `OpenVDBAsset` alanları: density, temperature, flame) `.vdb` dosyasından gelir.
+- **Hydra render delegesi (hdPhoton)**: Photon, OpenUSD'nin Hydra arayüzüyle bir renderer eklentisi
+  olarak da çalışır (UsdImaging → hdPhoton; usdview ve Houdini Solaris'in izlediği yol). Mesh'ler
+  (GeomSubset, örnekleme), örtük şekiller, UsdShade ağları (MaterialX önce, sonra UsdPreviewSurface),
+  UsdLux ışıkları, hacimler, kameralar (perspektif, ortografik, kaydırma, alan derinliği) ve ilerlemeli
+  render tamponu. Aynı referans sahneler Hydra'dan da Mitsuba eşiklerini tutar. `photon_render --hydra`
+  ile arayüzsüz çalışır; eklenti aynı USD derlemesini kullanan uygulamalara `PXR_PLUGINPATH_NAME` ile
+  yüklenir (aşağıda).
 - **OpenVDB (.vdb)** (Houdini, EmberGen, Blender duman/ateş önbellekleri): skaler ızgaralar (float, double,
   half); ayarlar ızgara adlarından seçilir (yoğunluk; `temperature`/`heat` → kara cisim; `flame`/`fire` →
   emisyon). Özellikler panelinde **Duman / Bulut / Ateş** hazır ayarları, ızgara seçimi, yoğunluk, renk,
@@ -198,7 +205,8 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1
 $env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
 . .\scripts\devshell.ps1
 
-# 3) İsteğe bağlı, bir kez: OpenUSD + MaterialX'i kaynaktan derle (~30 dk) — third_party/usd, tbb, materialx
+# 3) İsteğe bağlı, bir kez: OpenUSD + MaterialX + OpenSubdiv'i (Hydra) kaynaktan derle (~40 dk) —
+#    third_party/usd, tbb, materialx, opensubdiv
 powershell -ExecutionPolicy Bypass -File scripts\build_usd.ps1
 #    ve OpenColorIO (renk yönetimi, ACES 2.0; ~5 dk) — third_party/ocio
 powershell -ExecutionPolicy Bypass -File scripts\build_ocio.ps1
@@ -222,7 +230,7 @@ isteğe bağlıdır (yoksa motorun kendi BVH'si ve basit bulanıklık kullanıl�
 sudo apt install build-essential cmake ninja-build libgl-dev libx11-dev libxrandr-dev \
                  libxinerama-dev libxcursor-dev libxi-dev
 bash scripts/fetch_deps.sh   # isteğe bağlı: Embree 4 + OIDN 2 (Linux paketleri)
-bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD + oneTBB + MaterialX (~15 dk, bir kez)
+bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD (+ Hydra) + oneTBB + MaterialX + OpenSubdiv (~20 dk, bir kez)
 bash scripts/build_ocio.sh   # isteğe bağlı: OpenColorIO 2.6 (ACES 2.0, renk uzayları; ~5 dk, bir kez)
 bash scripts/build_openvdb.sh  # isteğe bağlı: OpenVDB 14 (.vdb hacimleri; build_usd'den sonra, ~10 dk, bir kez)
 cmake --preset fetch-release -DGLFW_BUILD_WAYLAND=OFF
@@ -253,6 +261,7 @@ Kurulum gerektirmeyen paket: iki exe, DLL'ler, VC++ çalışma zamanı (uygulama
 build\release\src\app\photon_app.exe                 # masaüstü uygulaması (örnek sahneyle açılır)
 build\release\src\app\photon_app.exe model.obj       # bir modelle aç
 build\release\photon_render.exe sahne.photon --res 1920x1080 --spp 256 --out render.png
+build\release\photon_render.exe --hydra sahne.usda --camera /Kamera --spp 256 --out render.exr
 ```
 
 `photon_render` arayüzsüz render ve ölçüm aracıdır: `--threads N`, `--bounces N`,
@@ -263,6 +272,17 @@ build\release\photon_render.exe sahne.photon --res 1920x1080 --spp 256 --out ren
 `--filter blackman-harris --filter-width 1.5` (piksel filtresi), `--passes` (çıktı `.exr` ise tüm
 render geçişleri tek dosyada), `--device auto|cpu|cuda:0` ve `--list-devices` (render cihazları). Model olarak `.obj`, `.gltf`, `.glb`, `.fbx`, `.abc`, `.usd`/`.usda`/`.usdc`/`.usdz` verilebilir.
 Projedeki görüntüleyici ayarları PNG/JPEG çıktısına uygulanır.
+
+`--hydra`, USD sahnesini içe aktarıcı yerine Hydra render delegesiyle (hdPhoton) render eder:
+eklenti exe'nin yanındaki `hydra\` klasöründen (`hdPhoton.dll` + `plugInfo.json`) yüklenir. `--camera`
+verilmezse sahnedeki ilk kamera, kamera yoksa sahneyi kadraja alan bir kamera kullanılır; UsdLux'ın
+kuralıyla kubbe ışığı yoksa ortam ışığı yoktur. Gürültü giderme bu yolda kapalıdır. Hydra uygulamalarındaki
+render ayarları: `convergedSamplesPerPixel`, `photon:maxBounces`,
+`photon:lightsVisibleToCamera`, `domeLightCameraVisibility`, `photon:timeLimit`, `photon:device`,
+`photon:pixelFilter`, `photon:pixelFilterWidth`. Başka bir Hydra uygulamasında kullanmak için
+`PXR_PLUGINPATH_NAME` ortam değişkenine `hydra` klasörünü ekleyin; renderer listesinde "Photon" görünür.
+Eklenti derlendiği USD sürümüne bağlıdır (C++ ABI): usdview gibi aynı `usd_ms` derlemesini kullanan
+uygulamalarda çalışır, Houdini'nin kendi USD'si için hdPhoton'un o USD'ye karşı derlenmesi gerekir.
 
 Görsel regresyon ve tanıtım sahneleri `bench/scenes/` altındadır (`scripts/gen_material_scenes.py`
 üretir); `scripts/compare_exr.py` iki EXR'nin bir referansa göre relMSE'sini verir.
@@ -282,6 +302,7 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 | `PHOTON_ENABLE_ALEMBIC` | `ON` | `.abc` içe aktarma (kurulu Alembic ya da 1.8.12 kaynaktan; CMake ≥ 3.29) |
 | `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma; USD MaterialX desteğiyle derlendiyse `.mtlx` ve düğüm grafikleri de (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
 | `PHOTON_ENABLE_OCIO` | `ON` | `third_party/ocio` bulunursa OpenColorIO renk yönetimi: ACES 2.0, OCIO görünümleri, doku renk uzayları (bir kez: `scripts/build_ocio.ps1` / `build_ocio.sh`) |
+| `PHOTON_ENABLE_HYDRA` | `ON` | OpenUSD görüntüleme modülleriyle (Hydra, UsdImaging) derlenmişse hdPhoton render delegesi ve `photon_render --hydra` (`build_usd` bunları ve OpenSubdiv'i açar) |
 | `PHOTON_ENABLE_OPENVDB` | `ON` | `third_party/openvdb` bulunursa `.vdb` hacimleri (duman, bulut, ateş) ve USD hacimleri (bir kez: `scripts/build_openvdb.ps1` / `build_openvdb.sh`, oneTBB için önce `build_usd`) |
 | `PHOTON_ENABLE_ASAN` | `OFF` | AddressSanitizer |
 
@@ -321,6 +342,7 @@ src/
 ├── samplers/      bağımsız, tabakalı, Owen-Sobol
 ├── integrators/   yol izleyici (ortamlar, heterojen hacimler, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
 ├── volumes/       OpenVDB okuma/yazma (NanoVDB'ye), majorant ızgarası + DDA, delta/oran izleme, kara cisim
+├── hydra/         hdPhoton: OpenUSD Hydra render delegesi (eklenti) ve başsız sürücü (photon_render --hydra)
 ├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
 ├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, proje dosyası, geri al

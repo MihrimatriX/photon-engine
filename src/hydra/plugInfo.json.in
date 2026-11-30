@@ -1,0 +1,20 @@
+{
+    "Plugins": [
+        {
+            "Info": {
+                "Types": {
+                    "HdPhotonRendererPlugin": {
+                        "bases": ["HdRendererPlugin"],
+                        "displayName": "Photon",
+                        "priority": 0
+                    }
+                }
+            },
+            "LibraryPath": "@PHOTON_HYDRA_LIBRARY@",
+            "Name": "hdPhoton",
+            "ResourcePath": ".",
+            "Root": ".",
+            "Type": "library"
+        }
+    ]
+}

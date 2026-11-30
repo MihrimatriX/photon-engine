@@ -6,6 +6,7 @@
 // dosyadaki birimde kalır. Kameralar, ışıklar ve ortam ise "kökün ebeveyni" uzayında (metre,
 // Y yukarı) verilir; model_import.cpp onları grubun yerel uzayına taşır.
 #include "io/usd_loader.h"
+#include "io/usd_convert.h"
 
 #include "core/color/color_management.h"
 #include "core/image/image_io.h"
@@ -177,12 +178,8 @@ bool uniformScale(const Affine2& a) {
            std::abs(a.m[5]) < 1e-6f && a.m[0] > 0.0f && std::abs(a.m[0] - a.m[4]) < 1e-6f * std::max(1.0f, a.m[0]);
 }
 
-struct MaterialInfo {
-    std::shared_ptr<Material> material;
-    std::string primvar = "st";
-    Affine2 uv;
-    std::string name;
-};
+using MaterialInfo = usdconv::ConvertedMaterial;
+using usdconv::PrimvarData;
 
 struct Ctx {
     UsdStageRefPtr stage;
@@ -1320,22 +1317,6 @@ UsdShadeMaterial boundMaterial(const UsdPrim& prim, Ctx& ctx) {
 // ─────────────────────────────── Geometri ───────────────────────────────
 
 template <typename T>
-struct PrimvarData {
-    VtArray<T> values;
-    TfToken interp;
-    bool valid() const { return !values.empty(); }
-    /// Köşenin değeri: kapsamına göre nokta, yüz-köşe, yüz ya da sabit indeksi.
-    const T* at(size_t point, size_t corner, size_t face) const {
-        if (values.empty()) return nullptr;
-        size_t i = point;
-        if (interp == UsdGeomTokens->faceVarying) i = corner;
-        else if (interp == UsdGeomTokens->uniform) i = face;
-        else if (interp == UsdGeomTokens->constant) i = 0;
-        return i < values.size() ? &values[i] : nullptr;
-    }
-};
-
-template <typename T>
 bool readPrimvar(const UsdGeomPrimvar& pv, PrimvarData<T>& out, UsdTimeCode t) {
     if (!pv || !pv.HasValue()) return false;
     if (!pv.ComputeFlattened(&out.values, t)) return false;
@@ -1446,17 +1427,13 @@ void triangulate(const std::vector<Vec3f>& poly, std::vector<int>& tris) {
 }
 
 /// Mesh parçalarının malzemeleri (alt kümeler ve kümesiz yüzler).
-struct PartSpec {
-    std::string name;
-    const MaterialInfo* mat = nullptr;
-    std::vector<int> faces; ///< boşsa ve isRest: kalan yüzler
-};
+using PartSpec = usdconv::MeshPart;
 
 std::shared_ptr<Material> displayColorMaterial(const UsdPrim& prim, UsdTimeCode t) {
     PrimvarData<GfVec3f> dc;
     if (!readPrimvar(UsdGeomPrimvarsAPI(prim).GetPrimvar(UsdGeomTokens->primvarsDisplayColor), dc, t)) return nullptr;
     if (dc.interp != UsdGeomTokens->constant && dc.values.size() != 1) return nullptr;
-    return std::make_shared<DisneyMaterial>(col(dc.values[0]), 0.0f, 0.5f, 0.5f);
+    return usdconv::displayColorMaterial(dc.values[0]);
 }
 
 std::string materialKey(const std::vector<PartSpec>& parts) {
@@ -1477,62 +1454,14 @@ std::string sourceKey(const UsdPrim& prim) {
     return (prim.IsInstanceProxy() ? prim.GetPrimInPrototype().GetPath() : prim.GetPath()).GetString();
 }
 
-void convertMesh(const UsdGeomMesh& mesh, ImportedNode& node, Ctx& ctx) {
-    const UsdPrim prim = mesh.GetPrim();
-    const std::string name = prim.GetName().GetString();
-    // Malzeme dilimleri (GeomSubset, aile "materialBind").
-    std::vector<PartSpec> parts;
-    UsdShadeMaterialBindingAPI bindApi(prim);
-    for (UsdGeomSubset& subset : bindApi.GetMaterialBindSubsets()) {
-        PartSpec ps;
-        ps.name = name + " · " + subset.GetPrim().GetName().GetString();
-        ps.mat = convertMaterial(boundMaterial(subset.GetPrim(), ctx), ctx);
-        VtIntArray idx;
-        subset.GetIndicesAttr().Get(&idx, ctx.time);
-        ps.faces.assign(idx.begin(), idx.end());
-        parts.push_back(std::move(ps));
-    }
-    PartSpec rest;
-    rest.name = name;
-    rest.mat = convertMaterial(boundMaterial(prim, ctx), ctx);
-    parts.push_back(rest);
-
-    const std::string cacheKey = sourceKey(prim) + materialKey(parts);
-    if (auto it = ctx.meshCache.find(cacheKey); it != ctx.meshCache.end()) {
-        addCachedParts(it->second, node, ctx);
-        return;
-    }
-
-    VtVec3fArray points;
-    VtIntArray counts, indices, holes;
-    mesh.GetPointsAttr().Get(&points, ctx.time);
-    mesh.GetFaceVertexCountsAttr().Get(&counts, ctx.time);
-    mesh.GetFaceVertexIndicesAttr().Get(&indices, ctx.time);
-    mesh.GetHoleIndicesAttr().Get(&holes, ctx.time);
-    if (points.empty() || counts.empty() || indices.empty()) return;
-    TfToken orientation = UsdGeomTokens->rightHanded;
-    mesh.GetOrientationAttr().Get(&orientation, ctx.time);
-    const bool leftHanded = orientation == UsdGeomTokens->leftHanded;
-    TfToken scheme = UsdGeomTokens->catmullClark;
-    mesh.GetSubdivisionSchemeAttr().Get(&scheme, ctx.time);
-
-    PrimvarData<GfVec3f> normals;
-    if (!readPrimvar(UsdGeomPrimvarsAPI(prim).GetPrimvar(UsdGeomTokens->normals), normals, ctx.time)) {
-        VtVec3fArray n;
-        if (mesh.GetNormalsAttr().Get(&n, ctx.time) && !n.empty()) {
-            normals.values = n;
-            normals.interp = mesh.GetNormalsInterpolation();
-        }
-    }
-    const bool subdiv = scheme != UsdGeomTokens->none;
-    // Alt bölmeli yüzey (Catmull-Clark) kafesiyle okunur, normaller yumuşatılır. Normalsiz düz
-    // yüzey (scheme none) Hydra'daki gibi yüzey başına (köşeli) normal alır.
-    if (subdiv) {
-        ++ctx.subdivMeshes;
-        normals.values.clear();
-    }
-    const std::string wantedUv = rest.mat ? rest.mat->primvar : (parts.front().mat ? parts.front().mat->primvar : "st");
-    const PrimvarData<GfVec2f> uvs = readUvs(prim, wantedUv, ctx.time);
+/// Çokgen mesh'i parçalara üçgenler (içe aktarıcı ve Hydra delegesi ortak). Sıfır üçgenli parça atlanır.
+std::vector<ImportedMesh> triangulateParts(const usdconv::MeshInput& in, const std::vector<PartSpec>& parts) {
+    const VtVec3fArray& points = in.points;
+    const VtIntArray& counts = in.counts;
+    const VtIntArray& indices = in.indices;
+    const PrimvarData<GfVec3f>& normals = in.normals;
+    const PrimvarData<GfVec2f>& uvs = in.uvs;
+    if (points.empty() || counts.empty() || indices.empty() || parts.empty()) return {};
 
     const size_t nFaces = counts.size();
     std::vector<int> faceToPart(nFaces, static_cast<int>(parts.size()) - 1);
@@ -1540,7 +1469,7 @@ void convertMesh(const UsdGeomMesh& mesh, ImportedNode& node, Ctx& ctx) {
         for (int f : parts[pi].faces)
             if (f >= 0 && static_cast<size_t>(f) < nFaces && faceToPart[static_cast<size_t>(f)] == static_cast<int>(parts.size()) - 1)
                 faceToPart[static_cast<size_t>(f)] = static_cast<int>(pi);
-    for (int h : holes)
+    for (int h : in.holes)
         if (h >= 0 && static_cast<size_t>(h) < nFaces) faceToPart[static_cast<size_t>(h)] = -1;
 
     std::vector<MeshBuilder> builders(parts.size());
@@ -1559,7 +1488,7 @@ void convertMesh(const UsdGeomMesh& mesh, ImportedNode& node, Ctx& ctx) {
         poly.clear();
         for (int k = 0; k < cnt; ++k) {
             // Sol el sarması: köşeler ters sırayla (motor sağ el kuralını kullanır).
-            const size_t c = leftHanded ? first + static_cast<size_t>(cnt - 1 - k) : first + static_cast<size_t>(k);
+            const size_t c = in.leftHanded ? first + static_cast<size_t>(cnt - 1 - k) : first + static_cast<size_t>(k);
             const int pi = indices[c];
             if (pi < 0 || static_cast<size_t>(pi) >= points.size()) {
                 corners.clear();
@@ -1571,7 +1500,7 @@ void convertMesh(const UsdGeomMesh& mesh, ImportedNode& node, Ctx& ctx) {
         if (corners.size() < 3) continue;
         triangulate(poly, tris);
         Vec3f faceN(0.0f);
-        if (!normals.valid() && !subdiv) {
+        if (!normals.valid() && !in.subdiv) {
             faceN = newell(poly);
             if (faceN.lengthSquared() > 0.0f) faceN = faceN.normalized();
         }
@@ -1601,10 +1530,70 @@ void convertMesh(const UsdGeomMesh& mesh, ImportedNode& node, Ctx& ctx) {
         ImportedMesh im;
         im.mesh = tm;
         im.material = parts[pi].mat ? parts[pi].mat->material : nullptr;
-        if (!im.material) im.material = displayColorMaterial(prim, ctx.time);
+        if (!im.material) im.material = in.fallback;
         im.name = parts[pi].name;
         made.push_back(std::move(im));
     }
+    return made;
+}
+
+void convertMesh(const UsdGeomMesh& mesh, ImportedNode& node, Ctx& ctx) {
+    const UsdPrim prim = mesh.GetPrim();
+    const std::string name = prim.GetName().GetString();
+    // Malzeme dilimleri (GeomSubset, aile "materialBind").
+    std::vector<PartSpec> parts;
+    UsdShadeMaterialBindingAPI bindApi(prim);
+    for (UsdGeomSubset& subset : bindApi.GetMaterialBindSubsets()) {
+        PartSpec ps;
+        ps.name = name + " · " + subset.GetPrim().GetName().GetString();
+        ps.mat = convertMaterial(boundMaterial(subset.GetPrim(), ctx), ctx);
+        VtIntArray idx;
+        subset.GetIndicesAttr().Get(&idx, ctx.time);
+        ps.faces.assign(idx.begin(), idx.end());
+        parts.push_back(std::move(ps));
+    }
+    PartSpec rest;
+    rest.name = name;
+    rest.mat = convertMaterial(boundMaterial(prim, ctx), ctx);
+    parts.push_back(rest);
+
+    const std::string cacheKey = sourceKey(prim) + materialKey(parts);
+    if (auto it = ctx.meshCache.find(cacheKey); it != ctx.meshCache.end()) {
+        addCachedParts(it->second, node, ctx);
+        return;
+    }
+
+    usdconv::MeshInput in;
+    mesh.GetPointsAttr().Get(&in.points, ctx.time);
+    mesh.GetFaceVertexCountsAttr().Get(&in.counts, ctx.time);
+    mesh.GetFaceVertexIndicesAttr().Get(&in.indices, ctx.time);
+    mesh.GetHoleIndicesAttr().Get(&in.holes, ctx.time);
+    if (in.points.empty() || in.counts.empty() || in.indices.empty()) return;
+    TfToken orientation = UsdGeomTokens->rightHanded;
+    mesh.GetOrientationAttr().Get(&orientation, ctx.time);
+    in.leftHanded = orientation == UsdGeomTokens->leftHanded;
+    TfToken scheme = UsdGeomTokens->catmullClark;
+    mesh.GetSubdivisionSchemeAttr().Get(&scheme, ctx.time);
+
+    if (!readPrimvar(UsdGeomPrimvarsAPI(prim).GetPrimvar(UsdGeomTokens->normals), in.normals, ctx.time)) {
+        VtVec3fArray n;
+        if (mesh.GetNormalsAttr().Get(&n, ctx.time) && !n.empty()) {
+            in.normals.values = n;
+            in.normals.interp = mesh.GetNormalsInterpolation();
+        }
+    }
+    in.subdiv = scheme != UsdGeomTokens->none;
+    // Alt bölmeli yüzey (Catmull-Clark) kafesiyle okunur, normaller yumuşatılır. Normalsiz düz
+    // yüzey (scheme none) Hydra'daki gibi yüzey başına (köşeli) normal alır.
+    if (in.subdiv) {
+        ++ctx.subdivMeshes;
+        in.normals.values.clear();
+    }
+    const std::string wantedUv = rest.mat ? rest.mat->primvar : (parts.front().mat ? parts.front().mat->primvar : "st");
+    in.uvs = readUvs(prim, wantedUv, ctx.time);
+    in.fallback = displayColorMaterial(prim, ctx.time);
+
+    std::vector<ImportedMesh> made = triangulateParts(in, parts);
     ctx.meshCache.emplace(cacheKey, made);
     addCachedParts(made, node, ctx);
 }
@@ -1831,16 +1820,12 @@ void convertVolume(const UsdVolVolume& vol, ImportedNode& node, Ctx& ctx) {
     ctx.model.volumes.push_back(std::move(out));
 }
 
-void convertShape(const UsdPrim& prim, ImportedNode& node, Ctx& ctx) {
-    std::vector<PartSpec> parts{PartSpec{prim.GetName().GetString(), convertMaterial(boundMaterial(prim, ctx), ctx), {}}};
-    const std::string cacheKey = sourceKey(prim) + materialKey(parts);
-    if (auto it = ctx.meshCache.find(cacheKey); it != ctx.meshCache.end()) {
-        addCachedParts(it->second, node, ctx);
-        return;
-    }
+/// Örtük yüzeyin üçgenleri (tek parça): malzemenin UV dönüşümü uygulanır, malzemesizse @p fallback.
+std::vector<ImportedMesh> shapeParts(const UsdPrim& prim, const PartSpec& part, std::shared_ptr<Material> fallback,
+                                     UsdTimeCode t) {
     ShapeMesh m;
-    if (!buildShape(prim, m, ctx.time) || m.idx.empty()) return;
-    const MaterialInfo* mi = parts[0].mat;
+    if (!buildShape(prim, m, t) || m.idx.empty()) return {};
+    const MaterialInfo* mi = part.mat;
     if (mi && !mi->uv.identity())
         for (Vec2f& uv : m.uv) {
             const Vec2f st = mi->uv.apply(Vec2f(uv.x, 1.0f - uv.y));
@@ -1849,9 +1834,20 @@ void convertShape(const UsdPrim& prim, ImportedNode& node, Ctx& ctx) {
     ImportedMesh im;
     im.mesh = std::make_shared<TriangleMesh>(m.p, m.n, m.uv, m.idx, nullptr);
     im.material = mi ? mi->material : nullptr;
-    if (!im.material) im.material = displayColorMaterial(prim, ctx.time);
-    im.name = parts[0].name;
-    std::vector<ImportedMesh> made{im};
+    if (!im.material) im.material = std::move(fallback);
+    im.name = part.name;
+    return {im};
+}
+
+void convertShape(const UsdPrim& prim, ImportedNode& node, Ctx& ctx) {
+    std::vector<PartSpec> parts{PartSpec{prim.GetName().GetString(), convertMaterial(boundMaterial(prim, ctx), ctx), {}}};
+    const std::string cacheKey = sourceKey(prim) + materialKey(parts);
+    if (auto it = ctx.meshCache.find(cacheKey); it != ctx.meshCache.end()) {
+        addCachedParts(it->second, node, ctx);
+        return;
+    }
+    std::vector<ImportedMesh> made = shapeParts(prim, parts[0], displayColorMaterial(prim, ctx.time), ctx.time);
+    if (made.empty()) return;
     ctx.meshCache.emplace(cacheKey, made);
     addCachedParts(made, node, ctx);
 }
@@ -2449,5 +2445,89 @@ ImportedModel UsdLoader::load(const std::string& path, std::string* error, float
     if (ctx.model.empty() && error) *error = "USD sahnesinde görünür mesh, hacim, kamera ya da ışık yok: " + path;
     return std::move(ctx.model);
 }
+
+// ─────────────────────────────── Paylaşılan çevirici (Hydra) ───────────────────────────────
+
+namespace usdconv {
+
+void registerPlugins() { photon::registerPlugins(); }
+
+std::shared_ptr<Material> displayColorMaterial(const GfVec3f& c) {
+    return std::make_shared<DisneyMaterial>(col(c), 0.0f, 0.5f, 0.5f);
+}
+
+std::string localAssetFile(const std::string& resolved, const std::string& ext) {
+    if (!ArIsPackageRelativePath(resolved)) return resolved;
+    if (std::shared_ptr<ArAsset> a = ArGetResolver().OpenAsset(ArResolvedPath(resolved)))
+        if (std::shared_ptr<const char> buf = a->GetBuffer()) return cacheEmbeddedFile(buf.get(), a->GetSize(), ext.c_str());
+    return {};
+}
+
+struct Converter::Impl {
+    Ctx ctx;
+};
+
+Converter::Converter() : m(std::make_unique<Impl>()) {
+    registerPlugins();
+    m->ctx.rootFix = Transform();
+    m->ctx.metersPerUnit = 1.0;
+}
+
+Converter::~Converter() = default;
+
+ConvertedMaterial Converter::material(const UsdShadeMaterial& mat) {
+    if (!mat) return {};
+    Ctx& ctx = m->ctx;
+    ctx.stage = mat.GetPrim().GetStage();
+    ctx.materials.erase(mat.GetPath().GetString()); // Hydra aynı yolu düzenlenmiş haliyle yeniden gönderir
+    ConvertedMaterial out;
+    if (const MaterialInfo* info = convertMaterial(mat, ctx)) out = *info;
+    ctx.materials.erase(mat.GetPath().GetString());
+    return out;
+}
+
+bool Converter::light(const UsdPrim& prim, std::vector<ImportedLight>& lights, std::vector<ImportedEnvironment>& environments) {
+    if (!prim) return false;
+    Ctx& ctx = m->ctx;
+    ctx.stage = prim.GetStage();
+    ctx.xfCache.Clear(); // önceki çağrının sahnesine ait olabilir
+    ctx.xfCache.SetTime(ctx.time);
+    const size_t nl = ctx.model.lights.size(), ne = ctx.model.environments.size();
+    if (prim.IsA<UsdLuxDomeLight>() || prim.IsA<UsdLuxDomeLight_1>()) addDome(prim, ctx);
+    else addLight(prim, ctx);
+    const bool added = ctx.model.lights.size() != nl || ctx.model.environments.size() != ne;
+    lights.insert(lights.end(), ctx.model.lights.begin() + static_cast<std::ptrdiff_t>(nl), ctx.model.lights.end());
+    environments.insert(environments.end(), ctx.model.environments.begin() + static_cast<std::ptrdiff_t>(ne),
+                        ctx.model.environments.end());
+    ctx.model.lights.clear();
+    ctx.model.environments.clear();
+    return added;
+}
+
+std::vector<ImportedMesh> Converter::mesh(const MeshInput& in, const std::vector<MeshPart>& parts) {
+    if (in.subdiv) ++m->ctx.subdivMeshes;
+    return triangulateParts(in, parts);
+}
+
+std::vector<ImportedMesh> Converter::shape(const UsdPrim& prim, const MeshPart& part, std::shared_ptr<Material> fallback) {
+    return shapeParts(prim, part, std::move(fallback), m->ctx.time);
+}
+
+std::vector<std::string> Converter::takeWarnings() {
+    Ctx& ctx = m->ctx;
+    summarize(ctx);
+    std::vector<std::string> out = std::move(ctx.model.warnings);
+    ctx.model.warnings.clear();
+    ctx.subdivMeshes = ctx.unsupportedShaders = ctx.unsupportedNodes = ctx.missingTextures = ctx.udimTextures = 0;
+    ctx.emissionTextures = ctx.uvConflicts = ctx.skippedInstances = ctx.approxLights = ctx.unsupportedDome = 0;
+    ctx.domeTilted = ctx.colorSpecular = 0;
+    ctx.unsupportedFields = ctx.missingVolumes = ctx.multiFileVolumes = ctx.fieldTransforms = 0;
+    ctx.inexactTextures = 0;
+    ctx.unsupportedIds.clear();
+    ctx.unsupportedNodeNames.clear();
+    return out;
+}
+
+} // namespace usdconv
 
 } // namespace photon
