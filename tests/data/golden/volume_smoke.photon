@@ -1,0 +1,340 @@
+{
+ "format": "photon-project",
+ "version": 2,
+ "camera": {
+  "target": [
+   0.0,
+   0.72,
+   0.0
+  ],
+  "radius": 4.209322985944414,
+  "theta": 1.5042281630190728,
+  "phi": 1.5707963267948966,
+  "fov": 34.0,
+  "aperture": 0.0,
+  "orthographic": false
+ },
+ "environment": {
+  "hdr": "",
+  "zenith": [
+   0,
+   0,
+   0
+  ],
+  "horizon": [
+   0,
+   0,
+   0
+  ],
+  "rotation": 0.0,
+  "intensity": 0.0,
+  "background": {
+   "mode": "color",
+   "color": [
+    0,
+    0,
+    0
+   ]
+  },
+  "ground": {
+   "enabled": false,
+   "color": [
+    0,
+    0,
+    0
+   ],
+   "roughness": 1.0,
+   "shadowCatcher": false
+  }
+ },
+ "lights": [
+  {
+   "name": "tepe",
+   "enabled": true,
+   "color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "position": [
+    0.3,
+    2.4,
+    0.4
+   ],
+   "visibleToCamera": true,
+   "azimuth": 45.0,
+   "elevation": 45.0,
+   "type": "area",
+   "shape": "rectangle",
+   "twoSided": false,
+   "intensity": 7.0,
+   "target": [
+    0.3,
+    1.4,
+    0.4
+   ],
+   "width": 1.2,
+   "height": 1.0
+  },
+  {
+   "name": "arka disk",
+   "enabled": true,
+   "color": [
+    1.0,
+    0.8,
+    0.6
+   ],
+   "position": [
+    -1.6,
+    1.3,
+    -1.3
+   ],
+   "visibleToCamera": true,
+   "azimuth": 45.0,
+   "elevation": 45.0,
+   "type": "area",
+   "shape": "disk",
+   "twoSided": false,
+   "intensity": 10.0,
+   "target": [
+    -0.8457527667343494,
+    1.0642977396044841,
+    -0.6871741229716589
+   ],
+   "width": 0.8,
+   "height": 0.8
+  }
+ ],
+ "materials": [
+  {
+   "type": "lambert",
+   "albedo": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "emission": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "type": "lambert",
+   "albedo": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "emission": [
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "type": "mesh",
+   "name": "zemin",
+   "visible": true,
+   "material": 0,
+   "xf": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "geometry": {
+    "p": [
+     -3.0,
+     0.0,
+     3.0,
+     3.0,
+     0.0,
+     3.0,
+     3.0,
+     0.0,
+     -2.0,
+     -3.0,
+     0.0,
+     -2.0
+    ],
+    "n": [
+     -0.0,
+     1.0,
+     0.0,
+     -0.0,
+     1.0,
+     0.0,
+     -0.0,
+     1.0,
+     0.0,
+     -0.0,
+     1.0,
+     0.0
+    ],
+    "uv": [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     1.0,
+     1.0,
+     0.0,
+     1.0
+    ],
+    "i": [
+     0,
+     1,
+     2,
+     0,
+     2,
+     3
+    ]
+   }
+  },
+  {
+   "type": "mesh",
+   "name": "arka duvar",
+   "visible": true,
+   "material": 1,
+   "xf": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "geometry": {
+    "p": [
+     -3.0,
+     0.0,
+     -2.0,
+     3.0,
+     0.0,
+     -2.0,
+     3.0,
+     3.0,
+     -2.0,
+     -3.0,
+     3.0,
+     -2.0
+    ],
+    "n": [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "uv": [
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     1.0,
+     1.0,
+     0.0,
+     1.0
+    ],
+    "i": [
+     0,
+     1,
+     2,
+     0,
+     2,
+     3
+    ]
+   }
+  },
+  {
+   "type": "volume",
+   "name": "duman",
+   "visible": true,
+   "xf": [
+    1.4,
+    0,
+    0,
+    -0.7,
+    0,
+    1.4,
+    0,
+    0.05,
+    0,
+    0,
+    1.4,
+    -0.7,
+    0,
+    0,
+    0,
+    1
+   ],
+   "vdb": "volume_smoke.vdb",
+   "volume": {
+    "densityGrid": "density",
+    "temperatureGrid": "",
+    "emissionGrid": "",
+    "density": 6.0,
+    "albedo": [
+     0.85,
+     0.7,
+     0.5
+    ],
+    "anisotropy": 0.5,
+    "emissionStrength": 0.0,
+    "emissionColor": [
+     1,
+     1,
+     1
+    ],
+    "blackbody": 0.0,
+    "blackbodyTint": [
+     1,
+     1,
+     1
+    ],
+    "temperatureScale": 1000.0,
+    "temperatureOffset": 0.0
+   }
+  }
+ ],
+ "render": {
+  "denoise": false,
+  "exposure": 0.0,
+  "maxBounces": 64,
+  "toneMap": 0,
+  "pixelFilter": "box",
+  "filterWidth": 1.0
+ }
+}

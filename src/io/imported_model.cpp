@@ -145,6 +145,12 @@ std::string cacheEmbeddedTexture(const void* data, size_t size) {
     const auto* bytes = static_cast<const unsigned char*>(data);
     const char* ext = sniffImageExtension(bytes, size);
     if (!ext) return {};
+    return cacheEmbeddedFile(data, size, ext);
+}
+
+std::string cacheEmbeddedFile(const void* data, size_t size, const char* ext) {
+    if (!data || size == 0 || !ext) return {};
+    const auto* bytes = static_cast<const unsigned char*>(data);
     namespace fs = std::filesystem;
     const fs::path dir = textureCacheDir();
     std::error_code ec;

@@ -156,6 +156,22 @@ void runGoldenUsd(const GoldenCase& gc) {
     SceneGraph graph;
     graph.root()->addChild(std::move(group));
 
+    // Hacimler (UsdVolVolume): USD'de standart hacim malzemesi yok. Izgara seçimi alan adından gelmeli;
+    // yoğunluk ölçeği, albedo ve g .photon'dan alınır. Sınanan: alan → ızgara, .vdb yolu, dönüşüm.
+    std::vector<SceneNode*> photonVols, usdVols;
+    std::function<void(SceneNode&, std::vector<SceneNode*>&)> collectVols = [&](SceneNode& n, std::vector<SceneNode*>& out) {
+        if (n.type == SceneNodeType::Volume) out.push_back(&n);
+        for (auto& c : n.children) collectVols(*c, out);
+    };
+    collectVols(*photonGraph.root(), photonVols);
+    collectVols(*graph.root(), usdVols);
+    ASSERT_EQ(usdVols.size(), photonVols.size());
+    for (size_t i = 0; i < usdVols.size(); ++i) {
+        ASSERT_TRUE(usdVols[i]->volume) << "USD hacminin .vdb dosyası okunamadı";
+        EXPECT_EQ(usdVols[i]->volumeParams.densityGrid, photonVols[i]->volumeParams.densityGrid);
+        usdVols[i]->volumeParams = photonVols[i]->volumeParams;
+    }
+
     ASSERT_EQ(extras.cameras.size(), 1u);
     ASSERT_EQ(extras.cameras[0].keys.size(), 1u);
     const CameraKey key = extras.cameras[0].keys[0];
@@ -236,4 +252,18 @@ TEST(GoldenReference, HdriMaterialsUsdMatchesMitsuba) {
 // UsdLux Rect/Disk/Sphere/CylinderLight → motorun aynı şekilli, tek yüzlü ışıkları (birim, yön, eksen).
 // Ölçüm: oran 1.0002, medyan 0.0031, p95 0.0104.
 TEST(GoldenReference, ShapeLightsUsdMatchesMitsuba) { runGoldenUsd({"shape_lights", 256, 0.005, 0.008, 0.03}); }
+#endif
+
+#ifdef PHOTON_HAS_OPENVDB
+// Heterojen duman (OpenVDB, F2.x): 32³ yoğunluk ızgarası, σt ≤ 6/m, renkli albedo (0.85, 0.7, 0.5), HG g = 0.5;
+// tepeden panel ve dumana kameraya doğru vuran disk ışığı. Mitsuba'da aynı ızgara gridvolume + volpath.
+// Bozulursa: delta izleme (yanlı çarpışma), oran izleme (gölge), hacimde NEE/faz MIS'i (enerji), HG yönü
+// (g'nin işareti ters olsaydı p95 ≈ 0.18), ızgara dönüşümü ya da hücre merkezi kuralı (kenarlar).
+// Hacim hiç yokmuş gibi render edilseydi p95 ≈ 0.32 olurdu.
+// Ölçüm (2026-11-30, GCC 13): oran 1.0000, medyan 0.0015, p95 0.0060; USD 1.0002, 0.0013, 0.0074.
+TEST(GoldenReference, VolumeSmokeMatchesMitsuba) { runGolden({"volume_smoke", 256, 0.005, 0.005, 0.02}); }
+#ifdef PHOTON_HAS_USD
+// Aynı duman UsdVolVolume + OpenVDBAsset olarak (alan ilişkisi, dosya yolu, hacmin dönüşümü).
+TEST(GoldenReference, VolumeSmokeUsdMatchesMitsuba) { runGoldenUsd({"volume_smoke", 256, 0.005, 0.005, 0.02}); }
+#endif
 #endif

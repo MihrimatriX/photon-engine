@@ -208,6 +208,7 @@ void Scene::reset() {
     m_lightPtrs.clear();
     m_shapes.clear();
     m_environment.reset();
+    m_volumes.clear();
     m_bvh = BVH{};
     m_embree.reset();
     m_emissiveMaterials.clear();
@@ -240,7 +241,9 @@ bool Scene::intersectAny(const Ray& ray) const {
 }
 
 AABB Scene::bounds() const {
-    return m_embree ? m_embree->bounds() : m_bvh.bounds();
+    AABB b = m_embree ? m_embree->bounds() : m_bvh.bounds();
+    if (!m_volumes.empty()) b.merge(m_volumes.bounds());
+    return b;
 }
 
 const std::string& Scene::shapeNameOf(const SurfaceInteraction& isect) const {

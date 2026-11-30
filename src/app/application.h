@@ -256,6 +256,7 @@ private:
     void drawMaterialProps();
     void drawEnvironmentProps();
     void drawLightProps();
+    void drawVolumeProps(SceneNode& node);
     void drawCameraProps();
     void drawImageProps();
     void drawRenderDialog();

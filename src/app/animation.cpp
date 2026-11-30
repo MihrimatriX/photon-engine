@@ -285,7 +285,7 @@ void Application::startAnimationRender() {
         const auto t0 = std::chrono::steady_clock::now();
         try {
             std::string deviceError;
-            std::unique_ptr<RenderDevice> device = createDevice(deviceId, &deviceError);
+            std::unique_ptr<RenderDevice> device = createDevice(deviceForScene(deviceId, scene.get()), &deviceError);
             if (!device) throw std::runtime_error(deviceError);
             device->setScene(scene); // sahne bir kez yüklenir, kareler yalnız kamerayı değiştirir
             RenderSession session(*device);

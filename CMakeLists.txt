@@ -408,6 +408,44 @@ function(photon_copy_ocio_runtime target)
     endif()
 endfunction()
 
+# OpenVDB (ASWF, Apache-2.0) + NanoVDB: .vdb hacimleri (duman, bulut, ateş). OpenVDB yalnız dosyayı
+# okur; ızgaralar NanoVDB'ye çevrilip render'da onunla örneklenir (GPU yolu aynı veriyi kullanacak).
+# Paylaşılan kitaplık; zlib ve Zstd içine gömülü, oneTBB USD ile ortak (third_party/tbb).
+# scripts/build_openvdb.ps1 / build_openvdb.sh → third_party/openvdb. Bulunmazsa .vdb dosyaları
+# bir uyarıyla atlanır; hacim izleme kodu (src/volumes) her durumda derlenir.
+option(PHOTON_ENABLE_OPENVDB "OpenVDB volumes (.vdb) when found" ON)
+set(PHOTON_OPENVDB_FOUND FALSE)
+if(PHOTON_ENABLE_OPENVDB)
+    if(NOT DEFINED OpenVDB_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/openvdb/lib/cmake/OpenVDB")
+        set(OpenVDB_DIR "${CMAKE_SOURCE_DIR}/third_party/openvdb/lib/cmake/OpenVDB")
+    endif()
+    if(NOT DEFINED TBB_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/tbb/lib/cmake/tbb")
+        set(TBB_DIR "${CMAKE_SOURCE_DIR}/third_party/tbb/lib/cmake/tbb")
+    endif()
+    find_package(OpenVDB 14 CONFIG QUIET COMPONENTS nanovdb)
+    if(OpenVDB_FOUND AND TARGET OpenVDB::openvdb AND TARGET OpenVDB::nanovdb)
+        set(PHOTON_OPENVDB_FOUND TRUE)
+        message(STATUS "OpenVDB: found ${OpenVDB_VERSION} (${OpenVDB_DIR})")
+    else()
+        message(STATUS "OpenVDB: not found — run scripts/build_openvdb.ps1 / build_openvdb.sh (.vdb volumes off)")
+    endif()
+endif()
+
+# OpenVDB çalışma zamanı (Windows: openvdb.dll ve oneTBB exe'nin yanına; Linux'ta rpath yeter).
+function(photon_copy_openvdb_runtime target)
+    if(PHOTON_OPENVDB_FOUND AND WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenVDB::openvdb_shared> $<TARGET_FILE_DIR:${target}>
+            COMMENT "Copying OpenVDB runtime for ${target}")
+        set(_tbb_redist "${CMAKE_SOURCE_DIR}/third_party/tbb/redist/intel64/vc14")
+        if(EXISTS "${_tbb_redist}/tbb12.dll")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_tbb_redist}/tbb12.dll" $<TARGET_FILE_DIR:${target}>
+                COMMENT "Copying oneTBB for ${target}")
+        endif()
+    endif()
+endfunction()
+
 # nlohmann/json – project files, material and studio presets (MIT)
 find_package(nlohmann_json CONFIG QUIET)
 if(NOT nlohmann_json_FOUND)
@@ -438,6 +476,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/geometry)
 add_subdirectory(src/materials)
 add_subdirectory(src/lights)
+add_subdirectory(src/volumes)
 add_subdirectory(src/camera)
 add_subdirectory(src/integrators)
 add_subdirectory(src/samplers)
@@ -533,6 +572,7 @@ if(PHOTON_BUILD_CLI)
     target_link_libraries(photon_render PRIVATE photon_scene photon_engine photon_build_flags)
     photon_copy_usd_runtime(photon_render)
     photon_copy_ocio_runtime(photon_render)
+    photon_copy_openvdb_runtime(photon_render)
     photon_copy_oidn_dlls(photon_render)
 endif()
 

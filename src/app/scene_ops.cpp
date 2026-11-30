@@ -7,6 +7,7 @@
 #include "scene/model_import.h"
 #include "scene/project_io.h"
 #include "scene/cornell_box.h"
+#include "volumes/vdb_file.h"
 #include "materials/disney.h"
 #include "materials/dielectric.h"
 #include "ui/file_dialog.h"
@@ -608,6 +609,15 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
     addRecent(path);
 
     markDocumentChanged();
+    if (const SceneNode* vol = m_s.graph.findByUid(uid); vol && vol->type == SceneNodeType::Volume && vol->volume) {
+        std::string msg = "Hacim içe aktarıldı: " + ui::fileName(path) + " (";
+        for (size_t i = 0; i < vol->volume->grids.size(); ++i)
+            msg += (i ? ", " : "") + vol->volume->grids[i]->name();
+        msg += " · " + ui::formatBytes(vol->volume->memoryBytes()) + ")";
+        for (const auto& w : warnings) msg += "  ·  " + w;
+        setStatus(msg, !warnings.empty());
+        return;
+    }
     std::string msg = "İçe aktarıldı: " + ui::fileName(path) + " (" + std::to_string(parts) + " parça";
     if (dccLights) msg += ", " + std::to_string(dccLights) + " ışık" + (wasEmpty && !dccEnvironment ? " (ortam ışığı kısıldı)" : "");
     if (dccEnvironment) msg += ", kubbe ortamı";
@@ -1050,8 +1060,43 @@ uint64_t Application::pickAt(float u, float v, Vec3f* hitPoint, Vec3f* hitNormal
     p.apertureRadius = 0.0f;
     auto cam = makeCamera(p, aspect);
     Ray ray = cam->generateRay(u, 1.0f - v, Vec2f(0.5f, 0.5f));
+    const Vec3f origin = ray.origin, dir = ray.direction.normalized();
     SurfaceInteraction isect;
-    if (!m_s.compiled->intersect(ray, isect)) return 0;
+    const bool surface = m_s.compiled->intersect(ray, isect);
+    if (m_s.compiled->hasVolumes()) {
+        // Hacim yüzeyin önündeyse ve yeterince yoğunsa (8 denemenin en az ikisinde çarpışma,
+        // opaklık ≳ %25) o seçilir: ince sis tıklamayı arkadaki nesneye bırakır.
+        const float tSurf = surface ? (isect.point - origin).length() : INFINITY_F;
+        const GridVolume* best = nullptr;
+        int bestHits = 0;
+        float bestT = 0.0f;
+        struct Count { const GridVolume* v; int n; float tSum; };
+        std::vector<Count> counts;
+        for (int s = 0; s < 8; ++s) {
+            const VolumeSet::Hit h = m_s.compiled->volumes().sample(origin, dir, tSurf,
+                                                                    VolumeSet::seedFrom((static_cast<float>(s) + 0.5f) / 8.0f, origin));
+            if (!h.volume) continue;
+            auto it = std::find_if(counts.begin(), counts.end(), [&](const Count& c) { return c.v == h.volume; });
+            if (it == counts.end()) {
+                counts.push_back({h.volume, 1, h.t});
+            } else {
+                ++it->n;
+                it->tSum += h.t;
+            }
+        }
+        for (const Count& c : counts) {
+            if (c.n < 2 || c.n <= bestHits) continue;
+            best = c.v;
+            bestHits = c.n;
+            bestT = c.tSum / static_cast<float>(c.n);
+        }
+        if (best) {
+            if (hitPoint) *hitPoint = origin + dir * bestT;
+            if (hitNormal) *hitNormal = -dir;
+            return best->nodeUid();
+        }
+    }
+    if (!surface) return 0;
     if (hitPoint) *hitPoint = isect.point;
     if (hitNormal) *hitNormal = isect.normal.dot(ray.direction) > 0.0f ? -isect.normal : isect.normal; // bakana dönük
     return m_s.compiled->nodeUidOf(isect);
@@ -1322,14 +1367,15 @@ bool Application::openProject(const std::string& path, bool recovery) {
 void Application::openModelDialog() {
     std::string path;
     const std::string all = supportedModelPatterns();
-    FileDialogFilter f[] = {{"3B modeller (FBX, OBJ, glTF, Alembic, Max, Maya, Blender)", all.c_str()},
-                            {"FBX (Maya, 3ds Max, Blender, C4D)", "*.fbx"},
-                            {"3ds Max / Maya / Blender sahnesi (kurulu uygulamayla)", "*.max;*.ma;*.mb;*.blend"},
-                            {"Alembic önbelleği", "*.abc"},
-                            {"glTF 2.0", "*.gltf;*.glb"},
-                            {"Wavefront OBJ", "*.obj"},
-                            {"Tüm dosyalar", "*.*"}};
-    if (showFileDialog(path, FileDialogMode::Open, "Model içe aktar", f, 7)) requestImport({path});
+    std::vector<FileDialogFilter> f = {{"3B modeller ve hacimler (FBX, USD, glTF, Alembic, OBJ, VDB, Max, Maya, Blender)", all.c_str()},
+                                       {"FBX (Maya, 3ds Max, Blender, C4D)", "*.fbx"},
+                                       {"3ds Max / Maya / Blender sahnesi (kurulu uygulamayla)", "*.max;*.ma;*.mb;*.blend"},
+                                       {"Alembic önbelleği", "*.abc"},
+                                       {"glTF 2.0", "*.gltf;*.glb"},
+                                       {"Wavefront OBJ", "*.obj"}};
+    if (vdbSupported()) f.push_back({"OpenVDB hacmi (duman, bulut, ateş)", "*.vdb"});
+    f.push_back({"Tüm dosyalar", "*.*"});
+    if (showFileDialog(path, FileDialogMode::Open, "Model içe aktar", f.data(), static_cast<int>(f.size()))) requestImport({path});
 }
 
 void Application::openHdrDialog() {

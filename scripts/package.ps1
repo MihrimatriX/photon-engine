@@ -22,7 +22,7 @@ foreach ($f in (Join-Path $app 'photon_app.exe'), (Join-Path $build 'photon_rend
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out, "$out\ornekler", "$out\lisanslar" | Out-Null
 
-# Programlar ve DLL'ler (photon_app'in yanındakiler: Embree, OIDN, TBB, GLFW, OpenUSD, OpenColorIO).
+# Programlar ve DLL'ler (photon_app'in yanındakiler: Embree, OIDN, TBB, GLFW, OpenUSD, OpenColorIO, OpenVDB).
 Copy-Item (Join-Path $app 'photon_app.exe'), (Join-Path $build 'photon_render.exe') $out
 Copy-Item (Join-Path $app '*.dll') $out
 Copy-Item -Recurse (Join-Path $app 'assets') $out
@@ -77,6 +77,13 @@ if (Test-Path $ocioLicense) {
     Copy-Item $ocioLicense "$out\lisanslar\opencolorio.txt"
     Get-ChildItem (Join-Path $repo 'third_party\ocio\licenses') -Filter '*.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { Copy-Item $_.FullName "$out\lisanslar\ocio-$($_.Name)" }
+}
+# OpenVDB ve DLL'ine gömülü/içindeki bağımlılıkları (zlib, Zstd; Blosc, LZ4, FastLZ, Imath Half).
+$vdbLicense = Join-Path $repo 'third_party\openvdb\LICENSE'
+if (Test-Path $vdbLicense) {
+    Copy-Item $vdbLicense "$out\lisanslar\openvdb.txt"
+    Get-ChildItem (Join-Path $repo 'third_party\openvdb\licenses') -Filter '*.txt' -ErrorAction SilentlyContinue |
+        ForEach-Object { Copy-Item $_.FullName "$out\lisanslar\openvdb-$($_.Name)" }
 }
 # Her bileşen: vcpkg'nin copyright dosyası ya da FetchContent kaynağındaki LICENSE.
 function Copy-License([string]$name, [string[]]$vcpkgNames, [string[]]$fetchDirs) {

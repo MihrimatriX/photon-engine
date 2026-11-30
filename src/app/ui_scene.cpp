@@ -34,6 +34,7 @@ const char* nodeIcon(const SceneNode& n) {
         case SceneNodeType::Mesh: return ICON_BOX;
         case SceneNodeType::Sphere: return ICON_CIRCLE_DOT;
         case SceneNodeType::Light: return ICON_LIGHTBULB;
+        case SceneNodeType::Volume: return ICON_CLOUD;
     }
     return ICON_BOX;
 }

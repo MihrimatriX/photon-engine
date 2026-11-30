@@ -73,6 +73,8 @@
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdShade/tokens.h>
 #include <pxr/usd/usdShade/utils.h>
+#include <pxr/usd/usdVol/openVDBAsset.h>
+#include <pxr/usd/usdVol/volume.h>
 
 #include <algorithm>
 #include <array>
@@ -198,6 +200,7 @@ struct Ctx {
     int subdivMeshes = 0, unsupportedShaders = 0, unsupportedNodes = 0, missingTextures = 0, udimTextures = 0;
     int emissionTextures = 0, uvConflicts = 0, skippedInstances = 0, approxLights = 0, unsupportedDome = 0;
     int domeTilted = 0, colorSpecular = 0;
+    int unsupportedFields = 0, missingVolumes = 0, multiFileVolumes = 0, fieldTransforms = 0;
     int inexactTextures = 0; ///< doğrudan okuyucunun yok saydığı bağlı parametre ya da kenar kipi
     std::unordered_set<std::string> unsupportedIds;
     std::set<std::string> unsupportedNodeNames; ///< pişirilemeyen MaterialX düğümleri (uyarı için)
@@ -1781,6 +1784,53 @@ bool buildShape(const UsdPrim& prim, ShapeMesh& m, UsdTimeCode t) {
     return false;
 }
 
+/// UsdVolVolume: "field:<ad>" ilişkileriyle bağlı OpenVDBAsset alanları → tek .vdb dosyasının
+/// ızgaraları. Alanlar ayrı dosyalardaysa ilk dosyadakiler alınır; Field3D ve sabit dönüşümlü olmayan
+/// alanlar uyarıyla atlanır. Hacim düğümün yerel uzayındadır (VDB'nin kendi voksel dönüşümü üstüne).
+void convertVolume(const UsdVolVolume& vol, ImportedNode& node, Ctx& ctx) {
+    ImportedVolume out;
+    out.name = vol.GetPrim().GetName().GetString();
+    const GfMatrix4d volWorld = ctx.xfCache.GetLocalToWorldTransform(vol.GetPrim());
+    for (const auto& [fieldName, fieldPath] : vol.GetFieldPaths()) {
+        const UsdPrim fp = ctx.stage->GetPrimAtPath(fieldPath);
+        const UsdVolOpenVDBAsset field(fp);
+        if (!field) {
+            ++ctx.unsupportedFields;
+            continue;
+        }
+        SdfAssetPath asset;
+        if (!field.GetFilePathAttr().Get(&asset, ctx.time)) continue;
+        std::string file = asset.GetResolvedPath();
+        if (!file.empty() && ArIsPackageRelativePath(file)) {
+            // USDZ içindeki .vdb: önbelleğe çıkarılır (dokular gibi, içerik karmasıyla).
+            std::string local;
+            if (std::shared_ptr<ArAsset> a = ArGetResolver().OpenAsset(ArResolvedPath(file)))
+                if (std::shared_ptr<const char> buf = a->GetBuffer()) local = cacheEmbeddedFile(buf.get(), a->GetSize(), ".vdb");
+            file = local;
+        }
+        std::error_code ec;
+        if (file.empty() || !std::filesystem::exists(pathFromUtf8(file), ec)) {
+            ++ctx.missingVolumes;
+            continue;
+        }
+        if (!out.vdbPath.empty() && out.vdbPath != file) {
+            ++ctx.multiFileVolumes;
+            continue;
+        }
+        // Alanın kendi dönüşümü (hacme göre) birim değilse yok sayılır: Houdini ve Blender alanları
+        // dönüşümsüz yazar; yerleşim VDB'nin voksel dönüşümündedir.
+        const GfMatrix4d rel = ctx.xfCache.GetLocalToWorldTransform(fp) * volWorld.GetInverse();
+        if (!GfIsClose(rel, GfMatrix4d(1.0), 1e-5)) ++ctx.fieldTransforms;
+        TfToken grid;
+        field.GetFieldNameAttr().Get(&grid, ctx.time);
+        out.vdbPath = file;
+        out.fields.emplace_back(fieldName.GetString(), grid.IsEmpty() ? fieldName.GetString() : grid.GetString());
+    }
+    if (out.vdbPath.empty()) return;
+    node.volumes.push_back(static_cast<int>(ctx.model.volumes.size()));
+    ctx.model.volumes.push_back(std::move(out));
+}
+
 void convertShape(const UsdPrim& prim, ImportedNode& node, Ctx& ctx) {
     std::vector<PartSpec> parts{PartSpec{prim.GetName().GetString(), convertMaterial(boundMaterial(prim, ctx), ctx), {}}};
     const std::string cacheKey = sourceKey(prim) + materialKey(parts);
@@ -2184,10 +2234,12 @@ bool visitPrim(const UsdPrim& prim, ImportedNode& parent, const TfToken& parentP
             const size_t first = node.meshes.size();
             convertMesh(mesh, node, ctx);
             if (prim.HasAPI<UsdLuxMeshLightAPI>() || prim.HasAPI<UsdLuxLightAPI>()) applyMeshLight(prim, node, first, ctx);
+        } else if (UsdVolVolume vol{prim}) {
+            convertVolume(vol, node, ctx);
         } else if (prim.IsA<UsdGeomGprim>()) {
             convertShape(prim, node, ctx);
         }
-        content = !node.meshes.empty();
+        content = !node.meshes.empty() || !node.volumes.empty();
     }
     if (UsdGeomPointInstancer pi{prim}) {
         if (renderable) convertInstancer(pi, node, purpose, ctx);
@@ -2252,6 +2304,10 @@ void summarize(Ctx& ctx) {
     if (ctx.approxLights) w.push_back(std::to_string(ctx.approxLights) + " şekillendirilmiş (ShapingAPI) küre ışığı yarıçapsız spot olarak alındı");
     if (ctx.unsupportedDome) w.push_back("Kubbe ışığı biçimi desteklenmiyor (yalnız eşdikdörtgen)");
     if (ctx.domeTilted) w.push_back("Kubbe ışığının eğimi yok sayıldı (yalnız Y etrafında dönüş)");
+    if (ctx.unsupportedFields) w.push_back(std::to_string(ctx.unsupportedFields) + " hacim alanı OpenVDB değil (Field3D), atlandı");
+    if (ctx.missingVolumes) w.push_back(std::to_string(ctx.missingVolumes) + " hacim alanının .vdb dosyası bulunamadı");
+    if (ctx.multiFileVolumes) w.push_back(std::to_string(ctx.multiFileVolumes) + " hacim alanı başka bir .vdb dosyasında, atlandı (hacim başına tek dosya)");
+    if (ctx.fieldTransforms) w.push_back(std::to_string(ctx.fieldTransforms) + " hacim alanının kendi dönüşümü yok sayıldı");
     if (ctx.skippedInstances) w.push_back(std::to_string(ctx.skippedInstances) + " PointInstancer örneği sınırı aştığı için atlandı");
 }
 
@@ -2390,7 +2446,7 @@ ImportedModel UsdLoader::load(const std::string& path, std::string* error, float
     finish();
     if (diag.m_count > 0)
         ctx.model.warnings.push_back("USD: " + std::to_string(diag.m_count) + " uyarı (ilki: " + diag.m_messages.front() + ")");
-    if (ctx.model.empty() && error) *error = "USD sahnesinde görünür mesh, kamera ya da ışık yok: " + path;
+    if (ctx.model.empty() && error) *error = "USD sahnesinde görünür mesh, hacim, kamera ya da ışık yok: " + path;
     return std::move(ctx.model);
 }
 

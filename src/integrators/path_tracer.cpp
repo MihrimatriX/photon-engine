@@ -17,6 +17,7 @@
 #include "core/sampling/sampling.h"
 #include "core/sampling/phase.h"
 #include "core/color/spectral.h"
+#include "volumes/volume_set.h"
 #include <algorithm>
 #include <cmath>
 
@@ -166,10 +167,10 @@ bool passesCutout(const SurfaceInteraction& isect, Sampler& sampler) {
     return sampler.get1D() >= alpha;
 }
 
-/// Gölge ışınının geçirgenliği: ince duvarlı camlar, kesik yüzeyler ve gölge bağlantısı dışında
-/// bırakılan engelleyiciler aşılır; başka her yüzey ışığı tamamen keser. Sahnede böyle bir
-/// malzeme ya da gölge bağlantısı yoksa hızlı "herhangi bir isabet" testi kullanılır.
-Color3f shadowTransmittance(const Scene& scene, const Ray& shadow, int lightIndex = -1) {
+/// Gölge ışınının yüzeylerden geçirgenliği: ince duvarlı camlar, kesik yüzeyler ve gölge
+/// bağlantısı dışında bırakılan engelleyiciler aşılır; başka her yüzey ışığı tamamen keser. Sahnede
+/// böyle bir malzeme ya da gölge bağlantısı yoksa hızlı "herhangi bir isabet" testi kullanılır.
+Color3f surfaceShadowTransmittance(const Scene& scene, const Ray& shadow, int lightIndex) {
     const bool needShadowLink = scene.hasShadowLinkFor(lightIndex);
     if (!scene.hasShadowTransmitters() && !needShadowLink) {
         return scene.intersectAny(shadow) ? Color3f::black() : Color3f(1.0f);
@@ -199,6 +200,16 @@ Color3f shadowTransmittance(const Scene& scene, const Ray& shadow, int lightInde
         if (remaining <= 0.0f) return T;
     }
     return Color3f::black();
+}
+
+/// Gölge ışınının tam geçirgenliği: yüzeyler × heterojen hacimler (oran izleme; yüzeyler ışığı
+/// kesmediyse). @p volumeSeed hacim izlemesinin tohumu (VolumeSet::seedFrom).
+Color3f shadowTransmittance(const Scene& scene, const Ray& shadow, int lightIndex, uint64_t volumeSeed) {
+    Color3f T = surfaceShadowTransmittance(scene, shadow, lightIndex);
+    if (T.isBlack() || !scene.hasVolumes()) return T;
+    const float len = shadow.direction.length();
+    if (!(len > 0.0f)) return T;
+    return T * scene.volumes().transmittance(shadow.origin, shadow.direction / len, shadow.tMax * len, volumeSeed);
 }
 
 /// Yuvarlatılmış kenar normali (Cycles "Bevel" düğümünün sadeleştirilmiş hali). Nokta
@@ -348,6 +359,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
     const LightSampler& lightSampler = scene.lightSampler();
     LightSampler::Context picker;
     const int shadowSamples = m_shadowQuality;
+    const bool hasVolumes = scene.hasVolumes(); // OpenVDB hacimleri (duman, bulut, ateş)
     bool cameraRay = true; // birincil ışın ya da yalnız delta kırılmalarla devamı
 
     // Tek bir NaN/Inf katkı ilerleyen (progressive) pikseli kalıcı olarak bozar;
@@ -453,13 +465,45 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 isect.rayFootprint = coneWidthAtHit / cosInc;
             }
 
-            // Işın bir cismin içinde ilerliyorsa: soğurma ve (varsa) saçılma.
+            // Heterojen hacimler (OpenVDB): yüzeye kadarki aralıkta delta izleme. İlk gerçek
+            // çarpışma bir saçılma köşesidir (aşağıda); aralığın emisyon integrali burada eklenir.
+            // Işın homojen bir ortamın (cam içi sıvı) içindeyse emisyon onun geçirgenliğiyle
+            // zayıflatılır, iki ortamın ilk çarpışması aşağıda karşılaştırılır.
+            const GridVolume* scatterVolume = nullptr;
+            float volumeT = 0.0f;
+            Vec3f segDir = currentRay.direction;
+            if (hasVolumes) {
+                segDir = currentRay.direction / currentRay.direction.length();
+                const float segment = hit ? (isect.point - segmentStart).length() : INFINITY_F;
+                const Medium* hm = media.current();
+                Color3f volEmit(0.0f);
+                const uint64_t seed = VolumeSet::seedFrom(sampler.get1D(), segmentStart);
+                const VolumeSet::Hit vh = scene.volumes().sample(segmentStart, segDir, segment, seed, &volEmit,
+                                                                 hm ? hm->sigmaT() : Color3f(0.0f));
+                if (!volEmit.isBlack() && volEmit.isFinite()) {
+                    // Hacim emisyonu ışık örneklemesinde yok: yalnız yol bulur, tam ağırlık.
+                    if (m_trainGuiding) stepEmit += volEmit;
+                    const Color3f added = diffuseBounces >= 2 ? accumulateIndirect(throughput * volEmit)
+                                                              : accumulate(throughput * volEmit);
+                    if (depth == 0) credit(LightPass::Emission, added);
+                    else creditPath(added, depth == 1);
+                    creditGroup(0, added);
+                }
+                if (vh.volume) {
+                    scatterVolume = vh.volume;
+                    volumeT = vh.t;
+                }
+            }
+
+            // Işın bir cismin içinde ilerliyorsa: soğurma ve (varsa) saçılma. Hacimde bir çarpışma
+            // bulunduysa aralık orada biter: homojen ortam ondan önce saçılırsa o kazanır.
             if (const Medium* med = media.current()) {
                 const float dirLen = currentRay.direction.length();
-                const float segment = hit ? (isect.point - segmentStart).length() : INFINITY_F;
+                const bool endsAtPoint = hit || scatterVolume;
+                const float segment = scatterVolume ? volumeT : (hit ? (isect.point - segmentStart).length() : INFINITY_F);
                 if (med->scatters()) {
                     float t = 0.0f;
-                    if (sampleFreeFlight(med->sigmaT(), med->sigmaS, segment, hit, throughput, sampler, throughput, t)) {
+                    if (sampleFreeFlight(med->sigmaT(), med->sigmaS, segment, endsAtPoint, throughput, sampler, throughput, t)) {
                         if (++mediumEvents > kMaxMediumEvents || !throughput.isFinite()) break;
                         const Vec3f d = currentRay.direction / dirLen;
                         currentRay = Ray(segmentStart + d * t, sampleHenyeyGreenstein(d, med->g, sampler.get2D()));
@@ -470,12 +514,107 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                         if (mediumEvents > 8 && !russianRoulette(throughput, sampler)) break;
                         continue;
                     }
-                } else if (hit) {
+                } else if (endsAtPoint) {
                     throughput *= expNeg(med->sigmaA, segment);
                 } else if (!med->sigmaA.isBlack()) {
                     break; // açık mesh: sonsuz soğurucu yol
                 }
                 if (throughput.isBlack() || !throughput.isFinite()) break;
+            }
+
+            // Hacim saçılma köşesi: ışık örneklemesi (faz fonksiyonuyla MIS) ve Henyey–Greenstein
+            // yönü. Saçılma da bir sekmedir (PBRT/Mitsuba "max_depth" kuralı).
+            if (scatterVolume) {
+                const Vec3f p = segmentStart + segDir * volumeT;
+                if (depth >= m_maxDepth || ++mediumEvents > kMaxMediumEvents) {
+                    if (m_trainGuiding) gTerminalEmit = stepEmit;
+                    break;
+                }
+                const Color3f albedo = scatterVolume->albedo();
+                if (albedo.isBlack()) {
+                    if (m_trainGuiding) gTerminalEmit = stepEmit;
+                    break; // saf soğurucu: çarpışma yolu bitirir
+                }
+                const float g = scatterVolume->anisotropy();
+                const uint64_t volUid = scatterVolume->nodeUid();
+                // Homojen ortamın içinde (cam içi duman) gölge ışını camdan çıkamaz: NEE yok.
+                const bool canNee = lightCount > 0 && !media.current();
+                if (canNee) {
+                    picker = lightSampler.prepare(p, Vec3f(0.0f));
+                    SurfaceInteraction vsi; // normal 0: ışıklar yalnız noktayı kullanır
+                    vsi.point = p;
+                    for (int s = 0; s < shadowSamples; ++s) {
+                        float lightPmf = 0.0f;
+                        const int li = picker.sample(sampler.get1D(), lightPmf);
+                        const float uVol = sampler.get1D();
+                        if (li < 0 || !(lightPmf > 0.0f)) {
+                            sampler.get2D();
+                            continue;
+                        }
+                        const bool fromEnv = li >= explicitLights;
+                        if (!fromEnv && scene.hasLightLinks() && !scene.isLightLinked(li, volUid)) {
+                            sampler.get2D();
+                            continue;
+                        }
+                        const LightSample ls = fromEnv ? env->sampleLi(vsi, sampler.get2D())
+                                                       : lights[static_cast<size_t>(li)]->sampleLi(vsi, sampler.get2D());
+                        if (!ls.isValid()) continue;
+                        // Işığın kendi yüzeyi (alan ışığı dörtgeni) örneği örtmesin: göreli pay.
+                        const bool finite = ls.distance < 1e29f;
+                        Ray sh(p, ls.wi, 0.0f, finite ? ls.distance * (1.0f - 1e-4f) : 1e30f);
+                        sh.time = ray.time;
+                        sh.visibilityMask = VisShadow;
+                        const Color3f vis = shadowTransmittance(scene, sh, fromEnv ? -1 : li, VolumeSet::seedFrom(uVol, p));
+                        if (vis.isBlack()) continue;
+                        const float phase = henyeyGreenstein(segDir.dot(ls.wi), g);
+                        const float lightPdf = lightPmf * ls.pdf;
+                        const bool delta = !fromEnv && lights[static_cast<size_t>(li)]->isDelta();
+                        const float w = delta ? 1.0f : powerHeuristic(shadowSamples, lightPdf, 1, phase);
+                        const Color3f neeLocal =
+                            albedo * ls.Li * vis * (phase * w / (lightPdf * static_cast<float>(shadowSamples)));
+                        if (m_trainGuiding && neeLocal.isFinite()) stepNee += neeLocal;
+                        const Color3f c = throughput * neeLocal;
+                        const Color3f added = diffuseBounces >= 1 ? accumulateIndirect(c) : accumulate(c);
+                        if (passes && !added.isBlack()) {
+                            creditGroup(fromEnv ? envGroupIdx : scene.lightGroupIndex(li), added);
+                            creditPath(added, depth == 0);
+                        }
+                    }
+                }
+                // Faz fonksiyonu kendi pdf'i: ağırlık yalnız albedo (σs/σt).
+                const Vec3f wi = sampleHenyeyGreenstein(segDir, g, sampler.get2D());
+                const float phasePdf = henyeyGreenstein(segDir.dot(wi), g);
+                throughput *= albedo;
+                int volRecorded = -1;
+                if (m_trainGuiding && gCount < 32) {
+                    volRecorded = gCount++;
+                    gVerts[volRecorded] = {p, wi, albedo, stepEmit, stepNee, phasePdf, false};
+                }
+                if (throughput.isBlack() || !throughput.isFinite()) {
+                    if (m_trainGuiding) gTerminalEmit = Color3f::black();
+                    break;
+                }
+                lastBsdfPdf = phasePdf;
+                lastNormal = Vec3f(0.0f);
+                lastPoint = p;
+                prevReceiverUid = volUid;
+                specularBounce = !canNee; // NEE yoksa bulunan yayım tam ağırlık alır
+                ++diffuseBounces;
+                cameraRay = false;
+                const float nextW = currentRay.coneWidth + currentRay.coneSpread * volumeT;
+                const float nextSpread = currentRay.coneSpread + 0.12f;
+                currentRay = Ray(p, wi);
+                currentRay.time = ray.time;
+                currentRay.coneWidth = nextW;
+                currentRay.coneSpread = nextSpread;
+                currentRay.visibilityMask = VisDiffuse;
+                ++depth;
+                if (depth > m_russianRouletteDepth) {
+                    const float rrMax = std::max({throughput.r, throughput.g, throughput.b});
+                    if (!russianRoulette(throughput, sampler)) break;
+                    if (volRecorded >= 0 && rrMax > 0.0f && rrMax < 1.0f) gVerts[volRecorded].bsdfWeight /= rrMax;
+                }
+                continue;
             }
             wo = -currentRay.direction;
 
@@ -540,6 +679,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                         }
                         const LightSample ls = li < explicitLights ? lights[static_cast<size_t>(li)]->sampleLi(isect, sampler.get2D())
                                                                    : env->sampleLiFull(sampler.get2D());
+                        const float uVol = hasVolumes ? sampler.get1D() : 0.0f;
                         const float cosT = ls.wi.dot(isect.normal);
                         if (!ls.isValid() || cosT <= 0.0f) continue;
                         const float c = ls.Li.luminance() * cosT / (pmf * ls.pdf);
@@ -548,7 +688,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                         const bool onSurface = li < explicitLights && !lights[static_cast<size_t>(li)]->isDelta();
                         Ray shadow;
                         if (makeShadowRay(isect, ls, onSurface, ray.time, shadow))
-                            visible += c * shadowTransmittance(scene, shadow, li < explicitLights ? li : -1).luminance();
+                            visible += c * shadowTransmittance(scene, shadow, li < explicitLights ? li : -1,
+                                                               VolumeSet::seedFrom(uVol, shadow.origin)).luminance();
                     }
                 }
                 const float ratio = total > 0.0f ? std::clamp(visible / total, 0.0f, 1.0f) : 1.0f;
@@ -633,6 +774,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
             for (int s = 0; s < shadowSamples; ++s) {
                 float lightPmf = 0.0f;
                 const int lightIndex = picker.sample(sampler.get1D(), lightPmf);
+                // Hacimli sahnede gölge ışınının hacim izlemesi için bir sayı (her dalda çekilir).
+                const float uVol = hasVolumes ? sampler.get1D() : 0.0f;
                 if (lightIndex < 0 || !(lightPmf > 0.0f)) {
                     sampler.get2D(); // boyut düzeni sabit kalsın
                     continue;
@@ -653,7 +796,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
 
                 Ray shadowRay;
                 if (!makeShadowRay(isect, ls, !fromEnv && !lights[lightIndex]->isDelta(), ray.time, shadowRay)) continue;
-                const Color3f vis = shadowTransmittance(scene, shadowRay, fromEnv ? -1 : lightIndex);
+                const Color3f vis = shadowTransmittance(scene, shadowRay, fromEnv ? -1 : lightIndex,
+                                                        VolumeSet::seedFrom(uVol, shadowRay.origin));
 
                 if (!vis.isBlack()) {
                     float bsdfPdf = 0.0f;

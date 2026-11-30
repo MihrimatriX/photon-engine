@@ -13,6 +13,7 @@
 #include "lights/environment_light.h"
 #include "lights/light_sampler.h"
 #include "materials/material.h"
+#include "volumes/volume_set.h"
 #include <vector>
 #include <memory>
 #include <unordered_map>
@@ -47,6 +48,12 @@ public:
 
     void setBackground(const Background& bg) { m_background = bg; }
     const Background& background() const { return m_background; }
+
+    /// Heterojen hacim (OpenVDB duman/bulut/ateş). BVH'ye girmez: integratör her ışın aralığında
+    /// VolumeSet ile ayrıca izler. Geçersiz (boş) hacimler yok sayılır.
+    void addVolume(std::shared_ptr<const GridVolume> volume) { m_volumes.add(std::move(volume)); }
+    bool hasVolumes() const { return !m_volumes.empty(); }
+    const VolumeSet& volumes() const { return m_volumes; }
 
     /// Malzemeyi sahne ömrü boyunca canlı tut (mesh'ler ham işaretçi saklar).
     void retainMaterial(std::shared_ptr<const Material> material);
@@ -101,7 +108,7 @@ public:
     const std::vector<std::shared_ptr<Shape>>& shapes() const { return m_shapes; }
     const void* shadowCatcherShape() const { return m_shadowCatcher; }
 
-    /// Tüm geometrinin dünya uzayındaki sınırlayıcı kutusu.
+    /// Tüm geometrinin (ve hacimlerin) dünya uzayındaki sınırlayıcı kutusu.
     AABB bounds() const;
 
     /// Bake edilmiş şekli kaynak sahne düğümünün kimliğiyle etiketle (tıklayarak seçim).
@@ -148,6 +155,7 @@ private:
     std::vector<std::shared_ptr<Light>> m_lights;
     std::shared_ptr<EnvironmentLight> m_environment;
     Background m_background;
+    VolumeSet m_volumes;
 
     BVH m_bvh;                            ///< Kendi BVH'miz (Embree yoksa / testlerde)
     std::unique_ptr<EmbreeAccel> m_embree; ///< Varsa üretim hızlandırıcısı

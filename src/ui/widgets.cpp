@@ -229,6 +229,19 @@ std::string formatCount(size_t n) {
     return s;
 }
 
+std::string formatBytes(size_t bytes) {
+    char buf[32];
+    const double b = static_cast<double>(bytes);
+    if (b < 1024.0) std::snprintf(buf, sizeof(buf), "%zu B", bytes);
+    else if (b < 1024.0 * 1024.0) std::snprintf(buf, sizeof(buf), "%.0f KB", b / 1024.0);
+    else if (b < 1024.0 * 1024.0 * 1024.0) std::snprintf(buf, sizeof(buf), "%.1f MB", b / (1024.0 * 1024.0));
+    else std::snprintf(buf, sizeof(buf), "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
+    std::string s = buf;
+    for (char& c : s)
+        if (c == '.') c = ',';
+    return s;
+}
+
 std::string formatDuration(double seconds) {
     char buf[64];
     if (seconds < 60.0) {

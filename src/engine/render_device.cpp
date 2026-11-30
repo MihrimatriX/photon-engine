@@ -3,6 +3,7 @@
 #include "engine/gpu_probe.h"
 #include "engine/hybrid_device.h"
 #include "engine/vulkan_device.h"
+#include "engine/scene.h"
 
 #include <cstdlib>
 #include <mutex>
@@ -154,6 +155,16 @@ std::unique_ptr<RenderDevice> createDevice(const std::string& id, std::string* e
         *error = "Bilinmeyen cihaz: " + want + " (var olanlar: auto, " + ids + ")";
     }
     return nullptr;
+}
+
+std::string deviceForScene(const std::string& requested, const Scene* scene, std::string* note) {
+    if (!scene || !scene->hasVolumes() || requested == "cpu") return requested;
+    bool gpu = !requested.empty() && requested != "auto";
+    if (!gpu)
+        for (const DeviceInfo& d : enumerateDevices())
+            if (d.usable && d.kind == DeviceKind::Vulkan && isVulkanHardwareGpu(d.id)) gpu = true;
+    if (gpu && note) *note = "Hacimler (OpenVDB) henüz yalnız CPU'da: bu sahne CPU ile render ediliyor";
+    return "cpu";
 }
 
 } // namespace photon

@@ -64,5 +64,7 @@ std::string fileName(const std::string& path);
 std::string formatDuration(double seconds);
 /// Büyük sayıyı kısa yazar: 950, "12,4 bin", "1,2 milyon" (Türkçe ondalık virgülü).
 std::string formatCount(size_t n);
+/// Bayt sayısını kısa yazar: "820 KB", "1,4 GB" (Türkçe ondalık virgülü).
+std::string formatBytes(size_t bytes);
 
 } // namespace photon::ui

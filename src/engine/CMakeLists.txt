@@ -15,6 +15,7 @@ target_link_libraries(photon_engine PUBLIC
     photon_geometry
     photon_materials
     photon_lights
+    photon_volumes
     photon_camera
     photon_samplers
     photon_integrators
