@@ -22,7 +22,7 @@ foreach ($f in (Join-Path $app 'photon_app.exe'), (Join-Path $build 'photon_rend
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out, "$out\ornekler", "$out\lisanslar" | Out-Null
 
-# Programlar ve DLL'ler (photon_app'in yanındakiler: Embree, OIDN, TBB, GLFW, OpenUSD).
+# Programlar ve DLL'ler (photon_app'in yanındakiler: Embree, OIDN, TBB, GLFW, OpenUSD, OpenColorIO).
 Copy-Item (Join-Path $app 'photon_app.exe'), (Join-Path $build 'photon_render.exe') $out
 Copy-Item (Join-Path $app '*.dll') $out
 Copy-Item -Recurse (Join-Path $app 'assets') $out
@@ -66,7 +66,17 @@ Copy-Item (Join-Path $repo 'third_party\oidn\LICENSE.txt') "$out\lisanslar\oidn.
 Copy-Item (Join-Path $repo 'third_party\embree\LICENSE.txt') "$out\lisanslar\embree.txt"
 if ($hasUsd) {
     Copy-Item (Join-Path $repo 'third_party\usd\LICENSE.txt') "$out\lisanslar\openusd.txt"
+    $mtlxLicense = Join-Path $repo 'third_party\materialx\LICENSE'
+    if (Test-Path $mtlxLicense) { Copy-Item $mtlxLicense "$out\lisanslar\materialx.txt" }
     Copy-Item (Join-Path $repo 'third_party\tbb\LICENSE.txt') "$out\lisanslar\onetbb.txt"
+}
+# OpenColorIO ve DLL'ine gömülü bağımlılıkları (yaml-cpp, expat, pystring, Imath, minizip-ng, zlib,
+# xxHash, SampleICC).
+$ocioLicense = Join-Path $repo 'third_party\ocio\LICENSE'
+if (Test-Path $ocioLicense) {
+    Copy-Item $ocioLicense "$out\lisanslar\opencolorio.txt"
+    Get-ChildItem (Join-Path $repo 'third_party\ocio\licenses') -Filter '*.txt' -ErrorAction SilentlyContinue |
+        ForEach-Object { Copy-Item $_.FullName "$out\lisanslar\ocio-$($_.Name)" }
 }
 # Her bileşen: vcpkg'nin copyright dosyası ya da FetchContent kaynağındaki LICENSE.
 function Copy-License([string]$name, [string[]]$vcpkgNames, [string[]]$fetchDirs) {
@@ -93,6 +103,13 @@ Copy-License 'ufbx' @() @((Get-ChildItem (Join-Path $build '_deps') -Directory -
 if (Test-Path (Join-Path $build '_deps\alembic-src')) {
     Copy-License 'alembic' @() @('alembic-src')
     Copy-License 'imath' @() @('imath-src')
+}
+# glTF sıkıştırması ve WebP dokular.
+Copy-License 'meshoptimizer' @() @('meshoptimizer-src')
+if (Test-Path (Join-Path $build '_deps\draco-src')) { Copy-License 'draco' @() @('draco-src') }
+if (Test-Path (Join-Path $build '_deps\libwebp-src')) {
+    Copy-License 'libwebp' @() @('libwebp-src')
+    Copy-Item (Join-Path $build '_deps\libwebp-src\PATENTS') "$out\lisanslar\libwebp-patents.txt"
 }
 # tinyexr'in BSD-3 metni ayrı dosyada değil, başlığın en üstündeki yorum bloğunda.
 $h = Get-Content (Join-Path $build '_deps\tinyexr-src\tinyexr.h') -TotalCount 120

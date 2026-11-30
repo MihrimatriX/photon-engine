@@ -712,9 +712,11 @@ void Application::prepareRealtime(const AABB& box) {
                        : nullptr;
         m_rtEnvKey = key;
     }
-    if (!rt.lut || m_rtLutOp != static_cast<int>(m_s.settings.tmo)) {
+    const uint64_t lutGen = m_s.settings.tmo == ToneMapOperator::Ocio ? ocioViewGeneration() : 0;
+    if (!rt.lut || m_rtLutOp != static_cast<int>(m_s.settings.tmo) || m_rtLutGen != lutGen) {
         rt.lut = std::make_shared<const ToneLut>(buildToneLut(m_s.settings.tmo));
         m_rtLutOp = static_cast<int>(m_s.settings.tmo);
+        m_rtLutGen = lutGen;
     }
     rt.exposure = std::exp2(m_s.settings.exposure);
     whiteBalanceMatrix(m_s.imager.whiteBalanceK, m_s.imager.tint, rt.whiteBalance);

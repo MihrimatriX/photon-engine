@@ -52,6 +52,10 @@ add_executable(photon_tests
     test_realtime_v2.cpp
     test_golden_reference.cpp
     test_usd_import.cpp
+    test_materialx.cpp
+    test_color_management.cpp
+    test_gltf_import.cpp
+    test_crash_report.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 
@@ -62,6 +66,24 @@ target_link_libraries(photon_tests PRIVATE
 )
 if(WIN32)
     target_link_libraries(photon_tests PRIVATE ws2_32) # canlı bağlantı soketleri
+endif()
+if(MSVC)
+    # Çökme raporu (test_crash_report.cpp) yığını DbgHelp ile simgeler: PDB için /DEBUG, Release ile
+    # aynı yerleşim için /OPT:REF /OPT:ICF.
+    target_link_libraries(photon_tests PRIVATE dbghelp)
+    target_link_options(photon_tests PRIVATE /DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO)
+endif()
+
+# glTF testleri sıkıştırılmış tamponları kendileri üretir: meshoptimizer ve Draco kodlayıcısı.
+target_link_libraries(photon_tests PRIVATE photon_meshopt)
+if(PHOTON_DRACO_FOUND)
+    target_link_libraries(photon_tests PRIVATE draco::draco)
+    target_compile_definitions(photon_tests PRIVATE PHOTON_TEST_DRACO=1)
+endif()
+
+if(PHOTON_MATERIALX_FOUND)
+    target_compile_definitions(photon_tests PRIVATE
+        PHOTON_MTLX_SOURCE_LIBRARIES="${CMAKE_SOURCE_DIR}/third_party/materialx/libraries")
 endif()
 
 # Set include directory so tests can find core/math/vec.h etc.
@@ -95,6 +117,7 @@ target_compile_definitions(photon_tests PRIVATE PHOTON_ASSETS_DIR="${CMAKE_SOURC
                                                PHOTON_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
 
 photon_copy_usd_runtime(photon_tests)
+photon_copy_ocio_runtime(photon_tests)
 photon_copy_oidn_dlls(photon_tests)
 
 add_test(NAME photon_tests COMMAND photon_tests)

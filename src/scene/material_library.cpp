@@ -76,6 +76,7 @@ bool MaterialLibrary::loadFile(const std::string& path) {
     p.albedoMap = mapPath("albedo");
     p.normalMap = mapPath("normal");
     p.roughnessMap = mapPath("roughness");
+    p.metalnessMap = mapPath("metalness");
     p.opacityMap = mapPath("opacity");
     p.boxMapping = j.value("mapping", std::string("uv")) == "box";
     p.texScale = j.value("texScale", 1.0f);
@@ -97,6 +98,15 @@ bool MaterialLibrary::loadFromDirectory(const std::string& path) {
     std::sort(files.begin(), files.end());
     for (const auto& f : files) loadFile(pathToUtf8(f));
     return !m_presets.empty();
+}
+
+void MaterialLibrary::addOrReplace(MaterialPreset p) {
+    for (auto& q : m_presets)
+        if (q.id == p.id) {
+            q = std::move(p);
+            return;
+        }
+    m_presets.push_back(std::move(p));
 }
 
 const MaterialPreset* MaterialLibrary::findById(const std::string& id) const {
@@ -141,6 +151,7 @@ std::shared_ptr<Material> MaterialLibrary::createMaterial(const MaterialPreset& 
     if (!p.albedoMap.empty()) m->setAlbedoMap(p.albedoMap);
     if (!p.normalMap.empty()) m->setNormalMap(p.normalMap);
     if (!p.roughnessMap.empty()) m->setRoughnessMap(p.roughnessMap);
+    if (!p.metalnessMap.empty()) m->setMetalnessMap(p.metalnessMap);
     if (!p.opacityMap.empty()) m->setOpacityMap(p.opacityMap);
     m->setTextureMapping(p.boxMapping ? DisneyMaterial::TextureMapping::Box : DisneyMaterial::TextureMapping::UV);
     m->setTextureScale(p.texScale);
@@ -265,7 +276,7 @@ std::string presetSignature(const MaterialPreset& p) {
     j["c"] = colJson(p.baseColor);
     j["v"] = {p.metallic, p.roughness, p.specular, p.clearCoat, p.clearCoatRoughness, p.anisotropy,
               p.sheen, p.diffuseTransmission, p.emissive, p.ior, p.texScale};
-    j["m"] = {p.albedoMap, p.normalMap, p.roughnessMap, p.opacityMap};
+    j["m"] = {p.albedoMap, p.normalMap, p.roughnessMap, p.opacityMap, p.metalnessMap};
     j["b"] = p.boxMapping;
     presetAdvancedToJson(p, j);
     return j.dump();
@@ -316,6 +327,7 @@ MaterialPreset MaterialLibrary::presetFromMaterial(const Material& mat, const st
         p.albedoMap = d->albedoMap();
         p.normalMap = d->normalMap();
         p.roughnessMap = d->roughnessMap();
+        p.metalnessMap = d->metalnessMap();
         p.opacityMap = d->opacityMap();
         p.opacity = d->baseOpacity();
         p.boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
@@ -364,6 +376,7 @@ bool MaterialLibrary::savePreset(MaterialPreset p, const std::string& dir) {
     if (!p.albedoMap.empty()) maps["albedo"] = p.albedoMap;
     if (!p.normalMap.empty()) maps["normal"] = p.normalMap;
     if (!p.roughnessMap.empty()) maps["roughness"] = p.roughnessMap;
+    if (!p.metalnessMap.empty()) maps["metalness"] = p.metalnessMap;
     if (!p.opacityMap.empty()) maps["opacity"] = p.opacityMap;
     if (!maps.empty()) {
         j["maps"] = maps;

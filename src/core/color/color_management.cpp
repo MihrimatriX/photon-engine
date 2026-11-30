@@ -1,0 +1,404 @@
+// color_management.cpp — OCIO görünümleri, 3B LUT ve doku renk uzayı dönüşümü.
+#include "core/color/color_management.h"
+#include "core/color/transfer.h"
+#include "core/image/tone_mapping.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+#ifdef PHOTON_HAS_OCIO
+#include <OpenColorIO/OpenColorIO.h>
+namespace OCIO = OCIO_NAMESPACE;
+#endif
+
+namespace photon {
+
+namespace {
+
+constexpr const char* kBuiltinConfig = "ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6";
+constexpr const char* kAces2Display = "sRGB - Display";
+constexpr const char* kAces2View = "ACES 2.0 - SDR 100 nits (Rec.709)";
+constexpr const char* kWorking = "Linear Rec.709 (sRGB)"; ///< yerleşik yapılandırmadaki adı
+
+/// Ekran dönüşümü LUT'u: kanal başına log2 eksen (karanlıkta sıkı, parlakta seyrek), dört yüzlü
+/// aradeğerleme. 97³: ortalama hata 0.07/255; en büyük hata ACES 2'nin gamut sınırına yakın çok doygun
+/// renklerde (~12/255), bu yüzden dosyaya kayıt LUT'u değil OCIO'yu kullanır.
+struct DisplayLut {
+    static constexpr int kSize = 97;
+    static constexpr float kEps = 1.0f / 16384.0f; ///< 2^-14: sıfır girdinin ekseni
+    static constexpr float kMax = 4096.0f;         ///< 2^12: ACES 2 SDR'de bunun üstü beyaz
+    float lo = std::log2(kEps), hi = std::log2(kMax + kEps);
+    std::vector<float> data; ///< kSize³ × 3, r en hızlı
+
+    float axis(float x) const { return (std::log2(std::max(x, 0.0f) + kEps) - lo) / (hi - lo); }
+    float value(float s) const { return std::exp2(lo + s * (hi - lo)) - kEps; }
+
+    Color3f sample(const Color3f& c) const {
+        constexpr int n = kSize;
+        int i[3];
+        float t[3];
+        const float in[3] = {c.r, c.g, c.b};
+        for (int k = 0; k < 3; ++k) {
+            const float s = std::clamp(axis(in[k]), 0.0f, 1.0f) * static_cast<float>(n - 1);
+            i[k] = std::min(static_cast<int>(s), n - 2);
+            t[k] = s - static_cast<float>(i[k]);
+        }
+        const size_t sr = 3, sg = sr * n, sb = sg * n;
+        const float* p = data.data() + static_cast<size_t>(i[0]) * sr + static_cast<size_t>(i[1]) * sg +
+                         static_cast<size_t>(i[2]) * sb;
+        const float fr = t[0], fg = t[1], fb = t[2];
+        // Dört yüzlü: birim küp altı dört yüzlüye bölünür; köşeler (0,0,0) → ... → (1,1,1).
+        size_t a, b;
+        float w0, w1, w2, w3;
+        if (fr > fg) {
+            if (fg > fb) { a = sr; b = sr + sg; w0 = 1 - fr; w1 = fr - fg; w2 = fg - fb; w3 = fb; }
+            else if (fr > fb) { a = sr; b = sr + sb; w0 = 1 - fr; w1 = fr - fb; w2 = fb - fg; w3 = fg; }
+            else { a = sb; b = sr + sb; w0 = 1 - fb; w1 = fb - fr; w2 = fr - fg; w3 = fg; }
+        } else {
+            if (fb > fg) { a = sb; b = sg + sb; w0 = 1 - fb; w1 = fb - fg; w2 = fg - fr; w3 = fr; }
+            else if (fb > fr) { a = sg; b = sg + sb; w0 = 1 - fg; w1 = fg - fb; w2 = fb - fr; w3 = fr; }
+            else { a = sg; b = sr + sg; w0 = 1 - fg; w1 = fg - fr; w2 = fr - fb; w3 = fb; }
+        }
+        const size_t last = sr + sg + sb;
+        float o[3];
+        for (int k = 0; k < 3; ++k)
+            o[k] = w0 * p[k] + w1 * p[a + static_cast<size_t>(k)] + w2 * p[b + static_cast<size_t>(k)] +
+                   w3 * p[last + static_cast<size_t>(k)];
+        return Color3f(o[0], o[1], o[2]);
+    }
+};
+
+/// Hazır bir görünüm: OCIO işlemcisi (dosyaya kayıt) + LUT (viewport).
+struct ViewState {
+#ifdef PHOTON_HAS_OCIO
+    OCIO::ConstCPUProcessorRcPtr cpu;
+#endif
+    DisplayLut lut;
+
+    void exact(float* rgb, size_t count) const {
+#ifdef PHOTON_HAS_OCIO
+        if (cpu && count > 0) {
+            OCIO::PackedImageDesc img(rgb, static_cast<long>(count), 1, 3);
+            cpu->apply(img);
+            return;
+        }
+#endif
+        for (size_t i = 0; i < count; ++i) {
+            const Color3f c = toneMap(Color3f(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]), ToneMapOperator::ACES, 0.0f);
+            rgb[i * 3] = c.r;
+            rgb[i * 3 + 1] = c.g;
+            rgb[i * 3 + 2] = c.b;
+        }
+    }
+};
+
+#ifdef PHOTON_HAS_OCIO
+
+OCIO::ConstConfigRcPtr builtinConfig() {
+    static OCIO::ConstConfigRcPtr cfg = [] {
+        try {
+            return OCIO::Config::CreateFromFile(kBuiltinConfig);
+        } catch (const OCIO::Exception&) {
+            return OCIO::ConstConfigRcPtr();
+        }
+    }();
+    return cfg;
+}
+
+/// LUT'u OCIO ile doldurur (ayrı iş parçacıklarıyla: ortak havuzdaki bir işin içinden çağrılabilir).
+void fillLut(DisplayLut& lut, const OCIO::ConstCPUProcessorRcPtr& cpu) {
+    constexpr int n = DisplayLut::kSize;
+    lut.data.resize(static_cast<size_t>(n) * n * n * 3);
+    std::vector<float> axis(n);
+    for (int i = 0; i < n; ++i) axis[static_cast<size_t>(i)] = lut.value(static_cast<float>(i) / static_cast<float>(n - 1));
+    const unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    std::atomic<int> next{0};
+    auto work = [&] {
+        for (int b; (b = next.fetch_add(1)) < n;) {
+            float* row = lut.data.data() + static_cast<size_t>(b) * n * n * 3;
+            for (int g = 0; g < n; ++g)
+                for (int r = 0; r < n; ++r) {
+                    float* p = row + (static_cast<size_t>(g) * n + static_cast<size_t>(r)) * 3;
+                    p[0] = axis[static_cast<size_t>(r)];
+                    p[1] = axis[static_cast<size_t>(g)];
+                    p[2] = axis[static_cast<size_t>(b)];
+                }
+            OCIO::PackedImageDesc img(row, static_cast<long>(n) * n, 1, 3);
+            cpu->apply(img);
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned t = 1; t < threads; ++t) pool.emplace_back(work);
+    work();
+    for (std::thread& t : pool) t.join();
+}
+
+/// Yapılandırmada motorun çalışma uzayı (doğrusal Rec.709) hangi adla geçiyor?
+std::string workingSpaceIn(const OCIO::ConstConfigRcPtr& cfg) {
+    for (const char* name : {"lin_rec709", "lin_rec709_scene", kWorking, "Utility - Linear - sRGB", "lin_srgb"})
+        if (OCIO::ConstColorSpaceRcPtr cs = cfg->getColorSpace(name)) return cs->getName();
+    const OCIO::ConstConfigRcPtr builtin = builtinConfig();
+    if (!builtin) return {};
+    try {
+        const char* found = OCIO::Config::IdentifyBuiltinColorSpace(cfg, builtin, kWorking);
+        return found ? found : "";
+    } catch (const OCIO::Exception&) {
+        return {};
+    }
+}
+
+OCIO::ConstConfigRcPtr openConfig(const std::string& config, std::string& source, std::string& error) {
+    std::string path = config;
+    if (path.empty()) {
+        const char* env = std::getenv("OCIO");
+        path = env && *env ? env : kBuiltinConfig;
+    }
+    source = path;
+    try {
+        return OCIO::Config::CreateFromFile(path.c_str());
+    } catch (const OCIO::Exception& e) {
+        error = std::string("OCIO yapılandırması okunamadı: ") + e.what();
+        return {};
+    }
+}
+
+std::shared_ptr<const ViewState> buildView(const OCIO::ConstConfigRcPtr& cfg, const std::string& src, std::string display,
+                                           std::string view, const std::string& look, std::string& error) {
+    if (display.empty()) display = cfg->getDefaultDisplay();
+    bool displayFound = false;
+    for (int i = 0; i < cfg->getNumDisplays(); ++i) displayFound |= display == cfg->getDisplay(i);
+    if (!displayFound) {
+        error = "OCIO ekranı yok: " + display;
+        return nullptr;
+    }
+    if (view.empty()) view = cfg->getDefaultView(display.c_str());
+    bool viewFound = false;
+    for (int i = 0; i < cfg->getNumViews(display.c_str()); ++i) viewFound |= view == cfg->getView(display.c_str(), i);
+    if (!viewFound) {
+        error = "OCIO görünümü yok: " + display + " / " + view;
+        return nullptr;
+    }
+    try {
+        OCIO::DisplayViewTransformRcPtr dvt = OCIO::DisplayViewTransform::Create();
+        dvt->setSrc(src.c_str());
+        dvt->setDisplay(display.c_str());
+        dvt->setView(view.c_str());
+        OCIO::LegacyViewingPipelineRcPtr pipe = OCIO::LegacyViewingPipeline::Create();
+        pipe->setDisplayViewTransform(dvt);
+        if (!look.empty()) {
+            pipe->setLooksOverrideEnabled(true);
+            pipe->setLooksOverride(look.c_str());
+        }
+        auto st = std::make_shared<ViewState>();
+        st->cpu = pipe->getProcessor(cfg)->getOptimizedCPUProcessor(OCIO::BIT_DEPTH_F32, OCIO::BIT_DEPTH_F32,
+                                                                    OCIO::OPTIMIZATION_DEFAULT);
+        fillLut(st->lut, st->cpu);
+        return st;
+    } catch (const OCIO::Exception& e) {
+        error = std::string("OCIO görünümü kurulamadı: ") + e.what();
+        return nullptr;
+    }
+}
+
+#endif // PHOTON_HAS_OCIO
+
+/// Yerleşik ACES 2 görünümü (bir kez kurulur).
+std::shared_ptr<const ViewState> aces2State() {
+    static std::shared_ptr<const ViewState> st = [] {
+        std::shared_ptr<const ViewState> s;
+#ifdef PHOTON_HAS_OCIO
+        if (OCIO::ConstConfigRcPtr cfg = builtinConfig()) {
+            std::string err;
+            s = buildView(cfg, kWorking, kAces2Display, kAces2View, "", err);
+        }
+#endif
+        if (!s) s = std::make_shared<ViewState>(); // OCIO yok: yaklaşık ACES (exact) ve LUT'suz
+        return s;
+    }();
+    return st;
+}
+
+std::mutex g_mutex;
+OcioView g_view;
+std::string g_error;
+std::shared_ptr<const ViewState> g_ocio; ///< null: ACES 2'ye düş
+std::atomic<uint64_t> g_generation{1};
+std::atomic<bool> g_viewSet{false}; ///< setOcioView hiç çağrılmadıysa ilk kullanımda varsayılan kurulur
+
+std::shared_ptr<const ViewState> stateFor(ToneMapOperator op) {
+    if (op == ToneMapOperator::Ocio) {
+        if (!g_viewSet.load(std::memory_order_acquire)) setOcioView(OcioView{});
+        thread_local uint64_t gen = 0;
+        thread_local std::shared_ptr<const ViewState> cached;
+        const uint64_t now = g_generation.load(std::memory_order_acquire);
+        if (gen != now) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            cached = g_ocio;
+            gen = now;
+        }
+        if (cached) return cached;
+    }
+    return aces2State();
+}
+
+} // namespace
+
+bool colorManagementAvailable() {
+#ifdef PHOTON_HAS_OCIO
+    return true;
+#else
+    return false;
+#endif
+}
+
+const char* builtinOcioConfig() { return kBuiltinConfig; }
+
+bool setOcioView(const OcioView& view, std::string* error) {
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_viewSet.load(std::memory_order_relaxed) && view == g_view) {
+            if (error) *error = g_error;
+            return g_error.empty();
+        }
+    }
+    std::string err;
+    std::shared_ptr<const ViewState> st;
+#ifdef PHOTON_HAS_OCIO
+    std::string source;
+    if (OCIO::ConstConfigRcPtr cfg = openConfig(view.config, source, err)) {
+        const std::string src = workingSpaceIn(cfg);
+        if (src.empty()) err = "OCIO yapılandırmasında doğrusal Rec.709 (motorun çalışma uzayı) bulunamadı: " + source;
+        else st = buildView(cfg, src, view.display, view.view, view.look, err);
+    }
+#else
+    err = "Bu derlemede OpenColorIO yok";
+#endif
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_view = view;
+        g_error = err;
+        g_ocio = st;
+        g_viewSet.store(true, std::memory_order_release);
+        g_generation.fetch_add(1, std::memory_order_acq_rel);
+    }
+    if (error) *error = err;
+    return err.empty();
+}
+
+OcioView ocioView() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_view;
+}
+
+std::string ocioViewError() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_error;
+}
+
+uint64_t ocioViewGeneration() { return g_generation.load(std::memory_order_acquire); }
+
+OcioConfigInfo inspectOcioConfig(const std::string& config) {
+    OcioConfigInfo info;
+#ifdef PHOTON_HAS_OCIO
+    OCIO::ConstConfigRcPtr cfg = openConfig(config, info.source, info.error);
+    if (!cfg) return info;
+    info.description = cfg->getDescription() ? cfg->getDescription() : "";
+    info.defaultDisplay = cfg->getDefaultDisplay();
+    for (int i = 0; i < cfg->getNumDisplays(); ++i) {
+        const char* d = cfg->getDisplay(i);
+        info.displays.emplace_back(d);
+        std::vector<std::string> views;
+        for (int v = 0; v < cfg->getNumViews(d); ++v) views.emplace_back(cfg->getView(d, v));
+        info.views.push_back(std::move(views));
+    }
+    for (int i = 0; i < cfg->getNumLooks(); ++i) info.looks.emplace_back(cfg->getLookNameByIndex(i));
+#else
+    info.source = config;
+    info.error = "Bu derlemede OpenColorIO yok";
+#endif
+    return info;
+}
+
+namespace color_detail {
+
+Color3f displayViewFast(ToneMapOperator op, const Color3f& exposed) {
+    const std::shared_ptr<const ViewState> st = stateFor(op);
+    if (!st->lut.data.empty()) return st->lut.sample(exposed).clamp(0.0f, 1.0f);
+    return toneMap(exposed, ToneMapOperator::ACES, 0.0f);
+}
+
+void displayViewExact(ToneMapOperator op, float* rgb, size_t count) {
+    stateFor(op)->exact(rgb, count);
+    for (size_t i = 0; i < count * 3; ++i) rgb[i] = std::isfinite(rgb[i]) ? std::clamp(rgb[i], 0.0f, 1.0f) : 0.0f;
+}
+
+} // namespace color_detail
+
+ColorSpaceKind classifyColorSpace(const std::string& name) {
+#ifdef PHOTON_HAS_OCIO
+    if (name.empty()) return ColorSpaceKind::Unknown;
+    const OCIO::ConstConfigRcPtr cfg = builtinConfig();
+    if (!cfg) return ColorSpaceKind::Unknown;
+    const OCIO::ConstColorSpaceRcPtr cs = cfg->getColorSpace(name.c_str());
+    if (!cs) return ColorSpaceKind::Unknown;
+    if (cs->isData()) return ColorSpaceKind::Data;
+    const std::string canonical = cs->getName();
+    if (canonical == kWorking) return ColorSpaceKind::LinearRec709;
+    if (canonical == "sRGB Encoded Rec.709 (sRGB)") return ColorSpaceKind::SrgbRec709;
+    return ColorSpaceKind::Other;
+#else
+    (void)name;
+    return ColorSpaceKind::Unknown;
+#endif
+}
+
+#ifdef PHOTON_HAS_OCIO
+namespace {
+class OcioConverter final : public ColorConverter {
+public:
+    OcioConverter(OCIO::ConstCPUProcessorRcPtr cpu, std::string name) : m_cpu(std::move(cpu)), m_name(std::move(name)) {}
+    void apply(float* rgb, size_t count) const override {
+        if (count == 0) return;
+        OCIO::PackedImageDesc img(rgb, static_cast<long>(count), 1, 3);
+        m_cpu->apply(img);
+    }
+    const std::string& name() const override { return m_name; }
+
+private:
+    OCIO::ConstCPUProcessorRcPtr m_cpu;
+    std::string m_name;
+};
+} // namespace
+#endif
+
+std::shared_ptr<const ColorConverter> colorSpaceToWorking(const std::string& name) {
+#ifdef PHOTON_HAS_OCIO
+    if (classifyColorSpace(name) != ColorSpaceKind::Other) return nullptr;
+    static std::mutex mutex;
+    static std::unordered_map<std::string, std::shared_ptr<const ColorConverter>> cache;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (auto it = cache.find(name); it != cache.end()) return it->second;
+    std::shared_ptr<const ColorConverter> conv;
+    try {
+        const OCIO::ConstConfigRcPtr cfg = builtinConfig();
+        const std::string canonical = cfg->getColorSpace(name.c_str())->getName();
+        OCIO::ConstCPUProcessorRcPtr cpu =
+            cfg->getProcessor(canonical.c_str(), kWorking)->getOptimizedCPUProcessor(OCIO::OPTIMIZATION_DEFAULT);
+        conv = std::make_shared<OcioConverter>(std::move(cpu), canonical);
+    } catch (const OCIO::Exception&) {
+        conv = nullptr;
+    }
+    cache.emplace(name, conv);
+    return conv;
+#else
+    (void)name;
+    return nullptr;
+#endif
+}
+
+} // namespace photon

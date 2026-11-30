@@ -80,11 +80,14 @@ struct alignas(16) GpuMaterial {
     Vec4 coat_cr_ci_sheen;///< x=clearcoat, y=clearcoatRoughness, z=coatIor, w=sheen
     Vec4 coatTint_opacity;///< rgb=coatTint, w=opacity
     Vec4 sheenCol_type;   ///< rgb=sheenColor, w=uintBitsToFloat(type: 0=Disney,1=Lambert,2=Glass,3=Mirror)
-    Vec4 emit_flags;      ///< rgb=emission, w=uintBitsToFloat(flags: 0:thinWalled,1:boxMap,2:transmitsShadow,3:oneSidedEmission)
+    Vec4 emit_flags;      ///< rgb=emission, w=uintBitsToFloat(flags: 0:thinWalled,1:boxMap,2:transmitsShadow,
+                          ///<   3:oneSidedEmission, 4:customSheenColor)
     Vec4 tex0;            ///< intBitsToFloat: x=albedo, y=rough, z=metal, w=normal (-1=yok)
     Vec4 tex1;            ///< x=intBitsToFloat(opacity), y=texScale, z=sheenTint, w=anisotropic
+    Vec4 edge_diffRough;  ///< rgb=metal kenar tonu (F82), w=difüz pürüzlülük (EON)
+    Vec4 sheenR_dTrans;   ///< x=sheen pürüzlülüğü (Charlie), y=difüz geçirgenlik, zw=ayrılmış
 };
-static_assert(sizeof(GpuMaterial) == 8 * 16, "GpuMaterial layout");
+static_assert(sizeof(GpuMaterial) == 10 * 16, "GpuMaterial layout");
 
 /// binding = 4 (SSBO): Işık kaynağı. Tür (pos_type.w & 0xFF) ve alanların anlamı:
 ///   0 dikdörtgen: pos = köşe, u/v kenarlar, u.w alan, v.w 1 = tek yüzlü, norm = normal

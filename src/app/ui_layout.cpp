@@ -88,6 +88,7 @@ void Application::drawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_BOX "  Model içe aktar…", "Ctrl+O")) openModelDialog();
         if (ImGui::MenuItem(ICON_GLOBE "  HDRI ortam aç…")) openHdrDialog();
+        if (materialFileImportAvailable() && ImGui::MenuItem(ICON_FOLDER_OPEN "  MaterialX malzemesi aç…")) openMaterialXDialog();
         if (ImGui::BeginMenu(ICON_FOLDER_OPEN "  Son kullanılanlar", !m_s.recentFiles.empty())) {
             std::string pick;
             for (const auto& r : m_s.recentFiles) {

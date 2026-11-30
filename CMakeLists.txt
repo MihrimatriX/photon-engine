@@ -78,6 +78,12 @@ if(MSVC)
     # /bigobj: googletest ve nlohmann/json yoğun test dosyaları COFF bölüm sınırını (65k) aşar.
     add_compile_options(/MP /bigobj)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
+    # Testler derlenirken nesnelere hata ayıklama bilgisi gömülür (/Z7, kod üretimi değişmez): CI'da
+    # bir test çökerse photon_tests yığını işlev adı ve satırla basar (tests/test_crash_report.cpp).
+    # Yalnız /DEBUG ile bağlanan photon_tests bu bilgiyi kullanır; paketlenen exe'ler etkilenmez.
+    if(PHOTON_BUILD_TESTS)
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/Z7>)
+    endif()
 endif()
 
 # Linked PRIVATE by every photon_* target.
@@ -145,14 +151,109 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(stb tinyobjloader tinyexr)
 
-# cgltf – single-header glTF 2.0 loader
+# cgltf – single-header glTF 2.0 loader (1.15: KHR_materials_anisotropy / dispersion /
+# diffuse_transmission, EXT_texture_webp ayrıştırma)
 FetchContent_Declare(
     cgltf
     GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
-    GIT_TAG        v1.13
+    GIT_TAG        v1.15
     SOURCE_SUBDIR  photon-headers-only
 )
 FetchContent_MakeAvailable(cgltf)
+
+# meshoptimizer (MIT) – yalnız çözücüler: EXT_meshopt_compression (gltfpack, glTF-Transform).
+# Kütüphanenin kendi CMake'i yerine üç kaynak dosyası derlenir.
+FetchContent_Declare(
+    meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG        v1.3
+    SOURCE_SUBDIR  photon-headers-only
+)
+FetchContent_MakeAvailable(meshoptimizer)
+add_library(photon_meshopt STATIC
+    "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp"
+    "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp"
+    "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp")
+target_include_directories(photon_meshopt SYSTEM PUBLIC "${meshoptimizer_SOURCE_DIR}/src")
+set_target_properties(photon_meshopt PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Draco (Google, Apache-2.0): KHR_draco_mesh_compression ile sıkıştırılmış glTF geometrisi.
+# Önce kurulu paket (vcpkg "draco"), yoksa sabit sürüm kaynaktan statik derlenir: yalnız glTF bit
+# akışının özellikleri (DRACO_GLTF_BITSTREAM), araçlar, testler ve kurulum kapalı.
+option(PHOTON_ENABLE_DRACO "Draco-compressed glTF (KHR_draco_mesh_compression)" ON)
+set(PHOTON_DRACO_FOUND FALSE)
+if(PHOTON_ENABLE_DRACO)
+    find_package(draco CONFIG QUIET)
+    if(draco_FOUND AND TARGET draco::draco)
+        set(PHOTON_DRACO_FOUND TRUE)
+        message(STATUS "Draco: found ${draco_VERSION}")
+    else()
+        set(DRACO_GLTF_BITSTREAM ON CACHE BOOL "" FORCE)
+        set(DRACO_BUILD_EXECUTABLES OFF CACHE BOOL "" FORCE)
+        set(DRACO_TESTS OFF CACHE BOOL "" FORCE)
+        set(DRACO_INSTALL OFF CACHE BOOL "" FORCE)
+        set(DRACO_JS_GLUE OFF CACHE BOOL "" FORCE)
+        # Draco BUILD_SHARED_LIBS açıkken ayrıca paylaşılan kitaplık kurar; motor statik bağlar.
+        # PIC: diğer gömülü kitaplıklar gibi (ileride paylaşılan eklentiye de bağlanabilsin).
+        set(_photon_shared_libs "${BUILD_SHARED_LIBS}")
+        set(_photon_pic "${CMAKE_POSITION_INDEPENDENT_CODE}")
+        set(BUILD_SHARED_LIBS OFF)
+        set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+        FetchContent_Declare(draco
+            GIT_REPOSITORY https://github.com/google/draco.git
+            GIT_TAG        1.5.9
+            GIT_SHALLOW    TRUE
+            SYSTEM)
+        FetchContent_MakeAvailable(draco)
+        set(BUILD_SHARED_LIBS "${_photon_shared_libs}")
+        set(CMAKE_POSITION_INDEPENDENT_CODE "${_photon_pic}")
+        if(TARGET draco::draco)
+            set(PHOTON_DRACO_FOUND TRUE)
+            message(STATUS "Draco: building 1.5.9 (glTF bitstream only)")
+        endif()
+    endif()
+endif()
+
+# libwebp (Google, BSD-3): WebP dokular (EXT_texture_webp, glTF-Transform/gltfpack çıktıları, web
+# dokuları). Yalnız çözücü kitaplık (webpdecoder) bağlanır; araçlar ve kodlayıcı derlenmez.
+option(PHOTON_ENABLE_WEBP "WebP texture decoding (libwebp)" ON)
+set(PHOTON_WEBP_FOUND FALSE)
+if(PHOTON_ENABLE_WEBP)
+    foreach(_webp_opt ANIM_UTILS CWEBP DWEBP GIF2WEBP IMG2WEBP VWEBP WEBPINFO LIBWEBPMUX WEBPMUX EXTRAS)
+        set(WEBP_BUILD_${_webp_opt} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    set(_photon_shared_libs "${BUILD_SHARED_LIBS}")
+    set(_photon_pic "${CMAKE_POSITION_INDEPENDENT_CODE}")
+    set(BUILD_SHARED_LIBS OFF)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    FetchContent_Declare(libwebp
+        GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+        GIT_TAG        v1.6.0
+        GIT_SHALLOW    TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(libwebp)
+    set(BUILD_SHARED_LIBS "${_photon_shared_libs}")
+    set(CMAKE_POSITION_INDEPENDENT_CODE "${_photon_pic}")
+    if(TARGET webpdecoder)
+        # Kodlayıcı, sharpyuv ve demux hedefleri yine tanımlanır; varsayılan derlemeye girmesinler.
+        set_property(DIRECTORY "${libwebp_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL ON)
+        # libwebp 1.6.0 + MSVC: CMake derlemesi HAVE_CONFIG_H tanımlar ve cpu.h o durumda WEBP_MSC_*
+        # makrolarını vermez. MSVC __SSE2__/__SSE4_1__ tanımlamadığından SSE2/SSE4.1 çekirdekleri boş
+        # taslak kalır, /arch:AVX2'nin __AVX2__'si ise AVX2 çekirdeklerini açar. AVX2 çekirdekleri satır
+        # sonundaki (8'den az) pikselleri SSE2 başlatmasının doldurduğu işaretçilerle işler: NULL çağrı,
+        # her WebP çözümünde erişim ihlali. Upstream dc2a7e4 (2026-11-12) korumayı kaldırdı; o düzeltmeyi
+        # içeren sürüme geçilene dek makrolar burada verilir (SSE4.1/AVX2 yine çalışma anında denetlenir).
+        if(MSVC)
+            foreach(_webp_obj webpdecode webpdspdecode webputilsdecode)
+                if(TARGET ${_webp_obj})
+                    target_compile_definitions(${_webp_obj} PRIVATE WEBP_MSC_SSE2 WEBP_MSC_SSE41 WEBP_MSC_AVX2)
+                endif()
+            endforeach()
+        endif()
+        set(PHOTON_WEBP_FOUND TRUE)
+        message(STATUS "WebP: building libwebp 1.6.0 (decoder only)")
+    endif()
+endif()
 
 # ufbx – FBX (ikili/ASCII) yükleyici, MIT ya da kamu malı (tek .c + .h). Deponun tamamı
 # (~78 MB test verisi) yerine yalnız iki dosya, sabit sürüm ve SHA-256 ile indirilir.
@@ -229,14 +330,29 @@ endif()
 # paylaşılan kitaplık usd_ms). oneTBB (Apache-2.0, OIDN'ninkiyle aynı 2023.1) third_party/tbb'de.
 option(PHOTON_ENABLE_USD "OpenUSD (.usd, .usda, .usdc, .usdz) import when found" ON)
 set(PHOTON_USD_FOUND FALSE)
+set(PHOTON_MATERIALX_FOUND FALSE)
 set(PHOTON_USD_DIR "")
 if(PHOTON_ENABLE_USD)
     list(APPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/third_party/tbb" "${CMAKE_SOURCE_DIR}/third_party/usd")
+    # USD MaterialX desteğiyle derlendiyse pxrConfig MaterialX'i arar; klasör taşınmış olabilir.
+    if(NOT DEFINED MaterialX_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/materialx/lib/cmake/MaterialX")
+        set(MaterialX_DIR "${CMAKE_SOURCE_DIR}/third_party/materialx/lib/cmake/MaterialX")
+    endif()
     find_package(pxr CONFIG QUIET)
     if(pxr_FOUND AND TARGET usd_m)
         set(PHOTON_USD_FOUND TRUE)
         set(PHOTON_USD_DIR "${PXR_CMAKE_DIR}")
         message(STATUS "OpenUSD: found 0.${PXR_MINOR_VERSION}.${PXR_PATCH_VERSION} (${PHOTON_USD_DIR})")
+        # MaterialX (Apache-2.0): .mtlx dosyaları ve düğüm grafikleri. USD'nin usdMtlx eklentisi
+        # .mtlx'i UsdShade'e çevirir; standart kütüphanenin alt grafikleri (place2d, colorcorrect, ...)
+        # io/mtlx_library.cpp'de MaterialXCore/Format ile okunur. Kütüphane statik ve USD'nin
+        # kendi kopyası usd_ms'in dışına sembol vermez, çakışma olmaz.
+        if(TARGET MaterialXCore AND TARGET MaterialXFormat)
+            set(PHOTON_MATERIALX_FOUND TRUE)
+            message(STATUS "MaterialX: found ${MaterialX_VERSION} (${MaterialX_DIR})")
+        else()
+            message(STATUS "MaterialX: not found — USD built without MaterialX (node graphs fall back to defaults)")
+        endif()
     else()
         message(STATUS "OpenUSD: not found — run scripts/build_usd.ps1 / build_usd.sh (USD import off)")
     endif()
@@ -261,6 +377,34 @@ function(photon_copy_usd_runtime target)
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_tbb_redist}/tbb12.dll" $<TARGET_FILE_DIR:${target}>
                 COMMENT "Copying oneTBB for ${target}")
         endif()
+    endif()
+endfunction()
+
+# OpenColorIO (ASWF, BSD-3): renk yönetimi. ACES 2.0 görünüm dönüşümü (yerleşik ACES 2.1 yapılandırması
+# kitaplığın içinde), stüdyo yapılandırmalarından ekran/görünüm/look ve doku renk uzayları
+# (acescg, Display P3, AdobeRGB, ...). Paylaşılan kitaplık; kendi bağımlılıkları (yaml-cpp, expat,
+# pystring, Imath, minizip-ng, zlib) içine gömülü. scripts/build_ocio.ps1 / build_ocio.sh → third_party/ocio.
+option(PHOTON_ENABLE_OCIO "OpenColorIO color management (ACES 2) when found" ON)
+set(PHOTON_OCIO_FOUND FALSE)
+if(PHOTON_ENABLE_OCIO)
+    if(NOT DEFINED OpenColorIO_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/ocio/lib/cmake/OpenColorIO")
+        set(OpenColorIO_DIR "${CMAKE_SOURCE_DIR}/third_party/ocio/lib/cmake/OpenColorIO")
+    endif()
+    find_package(OpenColorIO 2.6 CONFIG QUIET)
+    if(OpenColorIO_FOUND AND TARGET OpenColorIO::OpenColorIO)
+        set(PHOTON_OCIO_FOUND TRUE)
+        message(STATUS "OpenColorIO: found ${OpenColorIO_VERSION} (${OpenColorIO_DIR})")
+    else()
+        message(STATUS "OpenColorIO: not found — run scripts/build_ocio.ps1 / build_ocio.sh (ACES 2 falls back to ACES 1 curve)")
+    endif()
+endif()
+
+# OCIO çalışma zamanı (Windows: DLL exe'nin yanına; Linux'ta rpath yeter).
+function(photon_copy_ocio_runtime target)
+    if(PHOTON_OCIO_FOUND AND WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenColorIO::OpenColorIO> $<TARGET_FILE_DIR:${target}>
+            COMMENT "Copying OpenColorIO runtime for ${target}")
     endif()
 endfunction()
 
@@ -388,6 +532,7 @@ if(PHOTON_BUILD_CLI)
     add_executable(photon_render src/main.cpp)
     target_link_libraries(photon_render PRIVATE photon_scene photon_engine photon_build_flags)
     photon_copy_usd_runtime(photon_render)
+    photon_copy_ocio_runtime(photon_render)
     photon_copy_oidn_dlls(photon_render)
 endif()
 

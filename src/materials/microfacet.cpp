@@ -160,4 +160,16 @@ float charlieSheenAlbedo(float cosTheta, float roughness) {
     return std::max(lookup2D(sheenTable().e, cosTheta, roughness), 0.0f);
 }
 
+std::vector<float> microfacetEnergyTables() {
+    static_assert(MICROFACET_LUT_N == kN, "GPU tablo düzeni CPU düğüm sayısıyla aynı olmalı");
+    const GgxTables& g = ggxTables();
+    const SheenTable& sh = sheenTable();
+    std::vector<float> out;
+    out.reserve(4 * kN * kN + 3 * kN);
+    for (const Table2D* t : {&g.e, &g.ea, &g.eb}) out.insert(out.end(), t->begin(), t->end());
+    for (const Table1D* t : {&g.avg0, &g.avg1, &g.avg2}) out.insert(out.end(), t->begin(), t->end());
+    out.insert(out.end(), sh.e.begin(), sh.e.end());
+    return out;
+}
+
 } // namespace photon

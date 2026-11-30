@@ -277,7 +277,7 @@ void Application::scanFolderAssets() {
         if (isSupportedModelFile(pathToUtf8(e.path()))) m_s.models.push_back(pathToUtf8(e.path()));
     std::sort(m_s.models.begin(), m_s.models.end());
     for (const auto& e : fs::directory_iterator(pathFromUtf8(m_s.assetsRoot) / "textures", ec))
-        if (hasExt(e.path(), {".png", ".jpg", ".jpeg", ".tga", ".bmp"}))
+        if (hasExt(e.path(), {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}))
             m_s.textures.push_back(pathToUtf8(e.path()));
 }
 
@@ -311,8 +311,9 @@ void Application::onDrop(const std::vector<std::string>& paths) {
     for (const auto& p : paths) m_pendingDrops.push_back(p);
 }
 
-// Dışarıdan bırakılan dosyalar türüne göre yönlendirilir: model → içe aktar,
-// HDR/EXR → ortam, .photon → proje, resim → seçili malzemenin taban rengi dokusu.
+// Dışarıdan bırakılan dosyalar türüne göre yönlendirilir: model → içe aktar, .mtlx → malzeme
+// kütüphanesi (+ seçili parça), HDR/EXR → ortam, .photon → proje, resim → seçili malzemenin taban
+// rengi dokusu.
 void Application::processDrops() {
     if (m_pendingDrops.empty()) return;
     std::vector<std::string> drops;
@@ -335,6 +336,8 @@ void Application::processDrops() {
         const fs::path fp = pathFromUtf8(p);
         if (isSupportedModelFile(p)) {
             continue;
+        } else if (isSupportedMaterialFile(p)) {
+            importMaterialXFile(p);
         } else if (hasExt(fp, {".hdr", ".exr"})) {
             EnvAsset a;
             a.id = pathToUtf8(fp.stem());
@@ -347,7 +350,7 @@ void Application::processDrops() {
             applyEnvironment(a);
         } else if (hasExt(fp, {".photon", ".photonpack"})) {
             confirmDiscard([this, p] { openProject(p); });
-        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp"})) {
+        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})) {
             if (std::find(m_s.textures.begin(), m_s.textures.end(), p) == m_s.textures.end()) m_s.textures.push_back(p);
             SceneNode* n = selectedNode();
             auto d = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
@@ -488,6 +491,7 @@ void Application::frame(float dt) {
 
     // Kamera ve ekran ayarlarını render thread'ine ilet (değişmediyse etkisiz).
     m_s.viewport.setCamera(cameraParams(), true);
+    if (m_s.settings.tmo == ToneMapOperator::Ocio) setOcioView(m_s.settings.ocio); // değişmediyse etkisiz
     m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.exposure);
     m_s.viewport.setImager(m_s.imager);
     m_s.viewport.setSettings(m_s.settings);
@@ -646,6 +650,7 @@ int Application::run() {
         m_s.compositionGuide = 3;
     }
     else if (ui == "image") m_s.rightTab = 5;
+    else if (ui == "ocio") { m_s.rightTab = 5; m_s.settings.tmo = ToneMapOperator::Ocio; } // OCIO görünüm paneli
     else if (ui.rfind("import:", 0) == 0) {
         // İçe aktarma penceresi, bir modelin viewport'a bırakılmış hâli (imleç ortada).
         const Vec3f dropPoint(0.6f, 0.0f, 0.4f);

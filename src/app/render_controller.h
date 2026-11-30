@@ -169,6 +169,7 @@ private:
     std::string m_deviceId = "auto";
     ToneMapOperator m_tmo = ToneMapOperator::PBRNeutral;
     float m_exposure = 0.0f;
+    uint64_t m_ocioGeneration = 0;
     ImagerSettings m_imager;
     Clock::time_point m_lastInteraction{};
 

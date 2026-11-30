@@ -25,6 +25,7 @@
 #include "scene/primitives.h"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -500,5 +501,83 @@ TEST(VulkanV2, ShapeLightsAndOneSidedMatchCpu) {
         rs.gpuMode = GpuMode::RayQuery;
         Image imgRt = renderOn(*gpu, cam, rs);
         verifyParity(imgRt, imgCpu, 0.06, 0.08);
+    }
+}
+
+// Disney/OpenPBR lobları: GPU'daki GLSL BSDF, CPU DisneyMaterial ile aynı model (EON difüz, F82, çoklu
+// saçılma, Kulla–Conty katmanları, Charlie sheen, specular ağırlığı). Ortam + alan ışığı altında kareyi
+// dolduran küre, her yapılandırma ayrı. Eski GLSL modelde fark %27'ye (pürüzlü metal) çıkıyordu; şimdi
+// 1024 örnekte her durumda %0,5'in altında, 128 örnekteki sapma gürültüdür.
+TEST(VulkanV2, DisneyLobesMatchCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+
+    struct Case {
+        const char* name;
+        std::function<void(DisneyMaterial&)> setup;
+        double maxRelMse = 0.012;
+    };
+    const std::vector<Case> cases = {
+        {"plastic", [](DisneyMaterial&) {}},
+        {"specular0", [](DisneyMaterial& m) { m.setSpecular(0.0f); }},
+        {"specular025", [](DisneyMaterial& m) { m.setSpecular(0.25f); }},
+        {"specular1", [](DisneyMaterial& m) { m.setSpecular(1.0f); }},
+        {"ior2", [](DisneyMaterial& m) { m.setIor(2.0f); }},
+        {"glossy", [](DisneyMaterial& m) { m.setRoughness(0.15f); }},
+        {"metal", [](DisneyMaterial& m) { m.setMetallic(1.0f); m.setRoughness(0.35f); }},
+        {"roughMetal", [](DisneyMaterial& m) { m.setMetallic(1.0f); m.setRoughness(0.8f); }},
+        {"edgeTint", [](DisneyMaterial& m) { m.setMetallic(1.0f); m.setRoughness(0.3f); m.setEdgeTint(Color3f(0.2f, 0.9f, 0.4f)); }},
+        {"eon", [](DisneyMaterial& m) { m.setDiffuseRoughness(1.0f); }},
+        {"sheen", [](DisneyMaterial& m) { m.setSheen(1.0f); m.setSheenRoughness(0.4f); }},
+        {"coat", [](DisneyMaterial& m) { m.setClearCoat(1.0f); m.setClearCoatRoughness(0.1f); }},
+        {"glass", [](DisneyMaterial& m) { m.setSpecularTransmission(1.0f); m.setRoughness(0.2f); }, 0.05},
+        {"diffuseTransmission", [](DisneyMaterial& m) { m.setDiffuseTransmission(0.6f); }},
+        {"layered", [](DisneyMaterial& m) {
+             m.setMetallic(0.5f); m.setRoughness(0.4f); m.setSpecular(0.3f); m.setSheen(0.5f);
+             m.setSheenColor(Color3f(0.3f, 0.6f, 1.0f)); m.setClearCoat(0.7f); m.setClearCoatRoughness(0.25f);
+             m.setCoatTint(Color3f(1.0f, 0.85f, 0.7f)); m.setDiffuseRoughness(0.5f);
+         }},
+    };
+
+    PerspectiveCamera cam(Vec3f(0.0f, 0.0f, 3.2f), Vec3f(0.0f, 0.0f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 30.0f, 1.0f);
+    RenderSettings rs;
+    rs.width = 24;
+    rs.height = 24;
+    rs.samplesPerPixel = 128;
+    rs.maxBounces = 8;
+    rs.denoiseEnabled = false;
+    rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
+
+    std::string err;
+    auto gpu = createDevice("vulkan:0", &err);
+    ASSERT_NE(gpu, nullptr) << err;
+    auto cpu = createDevice("cpu");
+    ASSERT_NE(cpu, nullptr);
+
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        auto scene = std::make_shared<Scene>();
+        auto mat = std::make_shared<DisneyMaterial>(Color3f(0.75f, 0.35f, 0.2f), 0.0f, 0.5f, 0.5f);
+        c.setup(*mat);
+        scene->retainMaterial(mat);
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f), 1.0f, mat.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-2.5f, 2.0f, 1.0f), Vec3f(1.0f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.0f), Color3f(8.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.5f));
+        scene->buildAccelerator();
+
+        cpu->setScene(scene);
+        Image imgCpu = renderOn(*cpu, cam, rs);
+        gpu->setScene(scene);
+        rs.gpuMode = GpuMode::Megakernel;
+        Image imgGpu = renderOn(*gpu, cam, rs);
+        double sumA = 0, sumB = 0, sq = 0, sr = 0;
+        for (int y = 0; y < imgCpu.height(); ++y)
+            for (int x = 0; x < imgCpu.width(); ++x)
+                for (int k = 0; k < 3; ++k) {
+                    const double a = imgGpu.getPixel(x, y)[k], b = imgCpu.getPixel(x, y)[k];
+                    sumA += a; sumB += b; sq += (a - b) * (a - b); sr += b * b;
+                }
+        EXPECT_NEAR(sumA / sumB, 1.0, 0.02);
+        EXPECT_LT(sq / sr, c.maxRelMse);
     }
 }

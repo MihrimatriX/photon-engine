@@ -21,6 +21,7 @@
 #include "materials/dielectric.h"
 #include "materials/disney.h"
 #include "materials/lambertian.h"
+#include "materials/microfacet.h"
 #include "materials/mirror.h"
 
 // Depoda izlenen önceden derlenmiş SPIR-V başlıkları (sıfır Vulkan SDK bağımlılığı).
@@ -495,6 +496,7 @@ VulkanDevice::~VulkanDevice() {
     freeBuf(m_envPixBuf);
     freeBuf(m_linkBuf);
     freeBuf(m_motionBuf);
+    freeBuf(m_bsdfLutBuf);
     freeBuf(m_outBeautyBuf);
     freeBuf(m_outAovBuf);
     freeBuf(m_outPassBuf);
@@ -648,6 +650,9 @@ bool VulkanDevice::init(std::string* error) {
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_envPixBuf);
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_linkBuf);
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_motionBuf);
+    // Disney/OpenPBR katman enerjisi, çoklu saçılma ve sheen tabloları: CPU ile birebir aynı sayılar.
+    const std::vector<float> lut = microfacetEnergyTables();
+    uploadBuffer(lut.data(), lut.size() * sizeof(float), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_bsdfLutBuf);
     return true;
 }
 
@@ -769,6 +774,7 @@ bool VulkanDevice::createPipelines(std::string* error) {
         if (withWf) {
             for (uint32_t i = 14; i <= 19; ++i) addB(i, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         }
+        addB(20, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         vk::VkDescriptorSetLayoutCreateInfo ci{};
         ci.bindingCount = static_cast<uint32_t>(b.size());
         ci.pBindings = b.data();
@@ -1730,12 +1736,15 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         gm.emit_flags = gpu::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
         gm.tex0 = gpu::Vec4{i32ToF32(-1), i32ToF32(-1), i32ToF32(-1), i32ToF32(-1)};
         gm.tex1 = gpu::Vec4{i32ToF32(-1), 1.0f, 0.0f, 0.0f};
+        gm.edge_diffRough = gpu::Vec4{1.0f, 1.0f, 1.0f, 0.0f};
+        gm.sheenR_dTrans = gpu::Vec4{0.3f, 0.0f, 0.0f, 0.0f};
 
         if (const auto* d = dynamic_cast<const DisneyMaterial*>(mat)) {
             const Color3f emit = d->emitted(dummySi);
             uint32_t mf = 0u;
             if (d->textureMapping() == DisneyMaterial::TextureMapping::Box) mf |= 2u;
             if (d->transmitsShadows()) mf |= 4u;
+            if (d->hasCustomSheenColor()) mf |= 16u;
             gm.base_metallic = makeC4(d->baseColor(), d->metallic());
             gm.rough_spec_ior_t = gpu::Vec4{d->roughness(), d->specular(), d->ior(), d->specularTransmission()};
             gm.coat_cr_ci_sheen = gpu::Vec4{d->clearCoat(), d->clearCoatRoughness(), d->coatIor(), d->sheen()};
@@ -1750,6 +1759,8 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
                 i32ToF32(packTex(d->normalImage(), false)),
             };
             gm.tex1 = gpu::Vec4{i32ToF32(packTex(d->opacityImage(), false)), d->textureScale(), 0.0f, d->anisotropy()};
+            gm.edge_diffRough = makeC4(d->edgeTint(), d->diffuseRoughness());
+            gm.sheenR_dTrans = gpu::Vec4{d->sheenRoughness(), d->diffuseTransmission(), 0.0f, 0.0f};
         } else if (const auto* l = dynamic_cast<const Lambertian*>(mat)) {
             const Color3f emit = l->emitted(dummySi);
             gm.base_metallic = makeC4(l->albedo(), 0.0f);
@@ -1960,9 +1971,9 @@ bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, bool wantPas
 void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
     auto writeSet = [&](vk::VkDescriptorSet ds, bool withAs, bool withWf) {
         if (!ds) return;
-        std::array<vk::VkDescriptorBufferInfo, 20> bi{};
+        std::array<vk::VkDescriptorBufferInfo, 21> bi{};
         std::vector<vk::VkWriteDescriptorSet> writes;
-        writes.reserve(20);
+        writes.reserve(21);
         auto addBuf = [&](uint32_t b, vk::VkDescriptorType t, const GpuBuffer& gb) {
             bi[b] = vk::VkDescriptorBufferInfo{gb.buf, 0, vk::VK_WHOLE_SIZE};
             vk::VkWriteDescriptorSet w{};
@@ -1986,6 +1997,7 @@ void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
         addBuf(10, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_linkBuf);
         addBuf(11, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_motionBuf);
         addBuf(12, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_outPassBuf);
+        addBuf(20, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_bsdfLutBuf);
 
         vk::VkWriteDescriptorSetAccelerationStructureKHR asWrite{};
         if (withAs && m_tlas != vk::VK_NULL_HANDLE) {

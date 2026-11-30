@@ -9,7 +9,10 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | stb (stb_image, stb_image_write) | `2c980bb5…` | MIT ya da Unlicense | FetchContent, başlık (`photon_core`) |
 | tinyobjloader | `v2.0.0rc13` | MIT (earcut: ISC) | FetchContent, başlık (`photon_io`) |
 | tinyexr | `v1.0.8` | BSD-3-Clause (miniz derlenmez; stb zlib kullanılır) | FetchContent, başlık (`photon_core`) |
-| cgltf | `v1.13` | MIT | FetchContent, başlık (`photon_io`) |
+| cgltf | `v1.15` | MIT | FetchContent, başlık (`photon_io`) |
+| meshoptimizer | `v1.3`; yalnız çözücü kaynakları (`vertexcodec`, `indexcodec`, `vertexfilter`), kitaplığın kendi CMake'i kullanılmaz | MIT | statik (`photon_meshopt` → `photon_io`); testler aynı dosyalardaki kodlayıcıyı da çağırır |
+| Draco (Google) | `1.5.9`; yalnız glTF bit akışı (`DRACO_GLTF_BITSTREAM`), araçlar, testler, kurulum kapalı; önce kurulu paket (`draco::draco`) aranır | Apache-2.0 | statik (`photon_io`), `PHOTON_ENABLE_DRACO`; testler kodlayıcıyı da kullanır |
+| libwebp (Google) | `v1.6.0`; yalnız çözücü kitaplık (`webpdecoder`), araçlar ve kodlayıcı derlenmez | BSD-3-Clause + patent izni (`PATENTS`) | statik (`photon_core`), `PHOTON_ENABLE_WEBP`; MSVC'de `WEBP_MSC_*` makroları verilir (upstream dc2a7e4'ün karşılığı, CMakeLists.txt); `COPYING` ve `PATENTS` → paket `lisanslar/` |
 | nlohmann/json | vcpkg 3.12.0 (yedek: 3.11.3) | MIT | başlık (`photon_scene`, uygulama) |
 | googletest | `v1.14.0` | BSD-3-Clause | statik, yalnız testler |
 | glfw3 | vcpkg 3.5.1 (yedek: 3.4) | Zlib | dinamik (`glfw3.dll`) |
@@ -22,6 +25,8 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | Intel Open Image Denoise | 2.5.1, resmi Windows paketi (`scripts/fetch_deps.ps1` → `third_party/oidn`) | Apache-2.0 (oneTBB: Apache-2.0) | dinamik (`OpenImageDenoise*.dll`, `tbb12.dll`) |
 | OpenUSD (Pixar) | `v26.11.1`, kaynaktan (`scripts/build_usd.ps1` / `build_usd.sh` → `third_party/usd`); monolitik, Python, Hydra, araçlar kapalı | Tomorrow Open Source Technology License 1.0 (Apache-2.0 tabanlı, ticari kullanım serbest; Pixar adı/markası kullanılmaz). Gömülü: double-conversion (BSD-3), pegtl (MIT), Ryu (Apache-2.0 / Boost) | dinamik (`usd_ms.dll` + `usd/`, `plugin/usd/` eklenti tanımları), `PHOTON_ENABLE_USD` |
 | oneTBB | `2023.1.0`, resmi paket, SHA-256 sabitli (`build_usd.*` → `third_party/tbb`); OIDN'nin `tbb12.dll`'iyle aynı sürüm | Apache-2.0 | dinamik (`tbb12.dll`); OpenUSD ona karşı derlenir |
+| MaterialX (ASWF) | `v1.39.5`, kaynaktan (`scripts/build_usd.ps1` / `build_usd.sh` → `third_party/materialx`); yalnız Core + Format (+ USD'nin istediği GenShader), üreteçler, görüntüleyici, Python kapalı | Apache-2.0 | statik: USD'nin `usdMtlx` eklentisi `usd_ms` içinde (sembol dışa vermez), motorun kendi kopyası `photon_io` içinde; standart kütüphane (`libraries/*.mtlx`) `usd/usdMtlx/resources/libraries` altında dağıtılır |
+| OpenColorIO (ASWF) | `v2.6.0`, kaynaktan (`scripts/build_ocio.ps1` / `build_ocio.sh` → `third_party/ocio`); uygulamalar, Python, testler kapalı; yerleşik ACES 2.1 yapılandırması (`ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6`) kitaplığın içinde | BSD-3-Clause. Gömülü (OCIO'nun kendi sabitlediği sürümler, `OCIO_INSTALL_EXT_PACKAGES=ALL`): yaml-cpp (MIT), expat (MIT), pystring (BSD-3), Imath (BSD-3), minizip-ng (Zlib), zlib (Zlib), xxHash (BSD-2), SampleICC (ICC Software License 0.2, BSD tarzı) | dinamik (`OpenColorIO_2_6.dll` / `libOpenColorIO.so.2.6`), `PHOTON_ENABLE_OCIO`; lisans metinleri `third_party/ocio/LICENSE` ve `licenses/` → paket `lisanslar/` |
 
 ## Varlıklar (assets/)
 
@@ -33,6 +38,12 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | Dokular: wood_table_001, leather_red_03, fabric_pattern_07, metal_plate, rubber_tiles (1k; renk, normal GL, pürüzlülük) | Poly Haven | CC0 |
 | Örnek modeller (`assets/models`) | `scripts/gen_sample_models.py` ile depoda üretildi | CC0 |
 | IES profilleri (`assets/ies`) | `scripts/gen_ies_profiles.py` ile depoda üretildi (prosedürel) | CC0 |
+
+## Uyarlanan kod (C++'a çevrildi)
+
+| Ne | Kaynak | Lisans | Nerede |
+| --- | --- | --- | --- |
+| MaterialX gürültüleri (Perlin 2B, hücre, Worley, fraktal) ve HSV dönüşümleri | MaterialX `libraries/stdlib/genglsl/lib/mx_noise.glsl`, `mx_hsv.glsl` (v1.39.5); onlar da Open Shading Language `oslnoise.h` / `opcolor.cpp`'den (Copyright (c) 2009-2010 Sony Pictures Imageworks Inc., et al.) | Apache-2.0; OSL kökeni BSD-3-Clause | `src/io/mtlx_graph.cpp` |
 
 ## Yalnız formül / veri olarak kullanılanlar (kod alınmadı)
 

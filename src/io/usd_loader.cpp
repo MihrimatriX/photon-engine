@@ -7,10 +7,15 @@
 // Y yukarı) verilir; model_import.cpp onları grubun yerel uzayına taşır.
 #include "io/usd_loader.h"
 
+#include "core/color/color_management.h"
 #include "core/image/image_io.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
+#include "io/mtlx_graph.h"
 #include "materials/disney.h"
+#ifdef PHOTON_HAS_MATERIALX
+#include "io/mtlx_library.h"
+#endif
 
 #include <pxr/pxr.h>
 #include <pxr/base/gf/camera.h>
@@ -18,6 +23,7 @@
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
+#include <pxr/base/plug/plugin.h>
 #include <pxr/base/plug/registry.h>
 #include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/base/tf/errorMark.h>
@@ -26,8 +32,16 @@
 #include <pxr/usd/ar/resolvedPath.h>
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/sdf/listOp.h>
+#include <pxr/usd/sdf/primSpec.h>
+#include <pxr/usd/sdf/propertySpec.h>
+#include <pxr/usd/sdf/reference.h>
+#include <pxr/usd/sdf/schema.h>
+#include <pxr/usd/sdf/types.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/primFlags.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/capsule.h>
@@ -63,12 +77,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -105,36 +122,6 @@ std::string lower(std::string s) {
 
 bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
-/// 2B afin UV dönüşümü: (s, t) → (a·s + b·t + c, d·s + e·t + f).
-struct Affine2 {
-    float m[6] = {1, 0, 0, 0, 1, 0};
-    bool identity() const {
-        return std::abs(m[0] - 1) < 1e-6f && std::abs(m[1]) < 1e-6f && std::abs(m[2]) < 1e-6f &&
-               std::abs(m[3]) < 1e-6f && std::abs(m[4] - 1) < 1e-6f && std::abs(m[5]) < 1e-6f;
-    }
-    Vec2f apply(const Vec2f& p) const { return Vec2f(m[0] * p.x + m[1] * p.y + m[2], m[3] * p.x + m[4] * p.y + m[5]); }
-    /// this ∘ o: önce o, sonra this.
-    Affine2 after(const Affine2& o) const {
-        Affine2 r;
-        r.m[0] = m[0] * o.m[0] + m[1] * o.m[3];
-        r.m[1] = m[0] * o.m[1] + m[1] * o.m[4];
-        r.m[2] = m[0] * o.m[2] + m[1] * o.m[5] + m[2];
-        r.m[3] = m[3] * o.m[0] + m[4] * o.m[3];
-        r.m[4] = m[3] * o.m[1] + m[4] * o.m[4];
-        r.m[5] = m[3] * o.m[2] + m[4] * o.m[5] + m[5];
-        return r;
-    }
-    static Affine2 scale(float sx, float sy) { Affine2 a; a.m[0] = sx; a.m[4] = sy; return a; }
-    static Affine2 translate(float tx, float ty) { Affine2 a; a.m[2] = tx; a.m[5] = ty; return a; }
-    static Affine2 rotate(float deg) {
-        const float r = deg * DEG_TO_RAD, c = std::cos(r), s = std::sin(r);
-        Affine2 a;
-        a.m[0] = c; a.m[1] = -s; a.m[3] = s; a.m[4] = c;
-        return a;
-    }
-    bool operator==(const Affine2& o) const { return std::memcmp(m, o.m, sizeof(m)) == 0; }
-};
-
 // ─────────────────────────────── Tanılama ───────────────────────────────
 
 /// USD'nin uyarılarını (TF_WARN: çözülemeyen referans, eksik dosya) toplar; ilk birkaçı kullanıcıya
@@ -166,6 +153,7 @@ struct TexRef {
     std::array<float, 4> scale{1, 1, 1, 1};
     std::array<float, 4> bias{0, 0, 0, 0};
     enum class ColorSpace { Auto, Srgb, Raw } colorSpace = ColorSpace::Auto;
+    std::string colorSpaceName; ///< yazıldığı adıyla ("acescg", "lin_displayp3", ...): OCIO dönüşümü için
     std::string primvar = "st";
     Affine2 uv;
 };
@@ -174,8 +162,18 @@ struct TexRef {
 struct Param {
     VtValue value;
     TexRef tex;
+    bool averaged = false; ///< değer, UV'ye bağlı bir grafiğin ortalaması (doku istenmedi)
     bool hasValue() const { return !value.IsEmpty(); }
 };
+
+/// Girişten ne isteniyor: yalnız sayı (doku ortalaması yeter), doku haritası, normal haritası.
+enum class Want { Value, Map, Normal };
+
+/// Dönüşüm yalnız eşit ölçek mi (malzemenin doku ölçeğiyle ifade edilebilir)?
+bool uniformScale(const Affine2& a) {
+    return std::abs(a.m[1]) < 1e-6f && std::abs(a.m[2]) < 1e-6f && std::abs(a.m[3]) < 1e-6f &&
+           std::abs(a.m[5]) < 1e-6f && a.m[0] > 0.0f && std::abs(a.m[0] - a.m[4]) < 1e-6f * std::max(1.0f, a.m[0]);
+}
 
 struct MaterialInfo {
     std::shared_ptr<Material> material;
@@ -200,7 +198,15 @@ struct Ctx {
     int subdivMeshes = 0, unsupportedShaders = 0, unsupportedNodes = 0, missingTextures = 0, udimTextures = 0;
     int emissionTextures = 0, uvConflicts = 0, skippedInstances = 0, approxLights = 0, unsupportedDome = 0;
     int domeTilted = 0, colorSpecular = 0;
+    int inexactTextures = 0; ///< doğrudan okuyucunun yok saydığı bağlı parametre ya da kenar kipi
     std::unordered_set<std::string> unsupportedIds;
+    std::set<std::string> unsupportedNodeNames; ///< pişirilemeyen MaterialX düğümleri (uyarı için)
+    bool materialsOnly = false; ///< loadMaterials: UV dönüşümü mesh'e değil malzemenin doku ölçeğine gider
+#ifdef PHOTON_HAS_MATERIALX
+    std::shared_ptr<const mtlx::Library> mtlxLib;
+    bool mtlxTried = false;
+    std::unordered_map<std::string, std::shared_ptr<const mtlx::GraphImage>> graphImages; ///< dosya|renk uzayı
+#endif
 };
 
 // ─────────────────────────────── Dokular ───────────────────────────────
@@ -310,18 +316,45 @@ std::string dataMapFile(const TexRef& t, int targetChannel, Ctx& ctx, float thre
 
 /// Renk dokusu (taban rengi): doğrudan dosya ya da ölçek/kanal/renk uzayı işlenmiş doğrusal EXR.
 /// @p tint ek çarpan (OpenPBR base_weight, Standard Surface base).
+/// Renk dokusunu motorun çalışma uzayında (doğrusal Rec.709) okur. Renk uzayı adı OCIO'nun tanıdığı
+/// başka bir uzaysa (acescg, Display P3, AdobeRGB, ACES2065-1, ...) OCIO ile çevrilir; değilse
+/// auto kuralı: 8 bit renk dokusu sRGB, kayan noktalı doğrusal (Hydra'nın kuralı).
+std::optional<Image> loadColorTexture(const std::string& file, const TexRef& t) {
+    const bool floatFile = isFloatImageFile(file);
+    if (const auto conv = colorSpaceToWorking(t.colorSpaceName)) {
+        std::optional<Image> raw = floatFile ? loadFloatImage(file) : loadImageLDR(file, TextureEncoding::Linear);
+        if (!raw) return raw;
+        Image out(raw->width(), raw->height());
+        std::vector<float> row(static_cast<size_t>(raw->width()) * 3u);
+        for (int y = 0; y < raw->height(); ++y) {
+            for (int x = 0; x < raw->width(); ++x) {
+                const Color3f c = raw->getPixel(x, y);
+                row[static_cast<size_t>(x) * 3] = c.r;
+                row[static_cast<size_t>(x) * 3 + 1] = c.g;
+                row[static_cast<size_t>(x) * 3 + 2] = c.b;
+            }
+            conv->apply(row.data(), static_cast<size_t>(raw->width()));
+            for (int x = 0; x < raw->width(); ++x)
+                out.setPixel(x, y, Color3f(row[static_cast<size_t>(x) * 3], row[static_cast<size_t>(x) * 3 + 1],
+                                           row[static_cast<size_t>(x) * 3 + 2]));
+        }
+        return out;
+    }
+    const bool srgb = !floatFile && t.colorSpace != TexRef::ColorSpace::Raw;
+    return floatFile ? loadFloatImage(file) : loadImageLDR(file, srgb ? TextureEncoding::SRGB : TextureEncoding::Linear);
+}
+
 std::string colorMapFile(const TexRef& t, Ctx& ctx, float tint = 1.0f) {
     const std::string file = localTextureFile(t.resolved, ctx);
     if (file.empty()) return {};
     const bool floatFile = isFloatImageFile(file);
-    // auto: 8 bit renk dokusu sRGB, kayan noktalı doğrusal (Hydra'nın kuralı).
+    const auto conv = colorSpaceToWorking(t.colorSpaceName);
     const bool srgb = !floatFile && t.colorSpace != TexRef::ColorSpace::Raw;
-    const bool trivial = t.channel < 0 && tint == 1.0f && t.scale[0] == 1.0f && t.scale[1] == 1.0f &&
+    const bool trivial = !conv && t.channel < 0 && tint == 1.0f && t.scale[0] == 1.0f && t.scale[1] == 1.0f &&
                          t.scale[2] == 1.0f && t.bias[0] == 0.0f && t.bias[1] == 0.0f && t.bias[2] == 0.0f &&
                          (floatFile || srgb);
     if (trivial) return file;
-    std::optional<Image> src = floatFile ? loadFloatImage(file)
-                                         : loadImageLDR(file, srgb ? TextureEncoding::SRGB : TextureEncoding::Linear);
+    std::optional<Image> src = loadColorTexture(file, t);
     if (!src) return {};
     Image out(src->width(), src->height());
     for (int y = 0; y < src->height(); ++y)
@@ -341,7 +374,7 @@ std::string colorMapFile(const TexRef& t, Ctx& ctx, float tint = 1.0f) {
                   t.scale[2], t.bias[0], t.bias[1], t.bias[2], tint, static_cast<int>(t.colorSpace));
     std::error_code ec;
     const auto mtime = std::filesystem::last_write_time(pathFromUtf8(file), ec).time_since_epoch().count();
-    return cacheDerivedImage(out, file + key + std::to_string(mtime));
+    return cacheDerivedImage(out, file + key + (conv ? "|ocio:" + conv->name() : std::string()) + std::to_string(mtime));
 }
 
 /// Normal haritası: DirectX kuralı (yeşil ters, ölçek y < 0) ise yeşil çevrilmiş kopya.
@@ -368,7 +401,7 @@ std::string normalMapFile(const TexRef& t, Ctx& ctx) {
 std::optional<Color3f> averageColor(const TexRef& t, Ctx& ctx) {
     const std::string file = localTextureFile(t.resolved, ctx);
     if (file.empty()) return std::nullopt;
-    std::optional<Image> img = isFloatImageFile(file) ? loadFloatImage(file) : loadImageLDR(file, TextureEncoding::SRGB);
+    std::optional<Image> img = loadColorTexture(file, t);
     if (!img || img->width() <= 0) return std::nullopt;
     Color3f sum(0.0f);
     for (int y = 0; y < img->height(); ++y)
@@ -419,6 +452,25 @@ std::string stringInput(const UsdShadeShader& s, const char* name, UsdTimeCode t
 
 void parseUvChain(const UsdAttribute& out, TexRef& tex, Ctx& ctx, int depth);
 
+/// Girişlerden biri bir düğüme bağlı mı? Doğrudan okuyucu yalnız sabit parametreleri anlar; bağlı
+/// parametreli düğümde doku "yaklaşık" okunur ve ağ grafik olarak pişirilir (MaterialX varsa).
+bool anyConnected(const UsdShadeShader& s, std::initializer_list<const char*> names) {
+    for (const char* n : names) {
+        UsdAttribute a = producingAttr(s, n);
+        if (a && isOutput(a)) return true;
+    }
+    return false;
+}
+
+/// Doğrudan okuyucu dokuyu motorun kuralıyla (döşeyerek) örnekler: başka adres kipleri grafiğe kalır.
+bool periodicAddressing(const UsdShadeShader& s, const char* u, const char* v, UsdTimeCode t) {
+    for (const char* n : {u, v}) {
+        const std::string m = stringInput(s, n, t);
+        if (!m.empty() && m != "periodic" && m != "repeat" && m != "useMetadata") return false;
+    }
+    return !anyConnected(s, {u, v});
+}
+
 /// UV kaynağı girişi (UsdUVTexture "st", MaterialX "texcoord"): birincil değişken okuyucu ve
 /// UsdTransform2d / place2d zinciri.
 void parseUvInput(const UsdShadeShader& s, const char* name, TexRef& tex, Ctx& ctx, int depth) {
@@ -440,6 +492,7 @@ void parseUvChain(const UsdAttribute& out, TexRef& tex, Ctx& ctx, int depth) {
         const int index = constInput<int>(s, "index", ctx.time).value_or(0);
         tex.primvar = index == 0 ? "st" : "st" + std::to_string(index);
     } else if (id == "UsdTransform2d" || id == "ND_UsdTransform2d") {
+        if (anyConnected(s, {"scale", "rotation", "translation"})) ++ctx.inexactTextures;
         parseUvInput(s, "in", tex, ctx, depth);
         const GfVec2f sc = constInput<GfVec2f>(s, "scale", ctx.time).value_or(GfVec2f(1, 1));
         const float rot = constInput<float>(s, "rotation", ctx.time).value_or(0.0f);
@@ -447,6 +500,9 @@ void parseUvChain(const UsdAttribute& out, TexRef& tex, Ctx& ctx, int depth) {
         // UsdTransform2d: önce ölçek, sonra saat yönü tersine dönüş (derece), sonra öteleme.
         tex.uv = Affine2::translate(tr[0], tr[1]).after(Affine2::rotate(rot)).after(Affine2::scale(sc[0], sc[1])).after(tex.uv);
     } else if (startsWith(id, "ND_place2d_vector2")) {
+        if (anyConnected(s, {"pivot", "scale", "rotate", "offset", "operationorder"}) ||
+            constInput<int>(s, "operationorder", ctx.time).value_or(0) != 0)
+            ++ctx.inexactTextures; // TRS sırası ve bağlı parametreler grafikle
         parseUvInput(s, "texcoord", tex, ctx, depth);
         const GfVec2f pivot = constInput<GfVec2f>(s, "pivot", ctx.time).value_or(GfVec2f(0, 0));
         const GfVec2f sc = constInput<GfVec2f>(s, "scale", ctx.time).value_or(GfVec2f(1, 1));
@@ -472,15 +528,53 @@ int channelFromOutput(const std::string& out) {
     return -1;
 }
 
+/// Özniteliğin renk uzayı: kendi colorSpace üst verisi, yoksa en güçlü görüşünü yazan katmanın belge
+/// renk uzayı (usdMtlx, MaterialX belgesinin colorspace'ini katmanın customLayerData'sına yazar).
+std::string attributeColorSpace(const UsdAttribute& a) {
+    if (!a) return {};
+    if (a.HasColorSpace()) return a.GetColorSpace().GetString();
+    const SdfPropertySpecHandleVector stack = a.GetPropertyStack();
+    if (stack.empty()) return {};
+    const VtDictionary data = stack.front()->GetLayer()->GetCustomLayerData();
+    const auto it = data.find("colorSpace");
+    return it != data.end() && it->second.IsHolding<std::string>() ? it->second.UncheckedGet<std::string>() : std::string();
+}
+
+/// Renk rolündeki sabiti (color3f, color4f) çalışma uzayına (doğrusal Rec.709) çevirir: MaterialX
+/// belgesi ya da öznitelik acescg gibi başka bir uzaydaysa değerler de o uzaydadır.
+void toWorkingColor(const UsdAttribute& a, VtValue& v) {
+    if (v.IsEmpty() || a.GetRoleName() != SdfValueRoleNames->Color) return;
+    const auto conv = colorSpaceToWorking(attributeColorSpace(a));
+    if (!conv) return;
+    auto convert = [&](float* rgb) { conv->apply(rgb, 1); };
+    if (v.IsHolding<GfVec3f>()) {
+        GfVec3f c = v.UncheckedGet<GfVec3f>();
+        convert(c.data());
+        v = VtValue(c);
+    } else if (v.IsHolding<GfVec4f>()) {
+        GfVec4f c = v.UncheckedGet<GfVec4f>();
+        convert(c.data());
+        v = VtValue(c);
+    }
+}
+
 TexRef::ColorSpace colorSpaceOf(const std::string& cs) {
     const std::string l = lower(cs);
     if (l.empty() || l == "auto") return TexRef::ColorSpace::Auto;
+    // OCIO'nun yerleşik yapılandırması MaterialX ve renk birlikte çalışabilirlik adlarını tanır.
+    switch (classifyColorSpace(cs)) {
+    case ColorSpaceKind::SrgbRec709: return TexRef::ColorSpace::Srgb;
+    case ColorSpaceKind::LinearRec709:
+    case ColorSpaceKind::Data:
+    case ColorSpaceKind::Other: return TexRef::ColorSpace::Raw; // Other: dosya değerleri OCIO ile çevrilir
+    case ColorSpaceKind::Unknown: break;
+    }
     if (l.find("srgb") != std::string::npos) return TexRef::ColorSpace::Srgb;
     return TexRef::ColorSpace::Raw; // raw, lin_rec709, acescg, data
 }
 
-bool readFile(const UsdShadeShader& s, TexRef& tex, Ctx& ctx) {
-    UsdAttribute a = producingAttr(s, "file");
+bool readFile(const UsdShadeShader& s, TexRef& tex, Ctx& ctx, const char* name = "file") {
+    UsdAttribute a = producingAttr(s, name);
     if (!a || isOutput(a)) return false;
     SdfAssetPath asset;
     if (!a.Get(&asset, ctx.time)) return false;
@@ -492,7 +586,8 @@ bool readFile(const UsdShadeShader& s, TexRef& tex, Ctx& ctx) {
     }
     if (resolved.empty()) return false;
     tex.resolved = resolved;
-    if (a.HasColorSpace()) tex.colorSpace = colorSpaceOf(a.GetColorSpace().GetString());
+    tex.colorSpaceName = attributeColorSpace(a);
+    if (!tex.colorSpaceName.empty()) tex.colorSpace = colorSpaceOf(tex.colorSpaceName);
     return true;
 }
 
@@ -503,23 +598,36 @@ TexRef textureFromOutput(const UsdAttribute& out, Ctx& ctx, int depth = 0) {
     const std::string id = shaderId(s);
     const std::string outName = UsdShadeUtils::GetBaseNameAndType(out.GetName()).first.GetString();
     if (id == "UsdUVTexture" || id == "ND_UsdUVTexture") {
+        if (anyConnected(s, {"scale", "bias"}) || !periodicAddressing(s, "wrapS", "wrapT", ctx.time)) ++ctx.inexactTextures;
         if (!readFile(s, tex, ctx)) return tex;
         tex.channel = channelFromOutput(outName);
         if (auto v = constInput<GfVec4f>(s, "scale", ctx.time)) tex.scale = {(*v)[0], (*v)[1], (*v)[2], (*v)[3]};
         if (auto v = constInput<GfVec4f>(s, "bias", ctx.time)) tex.bias = {(*v)[0], (*v)[1], (*v)[2], (*v)[3]};
         const std::string cs = stringInput(s, "sourceColorSpace", ctx.time);
-        if (!cs.empty()) tex.colorSpace = colorSpaceOf(cs);
+        if (!cs.empty() && tex.colorSpaceName.empty()) tex.colorSpace = colorSpaceOf(cs); // raw/sRGB/auto
         parseUvInput(s, "st", tex, ctx, depth);
         tex.valid = true;
     } else if (startsWith(id, "ND_image_") || startsWith(id, "ND_tiledimage_") || startsWith(id, "ND_gltf_image_") ||
-               startsWith(id, "ND_gltf_colorimage")) {
+               startsWith(id, "ND_gltf_colorimage") || startsWith(id, "ND_gltf_normalmap")) {
+        const bool gltf = startsWith(id, "ND_gltf_");
+        bool inexact = anyConnected(s, {"uvtiling", "uvoffset", "realworldimagesize", "realworldtilesize"}) ||
+                       ((startsWith(id, "ND_image_") || gltf) && !periodicAddressing(s, "uaddressmode", "vaddressmode", ctx.time));
+        if (gltf) {
+            // glTF KHR_texture_transform (place2d'li alt grafik): yalnız varsayılan dönüşüm doğrudan okunur.
+            inexact |= anyConnected(s, {"pivot", "scale", "rotate", "offset", "operationorder"}) ||
+                       constInput<GfVec2f>(s, "scale", ctx.time).value_or(GfVec2f(1, 1)) != GfVec2f(1, 1) ||
+                       constInput<GfVec2f>(s, "offset", ctx.time).value_or(GfVec2f(0, 0)) != GfVec2f(0, 0) ||
+                       constInput<float>(s, "rotate", ctx.time).value_or(0.0f) != 0.0f;
+        }
+        if (inexact) ++ctx.inexactTextures;
         if (!readFile(s, tex, ctx)) return tex;
-        tex.channel = (id.find("_float") != std::string::npos) ? 0 : channelFromOutput(outName);
+        tex.channel = (id.find("_float") != std::string::npos) ? 0 : (gltf && startsWith(id, "ND_gltf_normalmap") ? -1 : channelFromOutput(outName));
         parseUvInput(s, "texcoord", tex, ctx, depth);
         if (startsWith(id, "ND_tiledimage_")) {
             const GfVec2f tiling = constInput<GfVec2f>(s, "uvtiling", ctx.time).value_or(GfVec2f(1, 1));
             const GfVec2f off = constInput<GfVec2f>(s, "uvoffset", ctx.time).value_or(GfVec2f(0, 0));
-            tex.uv = Affine2::translate(off[0], off[1]).after(Affine2::scale(tiling[0], tiling[1])).after(tex.uv);
+            // NG_tiledimage: texcoord · uvtiling − uvoffset.
+            tex.uv = Affine2::translate(-off[0], -off[1]).after(Affine2::scale(tiling[0], tiling[1])).after(tex.uv);
         }
         tex.valid = true;
     } else if (startsWith(id, "ND_normalmap")) {
@@ -544,15 +652,326 @@ TexRef textureFromOutput(const UsdAttribute& out, Ctx& ctx, int depth = 0) {
     return tex;
 }
 
-Param readParam(const UsdShadeShader& s, const char* name, Ctx& ctx) {
+// ─────────────────────────────── MaterialX düğüm grafikleri ───────────────────────────────
+//
+// Yukarıdaki doğrudan okuyucu (textureFromOutput) yalnız "dosya + UV dönüşümü + kanal" biçimindeki
+// ağları tanır ve dokuyu olduğu gibi kullanır. Daha karmaşık ağlar (renk düzeltme, karışım, gürültü,
+// rampa, matematik) MaterialX standart kütüphanesinin tanımıyla IR'ye kurulup pişirilir
+// (io/mtlx_graph.h): sonuç ya sabit ya da doku önbelleğine yazılmış doğrusal bir EXR'dir.
+
+#ifdef PHOTON_HAS_MATERIALX
+
+/// Gölgelendirici kimliğinin standart kütüphanedeki nodedef'i (UsdPreviewSurface düğümleri de
+/// MaterialX'te tanımlıdır). Tanınmazsa boş.
+std::string nodeDefId(const std::string& id) {
+    if (startsWith(id, "ND_")) return id;
+    if (id == "UsdUVTexture") return "ND_UsdUVTexture_23";
+    if (id == "UsdTransform2d") return "ND_UsdTransform2d";
+    if (startsWith(id, "UsdPrimvarReader_")) {
+        static const std::pair<const char*, const char*> types[] = {
+            {"float", "float"},    {"float2", "vector2"}, {"float3", "vector3"}, {"float4", "vector4"},
+            {"int", "integer"},    {"string", "string"},  {"normal", "vector3"}, {"point", "vector3"},
+            {"vector", "vector3"}};
+        const std::string t = id.substr(std::strlen("UsdPrimvarReader_"));
+        for (const auto& [usd, mx] : types)
+            if (t == usd) return std::string("ND_UsdPrimvarReader_") + mx;
+    }
+    return {};
+}
+
+/// Standart kütüphane: önce PHOTON_MTLX_LIBRARIES, sonra USD'nin usdMtlx eklentisinin kaynakları
+/// (paketlenmiş uygulamada exe/usd/usdMtlx/resources/libraries), sonra kaynak ağacı.
+const mtlx::Library* materialxLibrary(Ctx& ctx) {
+    if (!ctx.mtlxTried) {
+        ctx.mtlxTried = true;
+        std::vector<std::string> paths;
+#ifdef _MSC_VER
+        char* env = nullptr;
+        size_t len = 0;
+        if (_dupenv_s(&env, &len, "PHOTON_MTLX_LIBRARIES") == 0 && env) {
+            paths.emplace_back(env);
+            std::free(env);
+        }
+#else
+        if (const char* env = std::getenv("PHOTON_MTLX_LIBRARIES")) paths.emplace_back(env);
+#endif
+        if (PlugPluginPtr plug = PlugRegistry::GetInstance().GetPluginWithName("usdMtlx"))
+            paths.push_back(plug->GetResourcePath() + "/libraries");
+        paths.push_back(pathToUtf8(executableDir() / "materialx" / "libraries"));
+#ifdef PHOTON_MTLX_SOURCE_LIBRARIES
+        paths.emplace_back(PHOTON_MTLX_SOURCE_LIBRARIES);
+#endif
+        ctx.mtlxLib = mtlx::Library::load(paths);
+    }
+    return ctx.mtlxLib.get();
+}
+
+/// Grafiğin görüntüsü: doğrusal RGB (+ alfa). 8 bit renk dokusu "auto"da sRGB (Hydra'nın kuralı,
+/// colorMapFile ile aynı); veri dokusu ve kayan noktalı dosya doğrusal. İçe aktarma boyunca önbellekli.
+std::shared_ptr<const mtlx::GraphImage> loadGraphImage(const std::string& file, const std::string& colorspace,
+                                                       bool color, void* user) {
+    Ctx& ctx = *static_cast<Ctx*>(user);
+    const bool floatFile = isFloatImageFile(file);
+    const TexRef::ColorSpace cs = colorSpaceOf(colorspace);
+    const bool srgb = !floatFile && (cs == TexRef::ColorSpace::Srgb || (cs == TexRef::ColorSpace::Auto && color));
+    // Renk dokusu başka bir renk uzayındaysa (acescg, Display P3, ...) OCIO ile doğrusal Rec.709'a.
+    const auto conv = color ? colorSpaceToWorking(colorspace) : nullptr;
+    const std::string key = file + (conv ? "|ocio:" + conv->name() : srgb ? "|srgb" : "|raw");
+    if (auto it = ctx.graphImages.find(key); it != ctx.graphImages.end()) return it->second;
+    auto img = std::make_shared<mtlx::GraphImage>();
+    // Değişiklik zamanı anahtarda: dosya değişince pişmiş doku önbelleği tazelenir.
+    std::error_code ec;
+    const auto mtime = std::filesystem::last_write_time(pathFromUtf8(file), ec).time_since_epoch().count();
+    img->key = key + "|" + std::to_string(static_cast<long long>(mtime));
+    if (conv) {
+        TexRef t;
+        t.colorSpaceName = colorspace;
+        if (std::optional<Image> f = loadColorTexture(file, t)) img->rgb = std::make_shared<const Image>(std::move(*f));
+    } else if (floatFile) {
+        if (std::optional<Image> f = loadFloatImage(file)) img->rgb = std::make_shared<const Image>(std::move(*f));
+    } else {
+        std::vector<uint8_t> rgba;
+        int w = 0, h = 0;
+        if (loadRGBA8(file, rgba, w, h) && w > 0 && h > 0) {
+            const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+            std::vector<uint8_t> rgb(count * 3u);
+            auto alpha = std::make_shared<std::vector<float>>(count);
+            bool hasAlpha = false;
+            for (size_t i = 0; i < count; ++i) {
+                rgb[i * 3 + 0] = rgba[i * 4 + 0];
+                rgb[i * 3 + 1] = rgba[i * 4 + 1];
+                rgb[i * 3 + 2] = rgba[i * 4 + 2];
+                (*alpha)[i] = rgba[i * 4 + 3] / 255.0f;
+                hasAlpha |= rgba[i * 4 + 3] != 255;
+            }
+            img->rgb = std::make_shared<const Image>(Image::createCompact8(
+                w, h, rgb.data(), srgb ? Image::StorageFormat::U8Srgb : Image::StorageFormat::U8Linear));
+            if (hasAlpha) img->alpha = std::move(alpha);
+        }
+    }
+    std::shared_ptr<const mtlx::GraphImage> r;
+    if (img->rgb) r = std::move(img);
+    ctx.graphImages.emplace(key, r);
+    return r;
+}
+
+/// VtValue → IR sabiti (sayı ve vektörler). Dizgi, matris ve diziler sayı değildir.
+bool toValue(const VtValue& v, mtlx::Value& out, int& n) {
+    auto set = [&](std::initializer_list<double> c) {
+        n = 0;
+        for (double x : c) out[n++] = static_cast<float>(x);
+        if (n == 1) out = mtlx::Value::splat(out[0]);
+        return true;
+    };
+    if (v.IsHolding<float>()) return set({v.UncheckedGet<float>()});
+    if (v.IsHolding<double>()) return set({v.UncheckedGet<double>()});
+    if (v.IsHolding<int>()) return set({static_cast<double>(v.UncheckedGet<int>())});
+    if (v.IsHolding<bool>()) return set({v.UncheckedGet<bool>() ? 1.0 : 0.0});
+    if (v.IsHolding<GfVec2f>()) { const GfVec2f a = v.UncheckedGet<GfVec2f>(); return set({a[0], a[1]}); }
+    if (v.IsHolding<GfVec3f>()) { const GfVec3f a = v.UncheckedGet<GfVec3f>(); return set({a[0], a[1], a[2]}); }
+    if (v.IsHolding<GfVec4f>()) { const GfVec4f a = v.UncheckedGet<GfVec4f>(); return set({a[0], a[1], a[2], a[3]}); }
+    if (v.IsHolding<GfVec2d>()) { const GfVec2d a = v.UncheckedGet<GfVec2d>(); return set({a[0], a[1]}); }
+    if (v.IsHolding<GfVec3d>()) { const GfVec3d a = v.UncheckedGet<GfVec3d>(); return set({a[0], a[1], a[2]}); }
+    if (v.IsHolding<GfVec4d>()) { const GfVec4d a = v.UncheckedGet<GfVec4d>(); return set({a[0], a[1], a[2], a[3]}); }
+    return false;
+}
+
+class UsdResolver;
+
+/// Bir girişin grafiğini kurar: her USD gölgelendiricisi kütüphanedeki nodedef'iyle açılır.
+struct GraphBuild {
+    GraphBuild(const mtlx::Library& l, Ctx& c) : lib(l), ctx(c) {
+        bc.graph = &graph;
+        bc.loadImage = &loadGraphImage;
+        bc.user = &ctx;
+    }
+    int build(const UsdAttribute& out, int depth);
+
+    const mtlx::Library& lib;
+    Ctx& ctx;
+    mtlx::Graph graph;
+    mtlx::BuildContext bc;
+    std::unordered_map<std::string, int> memo; ///< çıktı yolu → IR düğümü (paylaşılan alt ağlar bir kez)
+};
+
+/// USD gölgelendiricisinin girişleri: bağlıysa üreten çıktının grafiği, yazılmışsa sabit, değilse
+/// nodedef varsayılanı.
+class UsdResolver final : public mtlx::InputResolver {
+public:
+    UsdResolver(GraphBuild& b, const UsdShadeShader& s, std::string nodedef, int depth)
+        : m_b(b), m_shader(s), m_nodedef(std::move(nodedef)), m_depth(depth) {}
+
+    int input(const std::string& name, int components) override {
+        mtlx::Library::InputInfo info;
+        const bool known = m_b.lib.input(m_nodedef, name, info);
+        const int n = known && mtlx::componentsOf(info.type) > 0 ? mtlx::componentsOf(info.type) : components;
+        if (UsdAttribute a = producingAttr(m_shader, name.c_str())) {
+            if (isOutput(a)) return m_b.build(a, m_depth + 1);
+            VtValue v;
+            mtlx::Value val;
+            int vn = 0;
+            if (a.Get(&v, m_b.ctx.time)) {
+                toWorkingColor(a, v);
+                if (toValue(v, val, vn)) return m_b.graph.constant(val, std::max(n, 1));
+            }
+        }
+        return known ? m_b.lib.defaultInput(m_b.bc, m_nodedef, name, n) : -1;
+    }
+
+    std::string string(const std::string& name) override {
+        UsdAttribute a = producingAttr(m_shader, name.c_str());
+        if (a && !isOutput(a)) return stringInput(m_shader, name.c_str(), m_b.ctx.time);
+        mtlx::Library::InputInfo info;
+        return m_b.lib.input(m_nodedef, name, info) ? info.value : std::string();
+    }
+
+    bool file(const std::string& name, std::string& path, std::string& colorspace) override {
+        TexRef t;
+        if (!readFile(m_shader, t, m_b.ctx, name.c_str())) return false;
+        path = localTextureFile(t.resolved, m_b.ctx);
+        if (path.empty()) return false;
+        UsdAttribute a = producingAttr(m_shader, name.c_str());
+        colorspace = attributeColorSpace(a);
+        if (colorspace.empty()) colorspace = stringInput(m_shader, "sourceColorSpace", m_b.ctx.time); // UsdUVTexture
+        return true;
+    }
+
+private:
+    GraphBuild& m_b;
+    UsdShadeShader m_shader;
+    std::string m_nodedef;
+    int m_depth;
+};
+
+int GraphBuild::build(const UsdAttribute& out, int depth) {
+    const std::string key = out.GetPath().GetString();
+    if (auto it = memo.find(key); it != memo.end()) return it->second;
+    memo[key] = -1; // döngüye karşı
+    if (depth > 64) {
+        bc.unsupported.push_back("(derinlik)");
+        return -1;
+    }
+    UsdShadeShader s(out.GetPrim());
+    const std::string id = s ? shaderId(s) : std::string();
+    const std::string nd = nodeDefId(id);
+    if (nd.empty()) {
+        bc.unsupported.push_back(id.empty() ? out.GetPrim().GetName().GetString() : id);
+        return -1;
+    }
+    UsdResolver r(*this, s, nd, depth);
+    const std::string outName = UsdShadeUtils::GetBaseNameAndType(out.GetName()).first.GetString();
+    const int v = lib.buildNode(bc, nd, outName, r);
+    memo[key] = v;
+    return v;
+}
+
+/// Bağlı girişi grafik olarak kurup pişirir. Want::Value: düşük çözünürlüklü ortalama yeter;
+/// Want::Normal: ND_normalmap'in "in" girişi (teğet uzayı normal dokusu) pişirilir.
+bool bakeInput(const UsdAttribute& out, Want want, Param& p, Ctx& ctx) {
+    const mtlx::Library* lib = materialxLibrary(ctx);
+    if (!lib) return false;
+    GraphBuild b(*lib, ctx);
+    int root = -1;
+    if (want == Want::Normal) {
+        UsdShadeShader s(out.GetPrim());
+        const std::string id = s ? shaderId(s) : std::string();
+        if (startsWith(id, "ND_normalmap")) {
+            UsdResolver r(b, s, id, 0);
+            root = r.input("in", 3);
+        } else if (startsWith(id, "ND_gltf_normalmap")) {
+            // gltf_normalmap = gltf_image (aynı girişler) → normalmap: teğet uzayı dokusu görüntü düğümünden.
+            UsdResolver r(b, s, "ND_gltf_image_vector3_vector3_1_0", 0);
+            root = lib->buildNode(b.bc, "ND_gltf_image_vector3_vector3_1_0", "", r);
+        } else {
+            return false;
+        }
+    } else {
+        root = b.build(out, 0);
+    }
+    if (root < 0 || !b.bc.unsupported.empty()) {
+        for (const std::string& u : b.bc.unsupported) ctx.unsupportedNodeNames.insert(u);
+        return false;
+    }
+    // Önce plan (kip, çözünürlük, UV dönüşümü; piksel yok), sonra düşük çözünürlüklü ortalama.
+    // Tam çözünürlük yalnız önbellekte yoksa pişirilir: anahtar grafiğin yapısal özetidir.
+    mtlx::BakeOptions opt;
+    opt.planOnly = true;
+    mtlx::BakeResult plan = mtlx::bake(b.graph, root, opt);
+    if (ctx.materialsOnly && plan.textureSpace && !uniformScale(plan.uv)) {
+        // Malzeme dosyasında UV dönüşümü yalnız tekdüze ölçek olarak taşınabilir: gerisi dokuya işlenir.
+        opt.allowTextureSpace = false;
+        plan = mtlx::bake(b.graph, root, opt);
+    }
+    mtlx::BakeOptions small = opt;
+    small.planOnly = false;
+    small.maxResolution = small.proceduralResolution = 128;
+    const mtlx::BakeResult avg = mtlx::bake(b.graph, root, small);
+    const mtlx::Value& v = avg.value;
+    switch (avg.components) {
+    case 1: p.value = VtValue(v[0]); break;
+    case 2: p.value = VtValue(GfVec2f(v[0], v[1])); break;
+    case 3: p.value = VtValue(GfVec3f(v[0], v[1], v[2])); break;
+    default: p.value = VtValue(GfVec4f(v[0], v[1], v[2], v[3])); break;
+    }
+    if (plan.kind == mtlx::BakeResult::Kind::Constant) return true;
+    p.averaged = true;
+    if (want == Want::Value) return true;
+    char key[96];
+    std::snprintf(key, sizeof(key), "mtlx|%016llx|%dx%d|ts%d", static_cast<unsigned long long>(b.graph.hash(root)),
+                  plan.width, plan.height, plan.textureSpace ? 1 : 0);
+    std::string file = derivedTexturePath(key, ".exr");
+    std::error_code ec;
+    if (file.empty() || !std::filesystem::exists(pathFromUtf8(file), ec) ||
+        std::filesystem::file_size(pathFromUtf8(file), ec) == 0) {
+        opt.planOnly = false;
+        const mtlx::BakeResult full = mtlx::bake(b.graph, root, opt);
+        file = cacheDerivedImage(full.image, key);
+    }
+    if (file.empty()) return true; // yazılamadı: ortalama değer kalır
+    const mtlx::BakeResult& r = plan;
+    p.averaged = false;
+    p.tex.valid = true;
+    p.tex.resolved = file;
+    p.tex.channel = r.components == 1 ? 0 : -1;
+    p.tex.colorSpace = TexRef::ColorSpace::Raw;
+    p.tex.primvar = b.bc.primvar.empty() ? "st" : b.bc.primvar;
+    p.tex.uv = r.uv;
+    return true;
+}
+
+#endif // PHOTON_HAS_MATERIALX
+
+/// Girişin değeri. Bağlıysa önce doğrudan doku okuyucusu denenir (doku olduğu gibi kullanılır);
+/// tanımadığı ağlar MaterialX grafiği olarak pişirilir. Yalnız sayı isteniyorsa (Want::Value)
+/// dokulu girişin ortalaması da grafikten gelir.
+Param readParam(const UsdShadeShader& s, const char* name, Ctx& ctx, Want want = Want::Value) {
     Param p;
     UsdAttribute a = producingAttr(s, name);
     if (!a) return p;
-    if (isOutput(a)) {
-        p.tex = textureFromOutput(a, ctx);
+    if (!isOutput(a)) {
+        a.Get(&p.value, ctx.time);
+        toWorkingColor(a, p.value);
         return p;
     }
-    a.Get(&p.value, ctx.time);
+    const int nodesBefore = ctx.unsupportedNodes, udimBefore = ctx.udimTextures, inexactBefore = ctx.inexactTextures;
+    p.tex = textureFromOutput(a, ctx);
+    const bool direct = p.tex.valid && ctx.unsupportedNodes == nodesBefore && ctx.inexactTextures == inexactBefore &&
+                        (!ctx.materialsOnly || p.tex.uv.identity() || uniformScale(p.tex.uv));
+    if (direct && want != Want::Value) return p;
+#ifdef PHOTON_HAS_MATERIALX
+    const int udimDirect = ctx.udimTextures;
+    ctx.udimTextures = udimBefore;
+    Param baked;
+    if (bakeInput(a, want, baked, ctx)) {
+        ctx.unsupportedNodes = nodesBefore;
+        ctx.inexactTextures = inexactBefore;
+        return baked;
+    }
+    ctx.udimTextures = udimDirect;
+#else
+    (void)udimBefore;
+    (void)want;
+#endif
     return p;
 }
 
@@ -663,6 +1082,7 @@ void applyPresence(Shading& sh, const Param& p, float def, float threshold) {
 }
 
 Color3f emissionOf(Shading& sh, const Param& p, const Color3f& def) {
+    if (p.averaged) ++sh.ctx.emissionTextures;
     if (p.tex.valid) {
         ++sh.ctx.emissionTextures;
         if (auto c = averageColor(p.tex, sh.ctx)) return *c;
@@ -682,11 +1102,11 @@ void blendTransmissionColor(Shading& sh, const Param& base, const Color3f& baseD
 void previewSurface(Shading& sh, const UsdShadeShader& s) {
     Ctx& ctx = sh.ctx;
     DisneyMaterial& d = *sh.d;
-    const Param diffuse = readParam(s, "diffuseColor", ctx);
+    const Param diffuse = readParam(s, "diffuseColor", ctx, Want::Map);
     const bool specWorkflow = asFloat(readParam(s, "useSpecularWorkflow", ctx), 0.0f) > 0.5f;
     const float ior = std::max(1.0f, asFloat(readParam(s, "ior", ctx), 1.5f));
-    applyRoughness(sh, readParam(s, "roughness", ctx), 0.5f);
-    applyNormal(sh, readParam(s, "normal", ctx));
+    applyRoughness(sh, readParam(s, "roughness", ctx, Want::Map), 0.5f);
+    applyNormal(sh, readParam(s, "normal", ctx, Want::Normal));
     d.setEmission(emissionOf(sh, readParam(s, "emissiveColor", ctx), Color3f(0.0f)));
     d.setClearCoat(asFloat(readParam(s, "clearcoat", ctx), 0.0f));
     d.setClearCoatRoughness(asFloat(readParam(s, "clearcoatRoughness", ctx), 0.01f));
@@ -717,11 +1137,11 @@ void previewSurface(Shading& sh, const UsdShadeShader& s) {
             }
         }
     } else {
-        applyMetallic(sh, readParam(s, "metallic", ctx), 0.0f);
+        applyMetallic(sh, readParam(s, "metallic", ctx, Want::Map), 0.0f);
     }
     if (!metalFromSpecular) applyBaseColor(sh, diffuse, Color3f(0.18f));
 
-    const Param opacity = readParam(s, "opacity", ctx);
+    const Param opacity = readParam(s, "opacity", ctx, Want::Map);
     const float threshold = asFloat(readParam(s, "opacityThreshold", ctx), 0.0f);
     const std::string mode = asToken(readParam(s, "opacityMode", ctx));
     if (threshold > 0.0f || mode == "presence" || opacity.tex.valid) {
@@ -743,13 +1163,13 @@ void openPbr(Shading& sh, const UsdShadeShader& s) {
     Ctx& ctx = sh.ctx;
     DisneyMaterial& d = *sh.d;
     const float baseWeight = asFloat(readParam(s, "base_weight", ctx), 1.0f);
-    const Param baseColor = readParam(s, "base_color", ctx);
+    const Param baseColor = readParam(s, "base_color", ctx, Want::Map);
     applyBaseColor(sh, baseColor, Color3f(0.8f), baseWeight);
-    applyMetallic(sh, readParam(s, "base_metalness", ctx), 0.0f);
+    applyMetallic(sh, readParam(s, "base_metalness", ctx, Want::Map), 0.0f);
     d.setDiffuseRoughness(asFloat(readParam(s, "base_diffuse_roughness", ctx), 0.0f));
     d.setSpecular(std::clamp(0.5f * asFloat(readParam(s, "specular_weight", ctx), 1.0f), 0.0f, 1.0f));
     d.setEdgeTint(asColor(readParam(s, "specular_color", ctx), Color3f(1.0f)));
-    applyRoughness(sh, readParam(s, "specular_roughness", ctx), 0.3f);
+    applyRoughness(sh, readParam(s, "specular_roughness", ctx, Want::Map), 0.3f);
     d.setIor(asFloat(readParam(s, "specular_ior", ctx), 1.5f));
     d.setAnisotropy(asFloat(readParam(s, "specular_roughness_anisotropy", ctx), 0.0f));
     const float transmission = asFloat(readParam(s, "transmission_weight", ctx), 0.0f);
@@ -781,21 +1201,21 @@ void openPbr(Shading& sh, const UsdShadeShader& s) {
                       asFloat(readParam(s, "thin_film_ior", ctx), 1.4f));
     const float lum = asFloat(readParam(s, "emission_luminance", ctx), 0.0f);
     if (lum > 0.0f) d.setEmission(emissionOf(sh, readParam(s, "emission_color", ctx), Color3f(1.0f)) * lum);
-    applyNormal(sh, readParam(s, "geometry_normal", ctx));
-    applyPresence(sh, readParam(s, "geometry_opacity", ctx), 1.0f, 0.0f);
+    applyNormal(sh, readParam(s, "geometry_normal", ctx, Want::Normal));
+    applyPresence(sh, readParam(s, "geometry_opacity", ctx, Want::Map), 1.0f, 0.0f);
 }
 
 void standardSurface(Shading& sh, const UsdShadeShader& s) {
     Ctx& ctx = sh.ctx;
     DisneyMaterial& d = *sh.d;
     const float base = asFloat(readParam(s, "base", ctx), 0.8f);
-    const Param baseColor = readParam(s, "base_color", ctx);
+    const Param baseColor = readParam(s, "base_color", ctx, Want::Map);
     applyBaseColor(sh, baseColor, Color3f(1.0f), base);
-    applyMetallic(sh, readParam(s, "metalness", ctx), 0.0f);
+    applyMetallic(sh, readParam(s, "metalness", ctx, Want::Map), 0.0f);
     d.setDiffuseRoughness(asFloat(readParam(s, "diffuse_roughness", ctx), 0.0f));
     d.setSpecular(std::clamp(0.5f * asFloat(readParam(s, "specular", ctx), 1.0f), 0.0f, 1.0f));
     d.setEdgeTint(asColor(readParam(s, "specular_color", ctx), Color3f(1.0f)));
-    applyRoughness(sh, readParam(s, "specular_roughness", ctx), 0.2f);
+    applyRoughness(sh, readParam(s, "specular_roughness", ctx, Want::Map), 0.2f);
     d.setIor(asFloat(readParam(s, "specular_IOR", ctx), 1.5f));
     d.setAnisotropy(asFloat(readParam(s, "specular_anisotropy", ctx), 0.0f));
     const float transmission = asFloat(readParam(s, "transmission", ctx), 0.0f);
@@ -825,17 +1245,17 @@ void standardSurface(Shading& sh, const UsdShadeShader& s) {
     if (film > 0.0f) d.setThinFilm(film, asFloat(readParam(s, "thin_film_IOR", ctx), 1.5f));
     const float em = asFloat(readParam(s, "emission", ctx), 0.0f);
     if (em > 0.0f) d.setEmission(emissionOf(sh, readParam(s, "emission_color", ctx), Color3f(1.0f)) * em);
-    applyNormal(sh, readParam(s, "normal", ctx));
-    applyPresence(sh, readParam(s, "opacity", ctx), 1.0f, 0.0f);
+    applyNormal(sh, readParam(s, "normal", ctx, Want::Normal));
+    applyPresence(sh, readParam(s, "opacity", ctx, Want::Map), 1.0f, 0.0f);
 }
 
 void gltfPbr(Shading& sh, const UsdShadeShader& s) {
     Ctx& ctx = sh.ctx;
     DisneyMaterial& d = *sh.d;
-    applyBaseColor(sh, readParam(s, "base_color", ctx), Color3f(1.0f));
-    applyMetallic(sh, readParam(s, "metallic", ctx), 1.0f);
-    applyRoughness(sh, readParam(s, "roughness", ctx), 1.0f);
-    applyNormal(sh, readParam(s, "normal", ctx));
+    applyBaseColor(sh, readParam(s, "base_color", ctx, Want::Map), Color3f(1.0f));
+    applyMetallic(sh, readParam(s, "metallic", ctx, Want::Map), 1.0f);
+    applyRoughness(sh, readParam(s, "roughness", ctx, Want::Map), 1.0f);
+    applyNormal(sh, readParam(s, "normal", ctx, Want::Normal));
     d.setIor(asFloat(readParam(s, "ior", ctx), 1.5f));
     d.setSpecular(std::clamp(0.5f * asFloat(readParam(s, "specular", ctx), 1.0f), 0.0f, 1.0f));
     d.setSpecularTransmission(asFloat(readParam(s, "transmission", ctx), 0.0f));
@@ -855,7 +1275,7 @@ void gltfPbr(Shading& sh, const UsdShadeShader& s) {
     d.setEmission(em * asFloat(readParam(s, "emissive_strength", ctx), 1.0f));
     const int alphaMode = static_cast<int>(asFloat(readParam(s, "alpha_mode", ctx), 0.0f));
     if (alphaMode != 0)
-        applyPresence(sh, readParam(s, "alpha", ctx), 1.0f,
+        applyPresence(sh, readParam(s, "alpha", ctx, Want::Map), 1.0f,
                       alphaMode == 1 ? asFloat(readParam(s, "alpha_cutoff", ctx), 0.5f) : 0.0f);
 }
 
@@ -880,6 +1300,7 @@ const MaterialInfo* convertMaterial(const UsdShadeMaterial& mat, Ctx& ctx) {
             info.material = d;
             info.primvar = sh.uv.primvar;
             info.uv = sh.uv.uv;
+            if (ctx.materialsOnly && uniformScale(info.uv)) d->setTextureScale(info.uv.m[0]);
         } else {
             ++ctx.unsupportedShaders;
             ctx.unsupportedIds.insert(id.empty() ? surface.GetPrim().GetName().GetString() : id);
@@ -1815,7 +2236,14 @@ void summarize(Ctx& ctx) {
         for (const std::string& s : ctx.unsupportedIds) ids += (ids.empty() ? "" : ", ") + s;
         w.push_back(std::to_string(ctx.unsupportedShaders) + " malzemenin gölgelendiricisi tanınmadı (" + ids + "), gri kullanıldı");
     }
-    if (ctx.unsupportedNodes) w.push_back(std::to_string(ctx.unsupportedNodes) + " doku düğümü desteklenmiyor (sabit değer kullanıldı)");
+    if (ctx.unsupportedNodes) {
+        std::string names;
+        for (const std::string& n : ctx.unsupportedNodeNames) names += (names.empty() ? " (" : ", ") + n;
+        if (!names.empty()) names += ")";
+        w.push_back(std::to_string(ctx.unsupportedNodes) + " doku ağı pişirilemedi" + names + ", sabit değer kullanıldı");
+    }
+    if (ctx.inexactTextures)
+        w.push_back(std::to_string(ctx.inexactTextures) + " dokunun bağlı parametresi ya da kenar kipi yok sayıldı (doku döşenerek kullanıldı)");
     if (ctx.missingTextures) w.push_back(std::to_string(ctx.missingTextures) + " doku dosyası bulunamadı");
     if (ctx.udimTextures) w.push_back(std::to_string(ctx.udimTextures) + " UDIM dokusu henüz desteklenmiyor");
     if (ctx.emissionTextures) w.push_back(std::to_string(ctx.emissionTextures) + " emisyon dokusu ortalama renge indirildi");
@@ -1830,6 +2258,75 @@ void summarize(Ctx& ctx) {
 } // namespace
 
 bool UsdLoader::available() { return true; }
+
+bool UsdLoader::materialXAvailable() {
+#ifdef PHOTON_HAS_MATERIALX
+    return true;
+#else
+    return false;
+#endif
+}
+
+namespace {
+
+/// Kendi görüşü olmayan, yalnız aynı dosyadaki başka bir malzemeye başvuran malzeme. usdMtlx
+/// MaterialX "look"larını böyle çıkarır (Looks/L/Materials/X → Materials/M_X): kütüphanede kopya olur.
+bool isPlainMaterialReference(const UsdPrim& prim) {
+    SdfReferenceListOp op;
+    if (!prim.GetMetadata(SdfFieldKeys->References, &op)) return false;
+    std::vector<SdfReference> refs;
+    op.ApplyOperations(&refs);
+    if (refs.empty()) return false;
+    for (const SdfReference& r : refs) {
+        if (!r.GetAssetPath().empty() || r.GetPrimPath().IsEmpty()) return false;
+        const UsdPrim target = prim.GetStage()->GetPrimAtPath(r.GetPrimPath());
+        if (!target || !target.IsA<UsdShadeMaterial>()) return false;
+    }
+    for (const SdfPrimSpecHandle& spec : prim.GetPrimStack()) {
+        if (spec->GetPath() != prim.GetPath()) continue; // başvurulan malzemenin kendi tanımı
+        if (!spec->GetProperties().empty() || !spec->GetNameChildren().empty() || !spec->GetVariantSets().empty())
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::vector<UsdLoader::NamedMaterial> UsdLoader::loadMaterials(const std::string& path, std::string* error,
+                                                               std::vector<std::string>* warnings) {
+    registerPlugins();
+    DiagnosticCollector diag;
+    TfDiagnosticMgr::GetInstance().AddDelegate(&diag);
+    TfErrorMark mark;
+    Ctx ctx;
+    ctx.materialsOnly = true;
+    std::vector<NamedMaterial> out;
+    ctx.stage = UsdStage::Open(path, UsdStage::LoadAll);
+    if (ctx.stage) {
+        try {
+            for (const UsdPrim& prim : ctx.stage->Traverse()) {
+                if (!prim.IsA<UsdShadeMaterial>() || isPlainMaterialReference(prim)) continue;
+                const MaterialInfo* info = convertMaterial(UsdShadeMaterial(prim), ctx);
+                if (info && info->material) out.push_back({info->name, info->material});
+            }
+        } catch (const std::exception& e) {
+            if (error) *error = std::string("Malzemeler okunamadı: ") + e.what();
+        }
+    }
+    for (auto it = mark.GetBegin(); it != mark.GetEnd(); ++it) diag.add(it->GetCommentary());
+    mark.Clear();
+    TfDiagnosticMgr::GetInstance().RemoveDelegate(&diag);
+    if (!ctx.stage) {
+        if (error) *error = "Dosya açılamadı: " + path + (diag.m_messages.empty() ? "" : " (" + diag.m_messages.front() + ")");
+        return {};
+    }
+    summarize(ctx);
+    if (diag.m_count > 0)
+        ctx.model.warnings.push_back("USD: " + std::to_string(diag.m_count) + " uyarı (ilki: " + diag.m_messages.front() + ")");
+    if (warnings) *warnings = std::move(ctx.model.warnings);
+    if (out.empty() && error && error->empty()) *error = "Dosyada uygulanabilir malzeme yok: " + path;
+    return out;
+}
 
 ImportedModel UsdLoader::load(const std::string& path, std::string* error, float unitMeters) {
     registerPlugins();

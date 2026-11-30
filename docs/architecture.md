@@ -87,6 +87,17 @@ Katmanların görevleri:
     zamanında yüklenir, derlemede bağımlılık yoktur.
   - Arka ucu olmayan cihaz nedeniyle birlikte "kullanılamaz" görünür. Örnek: "Pascal, sm_61; RT
     çekirdeği yok (OptiX 9, DXR 1.1+ ve RTXPT çalışmaz)".
+- **`VulkanDevice`** (`engine/vulkan_device.*`, `engine/shaders/`): Vulkan 1.1 compute (megakernel ve
+  4 aşamalı wavefront), `VK_KHR_ray_query` donanım RT ve `HybridDevice` (GPU + CPU). GLSL çekirdekleri
+  önceden SPIR-V'e derlenir (`scripts/compile_shaders.sh`); derlemede Vulkan SDK gerekmez.
+  - Malzemeler CPU ile aynı modeldir: `pathtracer_common.glsl` içindeki Disney/OpenPBR BSDF,
+    `materials/disney.cpp`'nin karşılığıdır (EON difüz, F82 kenar tonu, çoklu saçılma telafisi,
+    Kulla–Conty katmanları, Charlie sheen, specular ağırlığı, difüz ve speküler geçirgenlik, VNDF
+    örnekleme). Enerji tabloları CPU'da bir kez kurulur ve binding 20 ile yüklenir; iki taraf aynı
+    sayıları okur. `VulkanV2.DisneyLobesMatchCpu` 15 malzemede ortalamayı %2 içinde tutar (1024
+    örnekte fark %0,5'in altında; eski GLSL modelinde pürüzlü metal %27 sönüktü).
+  - GPU'da henüz yok: anizotropi (teğet yok, izotrop α = r²), normal haritası, ince film, metalik
+    pullar ve yüzey altı saçılma (payı difüze eklenir).
 - **`RenderSession`**: mod politikasını taşır: parti boyu, durma koşulları (hedef, süre,
   uyarlamalı yakınsama), çıktılar (AOV, geçişler) ve gürültü gidermeli çözüm.
   - Final modda parti boyu ölçülen hıza göre ~`batchSeconds` sürecek şekilde büyür. Karo-önce
@@ -126,7 +137,7 @@ testli bir modüldedir (`scene/realtime_scene.*`, `tests/test_realtime_scene.cpp
 | Gölgeler | 2×2 derinlik atlası (4096²), en güçlü 4 ışık | `shadowProjection`: sahne kutusu + kutunun zemine düşen gölge izi kapsanır. PCSS: 16 örnekli engelleyici araması + 32 örnekli Vogel diski; kadraj kenarında söner. Camlar ayrı atlasta, gölgeleri kısmidir (%55). |
 | Temas gölgesi | en üst düzey nesnelerin (grup ise bir alt düzey) zemin izleri | eliptik Gauss; ekran uzayı AO'nun titreşimsiz karşılığı. |
 | Malzeme | `MaterialLibrary::presetFromMaterial` + `DisneyMaterial::*Image()` | Taban rengi, metal, pürüzlülük, specular (F0 = 0.08·s), vernik, emisyon; albedo (sRGB doku), ORM kanalları (G pürüzlülük, B metal), normal (türevlerden kotanjant çerçevesi), kutu eşleme. |
-| Ton eşleme | `buildToneLut`: viewport'un operatörü 64³ LUT (log2 shaper) | Shader'da eğri yeniden yazılmaz; sapma ≤ ~4/255. Beyaz dengesi `whiteBalanceMatrix` ile aynı. |
+| Ton eşleme | `buildToneLut`: viewport'un operatörü 64³ LUT (log2 shaper) | Shader'da eğri yeniden yazılmaz; sapma ≤ ~4/255. Beyaz dengesi `whiteBalanceMatrix` ile aynı. ACES 2.0 / OCIO görünümü `toneMap`'in hızlı yolundan pişer; görünüm değişince (`ocioViewGeneration`) yeniden. |
 
 Çizim sırası (`RasterView::renderRealtime`): gölge atlası → cam derinlik atlası → arka plan (ortam ya
 da düz renk) → opak yüzeyler → zemin (gölge yakalayıcıda yalnız alfa karartması) → cam (arkadan öne;
@@ -147,6 +158,33 @@ profilleri yalnız koni olarak, SSS/dispersiyon/kostik yok, görüntüleyiciden 
 
 Işıklar ve ortam da belgede sade tanımlar olarak tutulur (`LightDesc`, `EnvironmentDesc`); her
 derlemede `buildLights()` / `buildEnvironment()` ile değişmez render nesnelerine dönüşür.
+
+### 3a. İçe aktarma (io/, scene/model_import)
+
+FBX, glTF, Alembic ve USD yükleyicileri ortak `ImportedModel`'i doldurur (io/imported_model.h): düğüm
+ağacı yerel dönüşümlerle, mesh'ler düğümün yerel uzayında, aynı kaynağı kullanan düğümler aynı
+`TriangleMesh`'i paylaşır. `importModelFile` bunu `SceneGraph` grubuna çevirir; `meshes[i]`'nin sırası
+`sourceIndex` olur ve proje dosyası parçaları bu sırayla eşler.
+
+**glTF (io/gltf_loader.cpp, cgltf 1.15).** Her (düğüm, primitive) bir parça; geometri önbelleği
+(primitive, düğüm) anahtarlıdır ama düğüm yalnız iskeletli ya da düğüme özel morf ağırlıklı mesh'te
+anahtara girer, gerisi paylaşılır. İskelet ve morf varsayılan duruşta pişirilir (iskeletli mesh, glTF
+kuralıyla, düğüm dönüşümünü yok sayıp köke birim dönüşümle konur). `EXT_mesh_gpu_instancing` örnekleri
+mesh'i paylaşan çocuk düğümlerdir. Sıkıştırma okumadan önce açılır: meshopt görünümleri `view->data`'ya
+(sahipliği cgltf'te, `cgltf_free` bırakır), Draco primitive'i kendi okuyucusuyla.
+
+Malzemeler motorun Disney/OpenPBR malzemesine gider; tam geçirgen, dokusuz, opak yalıtkan `Dielectric`
+olur (hacim varsa soğurma ve Abbe = 20 / dispersiyon, yoksa ince duvar + ince film). Motor dokuyu yalnız
+taban rengi, pürüz/metal, normal ve opaklıkta taşır: faktör × doku çarpımı bu dördünde türetilmiş dokuya
+pişirilir (taban rengi doğrusal EXR, diğerleri PNG), diğer dokulu girişler dokunun ortalamasıyla alınır
+ve uyarıya yazılır. `KHR_texture_transform` mesh UV'sine uygulanır (tek UV kümesi: taban renginin);
+dönüş yönü spesifikasyonun metnine ve Khronos TextureTransformTest'e uyar (README'deki GLSL'in tersi).
+Işık şiddeti glTF'in sayısal değeriyle alınır; modelin merkezindeki toplam ışınım 50'yi aşarsa dosya
+fotometrik birim yazmıştır (Blender W × 683) ve 683'e bölünür.
+
+Hiyerarşiden önce kaydedilmiş projelerde glTF parçaları dünya uzayına gömülü düz bir liste olarak
+eşleniyordu: bu projelerin kaynak grubunda `"layout": 2` yoktur, `ModelImportOptions::legacyFlatGltf`
+ile aynı düz biçimde açılır ve `SceneNode::legacyFlatImport` yeniden kayıtta korunur.
 
 ## 4. Geri al
 
@@ -212,6 +250,18 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   dispersiyonu, ince duvar (+ film).
 - Parametreler `MaterialPreset` ile taşınır; preset dosyaları ve proje dosyası aynı JSON anahtarlarını
   kullanır (`presetAdvancedToJson/FromJson`), küçük resim önbelleği `presetSignature` ile anahtarlanır.
+- **MaterialX düğüm grafikleri** (`io/mtlx_graph.*`, `io/mtlx_library.*`): malzeme girişine bağlı ağ
+  doğrudan "dosya + UV dönüşümü" değilse küçük bir IR'ye kurulur. Düğümler MaterialX standart
+  kütüphanesinin "temel" (genglsl'de kaynak kodlu) düğümleridir; alt grafikle tanımlı olanlar
+  (place2d, tiledimage, colorcorrect, switch, ...) kütüphanenin kendi `nodegraph`'ından açılır, sabit
+  koşullu dallar kurulurken katlanır. Grafik sabite ya da doğrusal EXR dokuya pişirilir: tüm görüntüler
+  ortak bir afin UV zinciri kullanıyorsa doku uzayında (kaynak çözünürlüğü, döşeme malzemenin UV'sine
+  geçer), değilse ağ UV'sinde. Konum/normal isteyen düğümler pişirilmez (uyarı adı verir). `.mtlx`
+  dosyaları USD'nin usdMtlx eklentisiyle UsdShade'e çevrilip aynı yoldan okunur.
+  Pişmiş doku önbelleğe grafiğin yapısal özetiyle girer (`Graph::hash`; görüntü anahtarı dosya +
+  renk uzayı + değişiklik zamanı): yeniden açılışta yalnız plan ve 128² ortalama hesaplanır.
+- `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili
+  süreç önbelleği; görüntüler yüklendikten sonra değişmez).
 
 ## 5c. Ortam ve gök (lights/)
 
@@ -239,6 +289,45 @@ alfa gölgenin opaklığıdır.
 
 Uyarlamalı örnekleme `Film::relativeError` (sqrt(var/n) / (ortalama + 0.01)) ile karar verir: son
 render'da piksel başına her 8 örnekte, ilerlemeli pass'lerde 3×3 komşulukla.
+
+### 7a. Renk yönetimi (core/color/color_management.*, OpenColorIO 2.6)
+
+`PHOTON_HAS_OCIO` tanımlıysa (third_party/ocio bulunduysa) iki ton eşleme seçeneği OCIO'dan gelir:
+
+| Operatör | Yapılandırma | Ekran → görünüm |
+|---|---|---|
+| `ACES2` | yerleşik, sabit sürüm: `ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6` | `sRGB - Display` → `ACES 2.0 - SDR 100 nits (Rec.709)` |
+| `Ocio` | `RenderSettings::ocio` (`OcioView`: config, display, view, look); config boşsa `$OCIO`, o da yoksa yerleşik | kullanıcının seçtiği; boş alan yapılandırmanın varsayılanı |
+
+Kaynak renk uzayı her yapılandırmada aranan çalışma uzayıdır (`lin_rec709` ve eşdeğer adları, yoksa
+`Config::IdentifyBuiltinColorSpace`). İşlemci `LegacyViewingPipeline` ile kurulur (look geçersiz
+kılma), `getOptimizedCPUProcessor(F32)`.
+
+İki yol:
+- **Hızlı (piksel başına):** OCIO'dan pişirilmiş 97³ 3B LUT, log2 eksen (2⁻¹⁴ … 4096), dört yüzlü
+  aradeğerleme (`color_detail::displayViewFast`). Viewport, küçük resimler ve gerçek zamanlı modun
+  64³ LUT'u bunu kullanır. Ortalama sapma ~0.07/255; çok doygun mavide en çok ~12/255 (ACES 2'nin
+  gamut sıkıştırması keskin).
+- **Birebir (satır):** `toneMapRow` → `displayViewExact`, OCIO'nun kendisi (~0.5 µs/piksel). PNG/JPEG
+  kayıtları bununla, satırlara bölünmüş `std::thread`'lerle (paylaşılan havuzun içinden çağrılabildiği
+  için havuz kullanılmaz).
+
+`setOcioView` süreç geneli görünümü kurar; çözülemezse hata metni döner ve `Ocio` operatörü ACES 2'ye
+düşer. Her değişiklik `ocioViewGeneration`'ı artırır; render denetleyicisi ve viewport LUT'u buna bakıp
+yeniden üretir. OCIO yoksa iki seçenek ACES 1 eğrisine düşer, arayüzde gizlenir.
+
+**Doku renk uzayları.** `classifyColorSpace` adı (OCIO, MaterialX ya da USD adı: `srgb_texture`,
+`acescg`/`lin_ap1`, `lin_displayp3`, `adobergb`, `ACES2065-1`, `raw`, ...) yerleşik yapılandırmanın
+takma adlarıyla çözer: sRGB Rec.709 motorun kendi sRGB çözücüsünde, doğrusal Rec.709 ve veri
+dönüşümsüz, diğerleri `colorSpaceToWorking` (önbellekli OCIO işlemcisi) ile çevrilir. USD
+yükleyicide kaynak: özelliğin `colorSpace` meta verisi, yoksa en güçlü katmanın
+`customLayerData["colorSpace"]`'i (usdMtlx MaterialX belgesinin `colorspace`'ini oraya yazar). Renk
+sabitleri (`color3f` girişler) de aynı dönüşümden geçer; çevrilen dokular önbellek anahtarına
+`|ocio:<ad>` ekler.
+
+**Sınırlar:** çalışma uzayı doğrusal Rec.709 (ACEScg render uzayı yok); sRGB dışı ekranlar için PNG'ye
+cICP/ICC etiketi yazılmaz; UsdLux ışık renkleri çevrilmez; OCIO yapılandırma dosyası projeye
+paketlenmez (yol olduğu gibi saklanır).
 
 ## 8. Uygulama dosyaları (src/app)
 

@@ -20,6 +20,7 @@
 #include "engine/denoiser.h"
 #include "core/image/imager.h"
 #include "core/math/constants.h"
+#include "core/platform/path.h"
 
 #include <imgui_stdlib.h>
 #include <algorithm>
@@ -284,7 +285,7 @@ bool Application::textureSlot(const char* label, std::string& path) {
     ImGui::PushStyleColor(ImGuiCol_Text, path.empty() ? pal.textFaint : pal.text);
     if (ImGui::Button(text.c_str(), ImVec2(ImGui::GetContentRegionAvail().x - clearW, 0))) {
         std::string p = path;
-        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp"}};
+        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
         if (showFileDialog(p, FileDialogMode::Open, label, f, 1)) {
             path = p;
             changed = true;
@@ -1370,17 +1371,86 @@ void Application::drawCameraProps() {
     }
 }
 
+// OCIO görünümü: yapılandırma (yerleşik ACES 2.1, $OCIO ya da .ocio dosyası) → ekran → görünüm → look.
+void Application::drawOcioViewProps() {
+    OcioView& v = m_s.settings.ocio;
+    if (!m_ocioInfoValid || m_ocioInfoFor != v.config) {
+        m_ocioInfo = inspectOcioConfig(v.config);
+        m_ocioInfoFor = v.config;
+        m_ocioInfoValid = true;
+    }
+    const OcioConfigInfo& info = m_ocioInfo;
+    ui::Prop("Yapılandırma", info.source.c_str());
+    std::string label;
+    if (!v.config.empty()) label = pathToUtf8(pathFromUtf8(v.config).filename());
+    else label = info.source == builtinOcioConfig() ? "Yerleşik ACES 2.1" : "Ortam ($OCIO)";
+    const float resetW = v.config.empty() ? 0.0f : ImGui::GetFrameHeight();
+    if (ui::GhostButton((label + "##ocfg").c_str(), ImVec2(-(resetW > 0 ? resetW + 4.0f : 0.0f), 0))) {
+        std::string path;
+        FileDialogFilter f[] = {{"OCIO yapılandırması", "*.ocio;*.ocioz"}, {"Tüm dosyalar", "*.*"}};
+        if (showFileDialog(path, FileDialogMode::Open, "OCIO yapılandırması seç", f, 2)) v = OcioView{path, "", "", ""};
+    }
+    if (resetW > 0.0f) {
+        ImGui::SameLine(0, 4);
+        if (ui::GhostButton("x##ocrst", ImVec2(resetW, 0))) v = OcioView{};
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Yerleşik ACES 2.1 yapılandırmasına dön");
+    }
+    if (!info.error.empty()) {
+        ImGui::TextColored(ui::palette().danger, "%s", info.error.c_str());
+        return;
+    }
+    const std::string display = v.display.empty() ? info.defaultDisplay : v.display;
+    ui::Prop("Ekran", "Görüntünün gösterileceği ekranın renk uzayı (sRGB, Display P3, Rec.1886, HDR...)");
+    if (ImGui::BeginCombo("##ocdisp", display.c_str())) {
+        for (const std::string& d : info.displays)
+            if (ImGui::Selectable(d.c_str(), d == display)) {
+                v.display = d;
+                v.view.clear();
+            }
+        ImGui::EndCombo();
+    }
+    const std::vector<std::string>* views = nullptr;
+    for (size_t i = 0; i < info.displays.size(); ++i)
+        if (info.displays[i] == display) views = &info.views[i];
+    const std::string view = !v.view.empty() ? v.view : (views && !views->empty() ? views->front() : std::string());
+    ui::Prop("Görünüm", "Sahne ışığının ekrana nasıl çevrileceği (ton eşleme)");
+    if (ImGui::BeginCombo("##ocview", view.c_str())) {
+        if (views)
+            for (const std::string& w : *views)
+                if (ImGui::Selectable(w.c_str(), w == view)) v.view = w;
+        ImGui::EndCombo();
+    }
+    if (!info.looks.empty()) {
+        ui::Prop("Look", "Yapılandırmanın renk düzeltme görünümleri (isteğe bağlı)");
+        if (ImGui::BeginCombo("##oclook", v.look.empty() ? "Yok" : v.look.c_str())) {
+            if (ImGui::Selectable("Yok", v.look.empty())) v.look.clear();
+            for (const std::string& l : info.looks)
+                if (ImGui::Selectable(l.c_str(), l == v.look)) v.look = l;
+            ImGui::EndCombo();
+        }
+    }
+    if (const std::string err = ocioViewError(); !err.empty()) ImGui::TextColored(ui::palette().warning, "%s", err.c_str());
+}
+
 void Application::drawImageProps() {
     if (ui::Section(ICON_CONTRAST, "Ton ve pozlama")) {
         if (ui::BeginProps("tone")) {
-            ui::Prop("Ton eşleme", "HDR ışığı ekrana sığdıran eğri. Ürün görselleri için PBR Nötr önerilir.");
-            const ToneMapOperator ops[] = {ToneMapOperator::PBRNeutral, ToneMapOperator::AgX, ToneMapOperator::ACES,
-                                           ToneMapOperator::Filmic, ToneMapOperator::Reinhard, ToneMapOperator::Linear};
+            ui::Prop("Ton eşleme", "HDR ışığı ekrana sığdıran eğri. Ürün görselleri için PBR Nötr, film ve VFX için "
+                                   "ACES 2.0 önerilir. OCIO görünümü stüdyo yapılandırmalarını (.ocio) kullanır.");
+            const ToneMapOperator ops[] = {ToneMapOperator::PBRNeutral, ToneMapOperator::AgX,     ToneMapOperator::ACES2,
+                                           ToneMapOperator::ACES,       ToneMapOperator::Filmic,  ToneMapOperator::Reinhard,
+                                           ToneMapOperator::Linear,     ToneMapOperator::Ocio};
             if (ImGui::BeginCombo("##tmo", toneMapName(m_s.settings.tmo))) {
-                for (ToneMapOperator op : ops)
+                for (ToneMapOperator op : ops) {
+                    if (isOcioToneMap(op) && !colorManagementAvailable()) continue;
                     if (ImGui::Selectable(toneMapName(op), op == m_s.settings.tmo)) m_s.settings.tmo = op;
+                    if (ImGui::IsItemHovered() && op == ToneMapOperator::ACES2)
+                        ImGui::SetTooltip("Akademinin en yeni görünüm dönüşümü (OpenColorIO). Doygun ışıklar doğal biçimde "
+                                          "beyaza gider, renk tonu kaymaz.");
+                }
                 ImGui::EndCombo();
             }
+            if (m_s.settings.tmo == ToneMapOperator::Ocio) drawOcioViewProps();
             ui::Prop("Pozlama (EV)", "+1 EV = iki kat parlak. Birikimi sıfırlamaz.");
             ui::SliderF("##ev", &m_s.settings.exposure, -5.0f, 5.0f, "%+.2f EV");
             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) m_s.settings.exposure = 0.0f;

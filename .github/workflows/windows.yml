@@ -4,7 +4,7 @@
 #
 # Bağımlılıklar vcpkg'siz gelir (fetch-release preset'i, CMake FetchContent); Intel OIDN ve
 # Embree'nin resmi Windows paketleri scripts/fetch_deps.ps1 ile third_party/'ye iner, OpenUSD
-# scripts/build_usd.ps1 ile kaynaktan derlenir (önbellekli).
+# scripts/build_usd.ps1, OpenColorIO scripts/build_ocio.ps1 ile kaynaktan derlenir (önbellekli).
 name: Windows
 
 on:
@@ -39,14 +39,22 @@ jobs:
 
       # OpenUSD kaynaktan derlenir (ilk sefer ~30 dk); betik değişmedikçe önbellekten gelir. Önbellek
       # derlemeden hemen sonra kaydedilir: sonraki adımlar (testler) başarısız olsa da yeniden derlenmez.
-      - name: OpenUSD ve oneTBB önbelleği
+      - name: OpenUSD, oneTBB ve MaterialX önbelleği
         id: usd-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             third_party/usd
             third_party/tbb
+            third_party/materialx
           key: openusd-${{ runner.os }}-${{ hashFiles('scripts/build_usd.ps1') }}
+
+      - name: OpenColorIO önbelleği
+        id: ocio-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: third_party/ocio
+          key: ocio-${{ runner.os }}-${{ hashFiles('scripts/build_ocio.ps1') }}
 
       - name: OIDN ve Embree (resmi Windows paketleri)
         shell: pwsh
@@ -79,17 +87,31 @@ jobs:
           path: |
             third_party/usd
             third_party/tbb
+            third_party/materialx
           key: openusd-${{ runner.os }}-${{ hashFiles('scripts/build_usd.ps1') }}
+
+      - name: OpenColorIO (kaynaktan, önbellekli)
+        shell: pwsh
+        run: ./scripts/build_ocio.ps1
+
+      - name: OpenColorIO önbelleğini kaydet
+        if: steps.ocio-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/ocio
+          key: ocio-${{ runner.os }}-${{ hashFiles('scripts/build_ocio.ps1') }}
 
       - name: Yapılandır
         shell: pwsh
         run: |
-          cmake --preset fetch-release
+          cmake --preset fetch-release | Tee-Object -Variable cfg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # USD bulunamazsa içe aktarma sessizce kapanırdı; CI'da bulunması şart.
+          # USD ya da MaterialX bulunamazsa içe aktarma sessizce kapanırdı; CI'da bulunmaları şart.
           if (-not (Select-String -Path build/fetch-release/CMakeCache.txt -Pattern '^pxr_DIR:PATH=.*third_party/usd' -Quiet)) {
             throw 'OpenUSD bulunamadı'
           }
+          if (-not ($cfg -match 'MaterialX: found')) { throw 'MaterialX bulunamadı' }
+          if (-not ($cfg -match 'OpenColorIO: found')) { throw 'OpenColorIO bulunamadı' }
 
       - name: Derle
         shell: pwsh
@@ -115,9 +137,13 @@ jobs:
           # OpenUSD: usd_ms.dll ve eklenti tanımları (usd\, plugin\usd\) pakette mi?
           ./photon_render.exe "$env:GITHUB_WORKSPACE/tests/data/golden/cornell_specular.usda" --res 96x96 --spp 4 --out "$env:RUNNER_TEMP\duman_usd.png"
           if ($LASTEXITCODE -ne 0) { throw "photon_render (USD) çıkış kodu $LASTEXITCODE" }
+          # OpenColorIO: DLL pakette mi, ACES 2.0 görünümü çalışıyor mu?
+          ./photon_render.exe ornekler/vitrin.photon --res 160x90 --spp 2 --tonemap aces2 --out "$env:RUNNER_TEMP\duman_aces2.png"
+          if ($LASTEXITCODE -ne 0) { throw "photon_render (ACES 2) çıkış kodu $LASTEXITCODE" }
           Pop-Location
           if ((Get-Item "$env:RUNNER_TEMP\duman.png").Length -lt 1000) { throw 'duman.png boş' }
           if ((Get-Item "$env:RUNNER_TEMP\duman_usd.png").Length -lt 1000) { throw 'duman_usd.png boş' }
+          if ((Get-Item "$env:RUNNER_TEMP\duman_aces2.png").Length -lt 500) { throw 'duman_aces2.png boş' }
 
       - name: SHA-256
         shell: pwsh

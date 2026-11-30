@@ -127,11 +127,14 @@ void RenderController::setSettings(const RenderSettings& rs) {
 }
 
 void RenderController::setDisplay(ToneMapOperator tmo, float exposureEV) {
+    // OCIO görünümü (yapılandırma, ekran, görünüm, look) değişince de ekran görüntüsü yenilenir.
+    const uint64_t gen = tmo == ToneMapOperator::Ocio ? ocioViewGeneration() : 0;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
-        if (tmo == m_tmo && exposureEV == m_exposure) return;
+        if (tmo == m_tmo && exposureEV == m_exposure && gen == m_ocioGeneration) return;
         m_tmo = tmo;
         m_exposure = exposureEV;
+        m_ocioGeneration = gen;
         m_retonemap = true;
     }
     m_cv.notify_all();

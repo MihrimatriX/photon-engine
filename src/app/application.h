@@ -73,6 +73,12 @@ private:
     RasterView::Realtime m_rtInputs;
     std::string m_rtEnvKey;
     int m_rtLutOp = -1;
+    uint64_t m_rtLutGen = 0;
+    // OCIO görünümü paneli: yapılandırmanın içeriği yalnız yapılandırma değişince yeniden okunur.
+    OcioConfigInfo m_ocioInfo;
+    std::string m_ocioInfoFor;
+    bool m_ocioInfoValid = false;
+    void drawOcioViewProps();
     size_t m_rasterTris = 0;           ///< Son GPU çizimindeki üçgen sayısı (rozet)
     /// ImGui::Render() sonrası, çizim listesi GPU'ya gitmeden hemen önce: GPU modunun
     /// dokusunu bu karenin kamerasıyla günceller (bir kare gecikme olmaz).
@@ -167,6 +173,8 @@ public:
     void savePrefs();
     void addRecent(const std::string& path);
     void applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& preset);
+    /// MaterialX dosyasının malzemeleri kütüphaneye ("MaterialX" kategorisi); seçili parça varsa ilki ona.
+    void importMaterialXFile(const std::string& path);
     void applyEnvironment(const EnvAsset& env);
     void applyEnvironmentNow(const EnvAsset& env);
     void applyStudio(const StudioPreset& studio);
@@ -199,6 +207,7 @@ public:
     void confirmDiscard(std::function<void()> action);
     void openModelDialog();
     void openHdrDialog();
+    void openMaterialXDialog();
     void exportViewport();
     void saveMaterialToLibrary(const std::string& name);
     void copyMaterial();

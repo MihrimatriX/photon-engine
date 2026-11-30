@@ -77,7 +77,12 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   halkalanma yok). Kenarlarda merdivenlenme ve moiré azalır.
 - **Görüntüleyici (imager):** bloom, yıldız parlaması (glare), beyaz dengesi (K + ton), kontrast,
   doygunluk, vinyet, renk sapması; viewport ve son render'da (EXR ham kalır).
-- Ton eşleme: **Khronos PBR Nötr** (ürün renkleri için), AgX, ACES, Hable; EV pozlama; sRGB + titreşimli 8-bit.
+- Ton eşleme: **Khronos PBR Nötr** (ürün renkleri için), AgX, **ACES 2.0**, ACES 1, Hable; EV pozlama; sRGB + titreşimli 8-bit.
+- **Renk yönetimi (OpenColorIO 2.6):** ACES 2.0 görünüm dönüşümü OCIO'nun yerleşik ACES 2.1
+  yapılandırmasıyla birebir (dosyaya kayıt OCIO'nun kendisiyle, viewport 97³ LUT ile); **OCIO görünümü**
+  seçeneğiyle stüdyonun kendi `.ocio` yapılandırması, ekranı (sRGB, Display P3, Rec.2100-PQ, ...),
+  görünümü ve look'u. USD ve MaterialX dokularının ve renk girişlerinin renk uzayları (`acescg`,
+  `lin_displayp3`, `adobergb`, `srgb_texture`, belge düzeyi `colorspace` dahil) çalışma uzayına çevrilir.
 - **Işık ve kamera araçları (Maverick / KeyShot / Marmoset tarzı):** *Parlamayı yerleştir* — modelde
   tıklanan noktaya ışığın yansıması düşer (ayna kuralı, ışığın uzaklığı korunur); ışık rengi **Kelvin**
   (1500–12000 K, hazır değerler); **lens kaydırma** ve tek tıkla **iki noktalı perspektif** (mimaride
@@ -109,9 +114,26 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   dönüşümü). UsdLux ışıkları (fiziksel birimlerle), **DomeLight HDRI ortamı** ve kameralar (alan
   derinliği dahil). Dikdörtgen, disk, küre ve silindir (tüp) ışıkları motorda birebir aynı şekil ve
   tek yüzlülükle gelir (yalnız ShapingAPI'li küre ışığı yarıçapsız spot olur).
+- **MaterialX (.mtlx)** (MaterialX 1.39, USD'nin usdMtlx eklentisiyle): `.mtlx` dosyasını pencereye
+  bırakın ya da Dosya → MaterialX malzemesi aç; malzemeler Kütüphane → Malzeme → **MaterialX**
+  kategorisine eklenir, seçili parça varsa ilki ona uygulanır. USD sahnesindeki `@x.mtlx@` başvuruları da
+  okunur. Düğüm grafikleri (renk düzeltme, karışım, matematik, rampa, dama, Perlin / hücre / Worley /
+  fraktal gürültü, place2d, tiledimage, ...) MaterialX standart kütüphanesinin kendi tanımıyla açılıp
+  dokuya pişirilir: yalnız UV dönüşümü olan ağlar kaynak dokunun çözünürlüğünde (döşeme malzemeye
+  geçer), diğerleri 4K'ya kadar. Konum/normal isteyen 3B düğümler (noise3d, position, triplanar) henüz
+  pişirilmez; uyarı düğümün adını verir ve sabit değer kullanılır.
 - **Alembic (.abc)** (Houdini, Maya, Marvelous Designer, Blender, C4D önbellekleri): Xform hiyerarşisi,
   PolyMesh ve SubD, yüz kümeleri malzeme parçası olur, seçilen kare okunur; birim yazan uygulamadan tahmin edilir.
-- OBJ, glTF / GLB. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi;
+- **glTF 2.0 (.gltf, .glb)** (Blender, Sketchfab, three.js, glTF-Transform/gltfpack çıktıları): düğüm
+  hiyerarşisi ve adlar, paylaşılan mesh'ler ve `EXT_mesh_gpu_instancing` örnekleri, KHR_lights_punctual
+  ışıkları ve kameralar, iskeletli ve morf hedefli mesh'lerin varsayılan duruşu. Malzemeler
+  metal/pürüzlülük ve speküler/parlaklıktan, `KHR_materials_*` uzantılarının tamamıyla (geçirgenlik,
+  hacim soğurması, IOR, dispersiyon, vernik, sheen, speküler, ince film, anizotropi, difüz geçirgenlik,
+  emisyon gücü, ışıksız); tam geçirgen yalıtkanlar motorun cam malzemesine geçer. `KHR_texture_transform`,
+  sparse ve nicemlenmiş öznitelikler, **Draco** ve **meshopt** sıkıştırması, **WebP** dokular
+  (`EXT_texture_webp`). Henüz yok: KTX2/BasisU dokular, emisyon dokusu (ortalaması alınır), animasyon,
+  malzeme varyantı seçimi (varsayılanlar alınır); her biri içe aktarma uyarısıyla bildirilir.
+- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi;
   "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
   bırakma, **son dosyalar** menüsü.
 
@@ -127,8 +149,12 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   (ZIP); başka makinede kaynak model olmadan açılır. Ayrıntı: `integrations/README.md`.
 
 **Cihazlar ve modlar**
-- Render iki eksende ayrılır: hangi cihazda (`RenderDevice`: bugün CPU; GPU arka uçları aynı
-  arayüze eklenecek) ve hangi modda (`RenderSession`: Etkileşimli viewport ya da Son render).
+- Render iki eksende ayrılır: hangi cihazda (`RenderDevice`: CPU ya da Vulkan GPU, aynı arayüz)
+  ve hangi modda (`RenderSession`: Etkileşimli viewport ya da Son render).
+- **Vulkan GPU yolu:** hesaplama çekirdeği (megakernel ya da wavefront), donanım ışın izleme
+  (`VK_KHR_ray_query`) ve GPU + CPU birlikte (hibrit). Malzemeler CPU ile aynı modelle hesaplanır
+  (katmanlı Disney/OpenPBR: 15 malzemede fark %0,5'in altında). GPU'da henüz yok: anizotropi, normal
+  haritası, ince film, metalik pullar, yüzey altı saçılma.
   Viewport, son render, turntable ve CLI tek yoldan geçer. Makinedeki GPU'lar donanım bilgisiyle
   listelenir (ör. GTX 1080: sm_61, RT çekirdeği yok). Ayrıntı: `docs/architecture.md` §2b.
 - **Gerçek zamanlı mod (oyun motoru gibi):** viewport'ta OpenGL ile anında PBR — GGX metal/pürüzlülük,
@@ -160,8 +186,10 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch_deps.ps1
 $env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
 . .\scripts\devshell.ps1
 
-# 3) İsteğe bağlı, bir kez: OpenUSD'yi kaynaktan derle (~30 dk) — third_party/usd, third_party/tbb
+# 3) İsteğe bağlı, bir kez: OpenUSD + MaterialX'i kaynaktan derle (~30 dk) — third_party/usd, tbb, materialx
 powershell -ExecutionPolicy Bypass -File scripts\build_usd.ps1
+#    ve OpenColorIO (renk yönetimi, ACES 2.0; ~5 dk) — third_party/ocio
+powershell -ExecutionPolicy Bypass -File scripts\build_ocio.ps1
 
 # 4) Yapılandır, derle, test et
 cmake --preset release
@@ -180,7 +208,8 @@ isteğe bağlıdır (yoksa motorun kendi BVH'si ve basit bulanıklık kullanıl�
 sudo apt install build-essential cmake ninja-build libgl-dev libx11-dev libxrandr-dev \
                  libxinerama-dev libxcursor-dev libxi-dev
 bash scripts/fetch_deps.sh   # isteğe bağlı: Embree 4 + OIDN 2 (Linux paketleri)
-bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD + oneTBB (~15 dk, bir kez)
+bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD + oneTBB + MaterialX (~15 dk, bir kez)
+bash scripts/build_ocio.sh   # isteğe bağlı: OpenColorIO 2.6 (ACES 2.0, renk uzayları; ~5 dk, bir kez)
 cmake --preset fetch-release -DGLFW_BUILD_WAYLAND=OFF
 cmake --build --preset fetch-release
 ctest --preset fetch-release
@@ -214,6 +243,8 @@ build\release\photon_render.exe sahne.photon --res 1920x1080 --spp 256 --out ren
 `photon_render` arayüzsüz render ve ölçüm aracıdır: `--threads N`, `--bounces N`,
 `--no-denoise`, `--stats stats.json` (süre, Mörnek/sn), `--noise 0.02` (uyarlamalı örnekleme),
 `--min-spp N`, `--clamp 10` (dolaylı parlama sınırı), `--time 60` (süre sınırı),
+`--tonemap aces2|agx|pbr-neutral|aces1|filmic|reinhard|linear|ocio` (projedekinin yerine),
+`--ocio-config yol.ocio --ocio-display "sRGB - Display" --ocio-view ... --ocio-look ...` (OCIO görünümü),
 `--filter blackman-harris --filter-width 1.5` (piksel filtresi), `--passes` (çıktı `.exr` ise tüm
 render geçişleri tek dosyada), `--device auto|cpu|cuda:0` ve `--list-devices` (render cihazları). Model olarak `.obj`, `.gltf`, `.glb`, `.fbx`, `.abc`, `.usd`/`.usda`/`.usdc`/`.usdz` verilebilir.
 Projedeki görüntüleyici ayarları PNG/JPEG çıktısına uygulanır.
@@ -234,7 +265,8 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 | `PHOTON_ENABLE_OIDN` | `ON` | `third_party/oidn` bulunursa gürültü giderme |
 | `PHOTON_ENABLE_SIMD` | `ON` | AVX2/FMA |
 | `PHOTON_ENABLE_ALEMBIC` | `ON` | `.abc` içe aktarma (kurulu Alembic ya da 1.8.12 kaynaktan; CMake ≥ 3.29) |
-| `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
+| `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma; USD MaterialX desteğiyle derlendiyse `.mtlx` ve düğüm grafikleri de (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
+| `PHOTON_ENABLE_OCIO` | `ON` | `third_party/ocio` bulunursa OpenColorIO renk yönetimi: ACES 2.0, OCIO görünümleri, doku renk uzayları (bir kez: `scripts/build_ocio.ps1` / `build_ocio.sh`) |
 | `PHOTON_ENABLE_ASAN` | `OFF` | AddressSanitizer |
 
 ---
@@ -245,6 +277,7 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    yukarı ekseni onaylayın. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
+   MaterialX (`.mtlx`) dosyası bırakılırsa malzemeleri kütüphaneye eklenir, seçili parçaya ilki uygulanır.
 3. **Kütüphane → Ortam / Stüdyo** ile aydınlatmayı değiştirin. Ortamı **Özellikler → Ortam**'dan döndürün.
 4. Parçayı tıklayıp **W / E / R** ile taşıyın, döndürün, ölçekleyin (Ctrl+tık ile birden çok nesne;
    Ctrl basılıyken adımlı). Sahne panelinde sürükleyerek gruplara taşıyın, **Ctrl+G** ile gruplayın,
@@ -261,7 +294,7 @@ Tüm kısayollar: **F1**.
 
 ```
 src/
-├── core/          matematik, renk (+ spektral), görüntü + G/Ç, ton eşleme, görüntüleyici, RNG, örnekleme
+├── core/          matematik, renk (+ spektral, OCIO renk yönetimi), görüntü + G/Ç, ton eşleme, görüntüleyici, RNG, örnekleme
 │                  (+ faz fonksiyonu), iş parçacıkları
 ├── geometry/      küre, üçgen, mesh, kendi BVH'miz
 ├── materials/     Lambert, ayna, cam (hacim, dispersiyon, ince duvar), Disney Principled (SSS, ince film,
@@ -271,7 +304,7 @@ src/
 ├── camera/        perspektif, ince mercek (alan derinliği), ortografik
 ├── samplers/      bağımsız, tabakalı, Owen-Sobol
 ├── integrators/   yol izleyici (ortamlar, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
-├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; ortak içe aktarma katmanı (kaynak, sarma, dokular)
+├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
 ├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, proje dosyası, geri al
 ├── ui/            tema + fontlar, ortak widget'lar, orbit kamera, dosya diyaloğu

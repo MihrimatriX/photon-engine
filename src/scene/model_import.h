@@ -25,6 +25,9 @@ struct ModelImportOptions {
     bool zUp = false;
     /// Alembic: okunacak zaman (saniye); < 0 → ilk kare.
     double alembicTime = -1.0;
+    /// glTF'i eski düz biçimde aç (her primitive dünya uzayına gömülü "Parça N"): düğüm ağacından
+    /// önce kaydedilmiş projeler parçalarını bu sırayla ve bu uzayda eşler.
+    bool legacyFlatGltf = false;
 };
 
 /// Model dosyasından gelen kameralar, ışıklar ve ortam (FBX: 3ds Max, Maya, Blender; USD).
@@ -52,15 +55,30 @@ bool isSupportedModelFile(const std::string& path);
 /// Dosya diyaloğu filtresi için desteklenen uzantılar ("*.obj;*.fbx;...").
 std::string supportedModelPatterns();
 
-/// Dosyayı okuyup bir grup düğümü döndürür. OBJ/glTF: her mesh bir çocuk ("Parça N").
-/// FBX/Alembic: dosyadaki düğüm hiyerarşisi, adlar ve yerel dönüşümler korunur; aynı mesh'i
+/// Dosyayı okuyup bir grup düğümü döndürür. OBJ: her mesh bir çocuk ("Parça N").
+/// FBX/glTF/Alembic/USD: dosyadaki düğüm hiyerarşisi, adlar ve yerel dönüşümler korunur; aynı mesh'i
 /// kullanan düğümler geometriyi paylaşır. Mesh düğümlerinin sourceIndex'i dosyadaki kararlı
 /// sıradır (proje yeniden yüklemede eşleme). Malzemesi olmayan parçalar nötr gri plastik alır.
 /// Başarısızsa nullptr ve @p error dolar; @p warnings (varsa) kayıpsız olmayan dönüşümleri sayar.
-/// @p extras doluysa dosyadaki kameralar ve ışıklar (FBX, USD) ve kubbe ortamı (USD) da okunur.
+/// @p extras doluysa dosyadaki kameralar ve ışıklar (FBX, glTF, USD) ve kubbe ortamı (USD) da okunur.
 std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string* error = nullptr,
                                            const ModelImportOptions& options = {},
                                            std::vector<std::string>* warnings = nullptr,
                                            ImportExtras* extras = nullptr);
+
+/// MaterialX belgesi mi (.mtlx) ve bu derlemede okunabilir mi?
+bool isSupportedMaterialFile(const std::string& path);
+/// Bu derleme MaterialX malzemesi okuyabiliyor mu (OpenUSD MaterialX desteğiyle)?
+bool materialFileImportAvailable();
+
+/// Dosyadaki malzemeler (MaterialX .mtlx; nesneye uygulanmak üzere, geometrisiz). Düğüm grafikleri
+/// standart kütüphanenin tanımıyla değerlendirilir; dokuya bağlı sonuçlar doku önbelleğine pişirilir.
+/// Başarısızsa boş ve @p error dolar; @p warnings kayıpsız olmayan dönüşümleri sayar.
+struct NamedMaterial {
+    std::string name;
+    std::shared_ptr<Material> material;
+};
+std::vector<NamedMaterial> importMaterialFile(const std::string& path, std::string* error = nullptr,
+                                              std::vector<std::string>* warnings = nullptr);
 
 } // namespace photon

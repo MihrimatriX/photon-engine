@@ -28,6 +28,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -65,6 +66,9 @@ struct Options {
     float shutterAngle = -1.0f; ///< < 0 → projedeki / varsayılan 180°
     bool guiding = false;
     std::string gpuMode;        ///< auto|megakernel|wavefront|rt
+    std::string tonemap;        ///< boş → projedeki değer
+    OcioView ocio;              ///< --ocio-* (biri verilirse ton eşleme "ocio" olur)
+    bool ocioSet = false;
 };
 
 void usage() {
@@ -74,7 +78,10 @@ void usage() {
                  "              [--filter box|triangle|gaussian|blackman-harris] [--filter-width piksel]\n"
                  "              [--passes]  (çıktı .exr: render geçişleri, LG_*, Cryptomatte tek dosyada)\n"
                  "              [--motion-blur] [--shutter 180] [--guiding]\n"
-                 "              [--device auto|cpu|vulkan:0|hybrid] [--gpu-mode auto|megakernel|wavefront|rt] [--list-devices]\n";
+                 "              [--device auto|cpu|vulkan:0|hybrid] [--gpu-mode auto|megakernel|wavefront|rt] [--list-devices]\n"
+                 "              [--tonemap pbr-neutral|agx|aces2|aces1|filmic|reinhard|linear|ocio]\n"
+                 "              [--ocio-config dosya.ocio] [--ocio-display ad] [--ocio-view ad] [--ocio-look ad]\n"
+                 "                (OCIO: varsayılan yapılandırma $OCIO, yoksa yerleşik ACES 2.1)\n";
 }
 
 void printDevices() {
@@ -138,6 +145,11 @@ int main(int argc, char** argv) {
         else if (a == "--shutter") o.shutterAngle = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--guiding") o.guiding = true;
         else if (a == "--gpu-mode") o.gpuMode = next();
+        else if (a == "--tonemap") o.tonemap = next();
+        else if (a == "--ocio-config") { o.ocio.config = next(); o.ocioSet = true; }
+        else if (a == "--ocio-display") { o.ocio.display = next(); o.ocioSet = true; }
+        else if (a == "--ocio-view") { o.ocio.view = next(); o.ocioSet = true; }
+        else if (a == "--ocio-look") { o.ocio.look = next(); o.ocioSet = true; }
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (!a.empty() && a[0] != '-') o.input = a;
         else { usage(); return 2; }
@@ -171,8 +183,10 @@ int main(int argc, char** argv) {
         data.lights.push_back(l);
         data.camera = {{"target", {278, 273, 277.5}}, {"radius", 1050}, {"theta", PI * 0.5f}, {"phi", -PI * 0.5f}, {"fov", 40}};
     } else if (isSupportedModelFile(o.input)) {
-        auto node = importModelFile(o.input, &err);
+        std::vector<std::string> importWarnings;
+        auto node = importModelFile(o.input, &err, {}, &importWarnings);
         if (!node) { std::cerr << err << std::endl; return 1; }
+        for (const std::string& w : importWarnings) std::cerr << "Uyarı: " << w << std::endl;
         // Uygulamadaki "boş sahneye model" yolunun aynısı: modeli zemine oturt ve
         // ortala, "Ürün Stüdyosu" preset'ini (HDRI + softbox'lar) uygula.
         if (const AABB nb = SceneGraph::nodeWorldBounds(*node); nb.pMin.x <= nb.pMax.x) {
@@ -217,7 +231,23 @@ int main(int argc, char** argv) {
     rs.numThreads = o.threads;
     rs.maxBounces = o.bounces > 0 ? o.bounces : data.render.value("maxBounces", 8);
     rs.denoiseEnabled = o.denoise;
-    rs.tmo = static_cast<ToneMapOperator>(data.render.value("toneMap", static_cast<int>(ToneMapOperator::PBRNeutral)));
+    rs.tmo = static_cast<ToneMapOperator>(
+        std::clamp(data.render.value("toneMap", static_cast<int>(ToneMapOperator::PBRNeutral)), 0, kToneMapOperatorMax));
+    rs.ocio = ocioViewFromJson(data.render.value("ocio", nlohmann::json::object()));
+    if (o.ocioSet) {
+        rs.ocio = o.ocio;
+        rs.tmo = ToneMapOperator::Ocio;
+    }
+    if (!o.tonemap.empty() && !toneMapFromId(o.tonemap, rs.tmo)) {
+        std::cerr << "Bilinmeyen ton eşleme: " << o.tonemap << std::endl;
+        return 1;
+    }
+    if (rs.tmo == ToneMapOperator::Ocio) {
+        std::string ocioError;
+        if (!setOcioView(rs.ocio, &ocioError)) std::cerr << "Uyarı: " << ocioError << " (ACES 2.0 kullanılıyor)\n";
+    }
+    if (isOcioToneMap(rs.tmo) && !colorManagementAvailable())
+        std::cerr << "Uyarı: bu derlemede OpenColorIO yok, ACES 1 eğrisi kullanılıyor\n";
     rs.exposure = data.render.value("exposure", 0.0f);
     rs.adaptiveSampling = o.noise > 0.0f;
     if (o.noise > 0.0f) rs.noiseThreshold = o.noise;
