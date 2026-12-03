@@ -33,6 +33,7 @@ struct ImportedNode {
     std::vector<int> meshes;  ///< ImportedModel::meshes sırası
     std::vector<ImportedNode> children;
     std::vector<int> volumes; ///< ImportedModel::volumes sırası (düğümün yerel uzayında)
+    bool visible = true;      ///< dosyada gizli (CAD: gizlenmiş parça ya da katman)
 };
 
 /// Hacim (USD: UsdVolVolume + UsdVolOpenVDBAsset alanları). Izgaralar burada okunmaz: sahne

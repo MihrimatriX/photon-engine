@@ -477,6 +477,35 @@ function(photon_copy_openvdb_runtime target)
     endif()
 endfunction()
 
+# Open CASCADE Technology (LGPL-2.1 + OCCT istisnası): STEP (.stp/.step) ve IGES (.igs/.iges) CAD içe
+# aktarma. LGPL olduğu için yalnız paylaşılan kitaplık olarak ve değiştirilmeden kullanılır (motor ona
+# dinamik bağlanır; kullanıcı DLL'leri kendi derlemesiyle değiştirebilir). scripts/build_occt.ps1 /
+# build_occt.sh → third_party/occt (yalnız TKDESTEP, TKDEIGES, TKXCAF, TKMesh ve bağımlılıkları).
+# Bulunmazsa CAD dosyaları desteklenmez.
+option(PHOTON_ENABLE_CAD "STEP/IGES CAD import via Open CASCADE when found" ON)
+set(PHOTON_OCCT_FOUND FALSE)
+if(PHOTON_ENABLE_CAD)
+    if(NOT DEFINED OpenCASCADE_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/occt/lib/cmake/opencascade")
+        set(OpenCASCADE_DIR "${CMAKE_SOURCE_DIR}/third_party/occt/lib/cmake/opencascade")
+    endif()
+    find_package(OpenCASCADE CONFIG QUIET)
+    if(OpenCASCADE_FOUND AND TARGET TKDESTEP AND TARGET TKDEIGES AND TARGET TKXCAF AND TARGET TKMesh)
+        set(PHOTON_OCCT_FOUND TRUE)
+        message(STATUS "Open CASCADE: found ${OpenCASCADE_MAJOR_VERSION}.${OpenCASCADE_MINOR_VERSION}.${OpenCASCADE_MAINTENANCE_VERSION} (${OpenCASCADE_DIR})")
+    else()
+        message(STATUS "Open CASCADE: not found — run scripts/build_occt.ps1 / build_occt.sh (STEP/IGES import off)")
+    endif()
+endif()
+
+# Open CASCADE çalışma zamanı (Windows: TK*.dll exe'nin yanına; Linux'ta rpath yeter).
+function(photon_copy_occt_runtime target)
+    if(PHOTON_OCCT_FOUND AND WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${OpenCASCADE_BINARY_DIR}" $<TARGET_FILE_DIR:${target}>
+            COMMENT "Copying Open CASCADE runtime for ${target}")
+    endif()
+endfunction()
+
 # nlohmann/json – project files, material and studio presets (MIT)
 find_package(nlohmann_json CONFIG QUIET)
 if(NOT nlohmann_json_FOUND)
@@ -612,6 +641,7 @@ if(PHOTON_BUILD_CLI)
     photon_copy_usd_runtime(photon_render)
     photon_copy_ocio_runtime(photon_render)
     photon_copy_openvdb_runtime(photon_render)
+    photon_copy_occt_runtime(photon_render)
     photon_copy_oidn_dlls(photon_render)
 endif()
 

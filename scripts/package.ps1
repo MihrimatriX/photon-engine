@@ -22,7 +22,8 @@ foreach ($f in (Join-Path $app 'photon_app.exe'), (Join-Path $build 'photon_rend
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out, "$out\ornekler", "$out\lisanslar" | Out-Null
 
-# Programlar ve DLL'ler (photon_app'in yanındakiler: Embree, OIDN, TBB, GLFW, OpenUSD, OpenColorIO, OpenVDB).
+# Programlar ve DLL'ler (photon_app'in yanındakiler: Embree, OIDN, TBB, GLFW, OpenUSD, OpenColorIO, OpenVDB,
+# Open CASCADE TK*.dll).
 Copy-Item (Join-Path $app 'photon_app.exe'), (Join-Path $build 'photon_render.exe') $out
 Copy-Item (Join-Path $app '*.dll') $out
 Copy-Item -Recurse (Join-Path $app 'assets') $out
@@ -94,6 +95,19 @@ if (Test-Path $vdbLicense) {
     Copy-Item $vdbLicense "$out\lisanslar\openvdb.txt"
     Get-ChildItem (Join-Path $repo 'third_party\openvdb\licenses') -Filter '*.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { Copy-Item $_.FullName "$out\lisanslar\openvdb-$($_.Name)" }
+}
+# Open CASCADE (LGPL-2.1 + OCCT istisnası): lisans metinleri ve kaynak bildirimi. Kitaplık değiştirilmeden,
+# yalnız DLL olarak dağıtılır; kullanıcı TK*.dll'leri aynı sürümün kendi derlemesiyle değiştirebilir.
+$occtDir = Join-Path $repo 'third_party\occt'
+if (Test-Path (Join-Path $occtDir 'LICENSE_LGPL_21.txt')) {
+    Copy-Item (Join-Path $occtDir 'LICENSE_LGPL_21.txt') "$out\lisanslar\opencascade-LGPL-2.1.txt"
+    Copy-Item (Join-Path $occtDir 'OCCT_LGPL_EXCEPTION.txt') "$out\lisanslar\opencascade-LGPL-istisnasi.txt"
+    @(
+        'Open CASCADE Technology 8.0.2 (https://dev.opencascade.org)',
+        'Kaynak: https://github.com/Open-Cascade-SAS/OCCT etiket V8_0_2, değiştirilmeden derlendi',
+        '(PhotonEngine deposu: scripts/build_occt.ps1). TK*.dll dosyaları LGPL-2.1 kapsamındadır ve',
+        'aynı arayüzle derlenmiş başka bir sürümle değiştirilebilir.'
+    ) | Out-File "$out\lisanslar\opencascade-KAYNAK.txt" -Encoding utf8
 }
 # Her bileşen: vcpkg'nin copyright dosyası ya da FetchContent kaynağındaki LICENSE.
 function Copy-License([string]$name, [string[]]$vcpkgNames, [string[]]$fetchDirs) {

@@ -226,6 +226,8 @@ Nasıl okunur:
   `[ui-8]` `[ui-9]`
 - [x] **F4.16** Malzeme kütüphanesi JSON'u cam, IOR ve tip ifade edebilir; preset kimliğine sabitlenmiş davranış kalkar. `[io-16]`
 - [ ] **F4.17** MTL → Disney eşlemesi; UI'da düzenlenebilir ve kaydedilir. `[io-12]`
+- [x] **F4.19** (2026-12-03, yol haritası Adım 4a) CAD içe aktarma: STEP (AP203/214/242) ve IGES, Open CASCADE 8.0.2 (LGPL-2.1 + istisna, yalnız paylaşılan kitaplık, değiştirilmeden; `scripts/build_occt.{ps1,sh}` → `third_party/occt`, `PHOTON_ENABLE_CAD`). XCAF montaj ağacı, parça/örnek adları (UTF-8), örnek paylaşımı, renk önceliği yüz > örnek > parça > montaj, STEP görüntü malzemesi (Phong/PBR → Disney, saydamlık → geçirgenlik), çok gövdeli parça → gövde düğümleri, gizli parça → gizli düğüm, 64'ten çok serbest şekil → katman × renk birleştirme, birim dosyadan (mm'de okunur, kök metreye). Üçgenleme dört kalite (kiriş sapması köşegene göre + açı), normaller gerçek yüzeyden; kalite içe aktarma penceresinde ve proje dosyasında (`"tessellation"`). Kanıt: `tests/test_cad_import.cpp` (dosyalar OCCT XCAF yazıcısıyla üretilir: ağaç, örnek rengi, yüz rengi, gövdeler, kapalı ve dışa dönük katılar + hacim, kalite, inç, IGES, katman birleştirme, bozuk dosya, proje yeniden açılışı); CI'da paketlenmiş `photon_render` ile STEP duman testi. Kalanlar F4.20.
+- [ ] **F4.20** CAD'de kalanlar: Rhino `.3dm` (openNURBS 9.1; BREP için kayıtlı render mesh'i, yoksa OCCT'ye çevirip BRepMesh), sahne ağacından parçayı başka kalitede yeniden üçgenleme, katmanları arayüzde görünürlük grubu olarak gösterme, STEP AP242 PMI/ölçüler (yalnız gösterim), aynalı örnekler için sarma denetimi, JT / Parasolid / SolidWorks yerel biçimleri (ticari SDK; karar bekliyor), büyük montajlarda (≥10⁵ yüz) okuma ilerleme çubuğu ve iptal.
 
 **Kod**
 
@@ -356,7 +358,7 @@ Nasıl okunur:
 
 ## Ürünleşme eki (karar bekliyor)
 
-EULA ve gizlilik metni, lisans anahtarı, kod imzalama, kurulum paketi, Linux derlemesi/CI/paketleme, ağ render, STEP/IGES içe aktarma (FBX ve Alembic 2026-10-29'da, OpenUSD 2026-11-27'de yapıldı), Python ve eklenti API'si, KeyShot/Cycles karşılaştırması, patent incelemesi, telemetri. Şimdiden geçerli tek kural: GPL bağımlılık yok.
+EULA ve gizlilik metni, lisans anahtarı, kod imzalama, kurulum paketi, Linux derlemesi/CI/paketleme, ağ render (STEP/IGES 2026-12-03'te, FBX ve Alembic 2026-10-29'da, OpenUSD 2026-11-27'de yapıldı), Python ve eklenti API'si, KeyShot/Cycles karşılaştırması, patent incelemesi, telemetri. Şimdiden geçerli tek kural: GPL bağımlılık yok.
 
 ## Öğrenme kilometre taşları
 

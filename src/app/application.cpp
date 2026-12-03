@@ -108,6 +108,7 @@ void Application::loadPrefs() {
             p.dontAsk = ip->value("dontAsk", p.dontAsk);
             p.importLights = ip->value("lights", p.importLights);
             p.importCameras = ip->value("cameras", p.importCameras);
+            p.cadQuality = std::clamp(ip->value("cadQuality", p.cadQuality), 0, 3);
         }
         for (const auto& r : j.value("recent", nlohmann::json::array()))
             if (r.is_string()) m_s.recentFiles.push_back(r.get<std::string>());
@@ -122,7 +123,7 @@ void Application::savePrefs() {
     const AppState::ImportPrefs& p = m_s.importPrefs;
     nlohmann::json j;
     j["import"] = {{"unit", p.unit}, {"zUp", p.zUp}, {"alembicFps", p.alembicFps}, {"dontAsk", p.dontAsk},
-                   {"lights", p.importLights}, {"cameras", p.importCameras}};
+                   {"lights", p.importLights}, {"cameras", p.importCameras}, {"cadQuality", p.cadQuality}};
     j["recent"] = m_s.recentFiles;
     j["renderDevice"] = m_s.output.device; // makineye özgü: projeye değil tercihlere
     j["liveLink"] = m_s.liveLinkEnabled;

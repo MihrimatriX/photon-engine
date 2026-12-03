@@ -389,6 +389,7 @@ ModelImportOptions Application::importOptionsFor(const std::string& path) const 
     o.unitMeters = kUnits[std::clamp(ip.unit, 0, 4)];
     o.zUp = ip.zUp;
     if (ip.alembicFrame > 0 && ip.alembicFps > 0.0f) o.alembicTime = static_cast<double>(ip.alembicFrame) / ip.alembicFps;
+    o.cadQuality = static_cast<CadQuality>(std::clamp(ip.cadQuality, 0, 3));
     (void)path;
     return o;
 }

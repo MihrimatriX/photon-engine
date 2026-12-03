@@ -1,5 +1,5 @@
 // ui_import.cpp — İçe aktarma penceresi: bırakılan ya da seçilen model dosyaları için birim,
-// yukarı eksen ve Alembic karesi. KeyShot'un "Import" penceresine karşılık gelir; ayarlar
+// yukarı eksen, Alembic karesi ve CAD üçgenleme kalitesi. KeyShot'un "Import" penceresine karşılık gelir; ayarlar
 // hatırlanır ve "bir daha sorma" ile pencere atlanabilir (Dosya menüsünden geri açılır).
 #include "app/application.h"
 #include "app/ui_common.h"
@@ -25,6 +25,8 @@ const char* formatNote(const std::string& ext) {
     if (ext == ".abc") return "Alembic: hiyerarşi ve yüz kümeleri (malzeme dilimleri); birim aşağıdan";
     if (ext == ".gltf" || ext == ".glb") return "glTF: metre, Y yukarı (standart)";
     if (ext == ".obj") return "OBJ: birim bilgisi yok, aşağıdan seçin";
+    if (ext == ".stp" || ext == ".step" || ext == ".igs" || ext == ".iges")
+        return "CAD (STEP/IGES): birim dosyadan; montaj ağacı, adlar ve renkler. Yüzeyler aşağıdaki kalitede üçgenlenir";
     if (ext == ".max") return "3ds Max sahnesi: kurulu 3ds Max arka planda FBX'e çevirir (ilk açılış uzun sürebilir)";
     if (ext == ".ma" || ext == ".mb") return "Maya sahnesi: kurulu Maya (mayapy) arka planda FBX'e çevirir";
     if (ext == ".blend") return "Blender sahnesi: kurulu Blender arka planda FBX'e çevirir";
@@ -52,11 +54,12 @@ void Application::drawImportDialog() {
     AppState::ImportPrefs& ip = m_s.importPrefs;
 
     // Dosyalar ve biçim notları.
-    bool anyUnitless = false, anyAlembic = false, anyFbx = false;
+    bool anyUnitless = false, anyAlembic = false, anyFbx = false, anyCad = false;
     for (const auto& p : m_s.importQueue) {
         const std::string ext = lowerExt(p);
         anyUnitless = anyUnitless || ext == ".obj" || ext == ".abc" || ext == ".vdb";
         anyAlembic = anyAlembic || ext == ".abc";
+        anyCad = anyCad || ext == ".stp" || ext == ".step" || ext == ".igs" || ext == ".iges";
         anyFbx = anyFbx || ext == ".fbx" || ext == ".max" || ext == ".ma" || ext == ".mb" || ext == ".blend";
         ImGui::PushFont(ui::fonts().semibold, 0.0f);
         ImGui::TextUnformatted((std::string(ext == ".vdb" ? ICON_CLOUD "  " : ICON_BOX "  ") + ui::fileName(p)).c_str());
@@ -73,7 +76,8 @@ void Application::drawImportDialog() {
         const char* units[] = {"Otomatik", "mm", "cm", "m", "inç"};
         ui::Segmented("unit", &ip.unit, units, 5);
         ImGui::EndDisabled();
-        ui::Prop("Yukarı eksen", "CAD ve bazı dışa aktarıcılar Z'yi yukarı alır; model yatık geliyorsa Z seçin");
+        ui::Prop("Yukarı eksen", "CAD ve bazı dışa aktarıcılar Z'yi yukarı alır (CATIA, NX, Creo, Inventor; "
+                                 "SolidWorks Y yukarı); model yatık geliyorsa Z seçin");
         int up = ip.zUp ? 1 : 0;
         const char* axes[] = {"Y yukarı", "Z yukarı"};
         if (ui::Segmented("up", &up, axes, 2)) ip.zUp = up == 1;
@@ -82,6 +86,13 @@ void Application::drawImportDialog() {
             ui::SliderI("##abcf", &ip.alembicFrame, 0, 1000);
             ui::Prop("Kare hızı (fps)");
             ui::SliderF("##abcfps", &ip.alembicFps, 1.0f, 120.0f, "%.0f");
+        }
+        if (anyCad) {
+            ui::Prop("Üçgenleme", "CAD yüzeyleri bu incelikte üçgenlenir; normaller gerçek yüzeyden alınır. "
+                                  "Taslak hızlı açılır; Çok ince yakın çekim ve kıvrımlı yansımalar içindir "
+                                  "(bellek ~4 kat). Kalite proje dosyasında saklanır");
+            const char* q[] = {"Taslak", "Normal", "İnce", "Çok ince"};
+            ui::Segmented("cadq", &ip.cadQuality, q, 4);
         }
         if (anyFbx) {
             ui::Prop("Işıkları al", "3ds Max / Maya / Blender ışıkları (nokta, spot, yönlü, alan). Şiddetler "

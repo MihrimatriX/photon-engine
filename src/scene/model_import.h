@@ -2,6 +2,7 @@
 // düğümü olarak yükleme.
 #pragma once
 
+#include "io/cad_loader.h"
 #include "io/imported_model.h"
 #include "scene/camera_animation.h"
 #include "scene/document.h"
@@ -29,6 +30,8 @@ struct ModelImportOptions {
     /// glTF'i eski düz biçimde aç (her primitive dünya uzayına gömülü "Parça N"): düğüm ağacından
     /// önce kaydedilmiş projeler parçalarını bu sırayla ve bu uzayda eşler.
     bool legacyFlatGltf = false;
+    /// STEP/IGES: yüzeylerin üçgenleme kalitesi (proje dosyasında saklanır).
+    CadQuality cadQuality = CadQuality::Normal;
 };
 
 /// Model dosyasından gelen kameralar, ışıklar ve ortam (FBX: 3ds Max, Maya, Blender; USD).
@@ -63,15 +66,16 @@ std::unique_ptr<SceneNode> importedVolumeNode(const ImportedVolume& volume, cons
 /// İçe aktarıcının malzemesiz parçalara verdiği nötr gri plastik (her çağrıda yeni kopya).
 std::shared_ptr<Material> defaultImportMaterial();
 
-/// Desteklenen model uzantısı mı (.obj, .gltf, .glb, .fbx, .abc, .usd, .usda, .usdc, .usdz; OpenVDB
-/// derlemesinde .vdb hacimleri de: importModelFile onları tek bir hacim düğümü olarak döndürür)?
+/// Desteklenen model uzantısı mı (.obj, .gltf, .glb, .fbx, .abc, .usd, .usda, .usdc, .usdz; Open
+/// CASCADE derlemesinde .stp, .step, .igs, .iges; OpenVDB derlemesinde .vdb hacimleri de:
+/// importModelFile onları tek bir hacim düğümü olarak döndürür)?
 bool isSupportedModelFile(const std::string& path);
 
 /// Dosya diyaloğu filtresi için desteklenen uzantılar ("*.obj;*.fbx;...").
 std::string supportedModelPatterns();
 
 /// Dosyayı okuyup bir grup düğümü döndürür. OBJ: her mesh bir çocuk ("Parça N").
-/// FBX/glTF/Alembic/USD: dosyadaki düğüm hiyerarşisi, adlar ve yerel dönüşümler korunur; aynı mesh'i
+/// FBX/glTF/Alembic/USD/STEP/IGES: dosyadaki düğüm hiyerarşisi, adlar ve yerel dönüşümler korunur; aynı mesh'i
 /// kullanan düğümler geometriyi paylaşır. Mesh düğümlerinin sourceIndex'i dosyadaki kararlı
 /// sıradır (proje yeniden yüklemede eşleme). Malzemesi olmayan parçalar nötr gri plastik alır.
 /// Başarısızsa nullptr ve @p error dolar; @p warnings (varsa) kayıpsız olmayan dönüşümleri sayar.
