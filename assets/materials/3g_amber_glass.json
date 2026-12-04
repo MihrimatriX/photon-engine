@@ -1,0 +1,30 @@
+{
+  "id": "amber_glass",
+  "name": "Amber Cam",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.52,
+  "absorption": {
+    "color": [
+      0.85,
+      0.45,
+      0.08
+    ],
+    "distance": 0.01
+  },
+  "tags": [
+    "amber",
+    "brown",
+    "bottle",
+    "glass",
+    "tinted"
+  ]
+}

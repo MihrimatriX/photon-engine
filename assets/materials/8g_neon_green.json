@@ -1,0 +1,23 @@
+{
+  "id": "neon_green",
+  "name": "Yeşil Neon",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    0.2,
+    1.0,
+    0.3
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 10.0,
+  "tags": [
+    "green",
+    "neon",
+    "sign",
+    "tube",
+    "emissive",
+    "light"
+  ]
+}

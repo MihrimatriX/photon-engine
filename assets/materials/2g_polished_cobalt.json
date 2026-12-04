@@ -1,0 +1,25 @@
+{
+  "id": "polished_cobalt",
+  "name": "Parlak Kobalt",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.662,
+    0.655,
+    0.634
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.865,
+    0.862,
+    0.854
+  ],
+  "tags": [
+    "cobalt",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

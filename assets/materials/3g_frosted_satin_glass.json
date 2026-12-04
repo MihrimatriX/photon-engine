@@ -1,0 +1,22 @@
+{
+  "id": "frosted_satin_glass",
+  "name": "Saten Cam (asitli)",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0.22,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.5,
+  "tags": [
+    "acid",
+    "etched",
+    "satin",
+    "frosted",
+    "glass"
+  ]
+}

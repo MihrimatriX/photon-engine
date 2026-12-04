@@ -1,0 +1,21 @@
+{
+  "id": "plaster_white",
+  "name": "Beyaz Alçı",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.807,
+    0.7913,
+    0.7454
+  ],
+  "roughness": 0.9,
+  "metallic": 0,
+  "specular": 0.3,
+  "diffuseRoughness": 1.0,
+  "tags": [
+    "plaster",
+    "white",
+    "wall",
+    "gypsum"
+  ]
+}

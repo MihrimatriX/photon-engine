@@ -1,0 +1,37 @@
+{
+  "id": "metallic_grey_paint",
+  "name": "Metalik Antrasit",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0273,
+    0.0296,
+    0.0343
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "flakes": {
+    "density": 0.6,
+    "size": 0.0014,
+    "roughness": 0.32,
+    "color": [
+      0.78,
+      0.8,
+      0.84
+    ]
+  },
+  "tags": [
+    "grey",
+    "gray",
+    "anthracite",
+    "gunmetal",
+    "metallic",
+    "car",
+    "paint",
+    "automotive",
+    "flake"
+  ]
+}

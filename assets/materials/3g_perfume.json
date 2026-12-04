@@ -1,0 +1,31 @@
+{
+  "id": "perfume",
+  "name": "Parfüm",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.36,
+  "absorption": {
+    "color": [
+      0.98,
+      0.75,
+      0.8
+    ],
+    "distance": 0.05
+  },
+  "tags": [
+    "perfume",
+    "fragrance",
+    "pink",
+    "liquid",
+    "liquid",
+    "drink"
+  ]
+}

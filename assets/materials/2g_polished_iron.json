@@ -1,0 +1,25 @@
+{
+  "id": "polished_iron",
+  "name": "Parlak Demir",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.562,
+    0.565,
+    0.578
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.825,
+    0.826,
+    0.831
+  ],
+  "tags": [
+    "iron",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

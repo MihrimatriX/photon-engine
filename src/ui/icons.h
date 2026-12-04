@@ -18,6 +18,7 @@
 #define ICON_LAMP                    "\xEE\x8B\x98" // U+E2D8
 #define ICON_LIGHTBULB               "\xEE\x87\x82" // U+E1C2
 #define ICON_SPARKLES                "\xEE\x90\x92" // U+E412
+#define ICON_STAR                    "\xEE\x85\xB6" // U+E176
 #define ICON_PALETTE                 "\xEE\x87\x9D" // U+E1DD
 #define ICON_LAYERS                  "\xEE\x94\xA9" // U+E529
 #define ICON_EYE                     "\xEE\x82\xBA" // U+E0BA

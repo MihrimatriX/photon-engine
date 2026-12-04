@@ -1,0 +1,25 @@
+{
+  "id": "powder_coat_grey",
+  "name": "Toz Boya Gri",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0482,
+    0.0545,
+    0.063
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.35,
+  "tags": [
+    "grey",
+    "gray",
+    "ral",
+    "7016",
+    "powder",
+    "coat",
+    "coating",
+    "textured"
+  ]
+}

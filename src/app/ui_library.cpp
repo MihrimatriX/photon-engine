@@ -95,16 +95,28 @@ void Application::drawLibrary() {
 
 void Application::drawLibraryMaterials() {
     const ui::Palette& pal = ui::palette();
-    static std::string category; // boş = tümü
-    // Kategori çipleri (satıra sığmazsa alta kayar).
-    std::vector<std::string> cats = m_s.materials.categories();
-    cats.insert(cats.begin(), "");
+    static std::string category; // boş = tümü, kFavorites = yıldızlananlar
+    static const std::string kFavorites = "\x01" "favorites"; // hiçbir kategori adıyla çakışmaz
+    auto isFavorite = [&](const std::string& id) {
+        return std::find(m_s.favoriteMaterials.begin(), m_s.favoriteMaterials.end(), id) != m_s.favoriteMaterials.end();
+    };
+    auto toggleFavorite = [&](const std::string& id) {
+        auto it = std::find(m_s.favoriteMaterials.begin(), m_s.favoriteMaterials.end(), id);
+        if (it == m_s.favoriteMaterials.end()) m_s.favoriteMaterials.push_back(id);
+        else m_s.favoriteMaterials.erase(it);
+        savePrefs();
+    };
+    // Kategori çipleri (satıra sığmazsa alta kayar). Yıldızlananlar varsa başta "Favoriler".
+    std::vector<std::string> cats{std::string()};
+    if (!m_s.favoriteMaterials.empty()) cats.push_back(kFavorites);
+    else if (category == kFavorites) category.clear();
+    for (const std::string& c : m_s.materials.categories()) cats.push_back(c);
     float x = 0.0f;
     const float avail = ImGui::GetContentRegionAvail().x;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 2));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 20.0f);
     for (const auto& c : cats) {
-        const char* label = c.empty() ? "Tümü" : c.c_str();
+        const char* label = c.empty() ? "Tümü" : c == kFavorites ? ICON_STAR " Favoriler" : c.c_str();
         const float bw = ImGui::CalcTextSize(label).x + 18.0f;
         if (x > 0.0f && x + bw > avail) x = 0.0f;
         else if (x > 0.0f) ImGui::SameLine(0, 5);
@@ -124,11 +136,20 @@ void Application::drawLibraryMaterials() {
     SceneNode* sel = selectedNode();
     int shown = 0;
     for (const auto& p : m_s.materials.presets()) {
-        if (!category.empty() && p.category != category) continue;
-        if (!matches(p.name, m_s.librarySearch) && !matches(p.category, m_s.librarySearch)) continue;
+        const bool fav = isFavorite(p.id);
+        if (category == kFavorites ? !fav : !category.empty() && p.category != category) continue;
+        if (!presetMatchesSearch(p, m_s.librarySearch)) continue;
         const unsigned int tex = m_s.thumbs.texture("mat:" + p.id);
+        const ImVec2 cardPos = ImGui::GetCursorScreenPos();
         if (ui::ThumbCard(p.id.c_str(), tex, p.name.c_str(), ImVec2(grid.cell, grid.cell), false, ImVec4(p.baseColor.r, p.baseColor.g, p.baseColor.b, 1))) {
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && sel) applyMaterialPreset(sel->uid, p);
+        }
+        if (fav) {
+            // Küçük resmin sağ üst köşesinde yıldız.
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 at(cardPos.x + grid.cell - ImGui::GetFontSize() - 3.0f, cardPos.y + 3.0f);
+            dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 160), ICON_STAR);
+            dl->AddText(at, ui::col(pal.accent), ICON_STAR);
         }
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
             ImGui::SetDragDropPayload(kPayloadMaterial, p.id.c_str(), p.id.size() + 1);
@@ -143,11 +164,12 @@ void Application::drawLibraryMaterials() {
             ImGui::PopFont();
             ImGui::TextColored(pal.textDim, "%s  •  %s", p.category.c_str(),
                                p.kind == MaterialKind::Glass ? "Cam (kırılma)" : "Principled");
-            ImGui::TextColored(pal.textFaint, "Parçaya sürükleyin ya da çift tıklayın");
+            ImGui::TextColored(pal.textFaint, "Parçaya sürükleyin ya da çift tıklayın · sağ tık: favori");
             ImGui::EndTooltip();
         }
         if (ImGui::BeginPopupContextItem("matctx")) {
             if (ImGui::MenuItem("Seçili parçaya uygula", nullptr, false, sel != nullptr)) applyMaterialPreset(sel->uid, p);
+            if (ImGui::MenuItem(fav ? ICON_STAR "  Favorilerden çıkar" : ICON_STAR "  Favorilere ekle")) toggleFavorite(p.id);
             ImGui::EndPopup();
         }
         grid.next(spacing);

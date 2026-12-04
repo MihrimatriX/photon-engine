@@ -1,0 +1,21 @@
+{
+  "id": "cast_iron",
+  "name": "Döküm Demir",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.32,
+    0.32,
+    0.33
+  ],
+  "roughness": 0.62,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "cast",
+    "iron",
+    "rough",
+    "dark",
+    "metal"
+  ]
+}

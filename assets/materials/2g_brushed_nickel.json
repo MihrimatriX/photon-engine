@@ -1,0 +1,26 @@
+{
+  "id": "brushed_nickel",
+  "name": "Fırçalanmış Nikel",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.66,
+    0.609,
+    0.526
+  ],
+  "roughness": 0.3,
+  "metallic": 1,
+  "specular": 0.5,
+  "anisotropy": 0.75,
+  "edgeTint": [
+    0.864,
+    0.844,
+    0.81
+  ],
+  "tags": [
+    "nickel",
+    "brushed",
+    "metal",
+    "anisotropic"
+  ]
+}

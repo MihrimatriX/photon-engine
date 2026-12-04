@@ -1,0 +1,25 @@
+{
+  "id": "red_fabric",
+  "name": "Kırmızı Kumaş",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.3231,
+    0.0116,
+    0.016
+  ],
+  "roughness": 0.85,
+  "metallic": 0,
+  "specular": 0.3,
+  "sheen": 0.8,
+  "diffuseRoughness": 0.7,
+  "sheenRoughness": 0.4,
+  "tags": [
+    "red",
+    "fabric",
+    "cloth",
+    "cotton",
+    "textile",
+    "upholstery"
+  ]
+}

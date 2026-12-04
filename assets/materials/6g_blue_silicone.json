@@ -1,0 +1,20 @@
+{
+  "id": "blue_silicone",
+  "name": "Mavi Silikon",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.0497,
+    0.2122,
+    0.6939
+  ],
+  "roughness": 0.5,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseTransmission": 0.15,
+  "tags": [
+    "blue",
+    "silicone",
+    "soft"
+  ]
+}

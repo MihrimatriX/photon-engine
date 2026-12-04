@@ -1,0 +1,31 @@
+{
+  "id": "sea_water",
+  "name": "Deniz Suyu",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.34,
+  "absorption": {
+    "color": [
+      0.6,
+      0.88,
+      0.85
+    ],
+    "distance": 0.5
+  },
+  "tags": [
+    "sea",
+    "water",
+    "ocean",
+    "pool",
+    "liquid",
+    "drink"
+  ]
+}

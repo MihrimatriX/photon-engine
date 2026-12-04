@@ -1,0 +1,27 @@
+{
+  "id": "polished_rose_gold",
+  "name": "Parlak Pembe Altın",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.975,
+    0.72,
+    0.6
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.99,
+    0.888,
+    0.84
+  ],
+  "tags": [
+    "rose",
+    "gold",
+    "jewelry",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

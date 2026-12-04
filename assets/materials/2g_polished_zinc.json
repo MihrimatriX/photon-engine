@@ -1,0 +1,25 @@
+{
+  "id": "polished_zinc",
+  "name": "Parlak Çinko",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.664,
+    0.824,
+    0.85
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.866,
+    0.93,
+    0.94
+  ],
+  "tags": [
+    "zinc",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

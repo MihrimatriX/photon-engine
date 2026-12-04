@@ -1,0 +1,23 @@
+{
+  "id": "matte_black_paint",
+  "name": "Mat Siyah Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.006,
+    0.006,
+    0.007
+  ],
+  "roughness": 0.58,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.3,
+  "tags": [
+    "black",
+    "matte",
+    "flat",
+    "paint",
+    "satin",
+    "wrap"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "grey_matte_plastic",
+  "name": "Mat Gri Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.2086,
+    0.2159,
+    0.2346
+  ],
+  "roughness": 0.62,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseRoughness": 0.4,
+  "tags": [
+    "grey",
+    "gray",
+    "matte",
+    "textured",
+    "plastic",
+    "abs",
+    "pp"
+  ]
+}

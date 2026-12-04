@@ -1,0 +1,23 @@
+{
+  "id": "felt_grey",
+  "name": "Gri Keçe",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.2016,
+    0.2016,
+    0.1946
+  ],
+  "roughness": 0.95,
+  "metallic": 0,
+  "specular": 0.2,
+  "sheen": 0.9,
+  "diffuseRoughness": 1.0,
+  "sheenRoughness": 0.7,
+  "tags": [
+    "felt",
+    "wool",
+    "grey",
+    "gray"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "blue_glass",
+  "name": "Mavi Cam",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.52,
+  "absorption": {
+    "color": [
+      0.35,
+      0.6,
+      0.95
+    ],
+    "distance": 0.01
+  },
+  "tags": [
+    "blue",
+    "glass",
+    "tinted"
+  ]
+}

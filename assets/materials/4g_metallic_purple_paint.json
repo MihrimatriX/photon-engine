@@ -1,0 +1,35 @@
+{
+  "id": "metallic_purple_paint",
+  "name": "Metalik Mor",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0356,
+    0.0091,
+    0.0762
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "flakes": {
+    "density": 0.6,
+    "size": 0.0014,
+    "roughness": 0.32,
+    "color": [
+      0.75,
+      0.55,
+      0.95
+    ]
+  },
+  "tags": [
+    "purple",
+    "violet",
+    "metallic",
+    "car",
+    "paint",
+    "automotive",
+    "flake"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "blue_matte_plastic",
+  "name": "Mat Mavi Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.0137,
+    0.0782,
+    0.3515
+  ],
+  "roughness": 0.62,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseRoughness": 0.4,
+  "tags": [
+    "blue",
+    "matte",
+    "textured",
+    "plastic",
+    "abs",
+    "pp"
+  ]
+}

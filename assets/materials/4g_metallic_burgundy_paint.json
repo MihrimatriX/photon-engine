@@ -1,0 +1,36 @@
+{
+  "id": "metallic_burgundy_paint",
+  "name": "Metalik Bordo",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0685,
+    0.003,
+    0.007
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "flakes": {
+    "density": 0.6,
+    "size": 0.0014,
+    "roughness": 0.32,
+    "color": [
+      0.9,
+      0.4,
+      0.45
+    ]
+  },
+  "tags": [
+    "burgundy",
+    "wine",
+    "maroon",
+    "metallic",
+    "car",
+    "paint",
+    "automotive",
+    "flake"
+  ]
+}

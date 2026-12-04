@@ -1,0 +1,22 @@
+{
+  "id": "green_led",
+  "name": "Yeşil LED",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    0.1,
+    1.0,
+    0.2
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 8.0,
+  "tags": [
+    "green",
+    "led",
+    "indicator",
+    "emissive",
+    "light"
+  ]
+}

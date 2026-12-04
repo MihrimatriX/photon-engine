@@ -1,0 +1,23 @@
+{
+  "id": "brown_gloss_plastic",
+  "name": "Parlak Kahverengi Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.107,
+    0.0437,
+    0.0176
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "brown",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

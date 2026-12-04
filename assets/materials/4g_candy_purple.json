@@ -1,0 +1,33 @@
+{
+  "id": "candy_purple",
+  "name": "Şeker Mor (pullu)",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.18,
+    0.0,
+    0.3
+  ],
+  "roughness": 0.35,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "flakes": {
+    "density": 0.6,
+    "size": 0.001,
+    "roughness": 0.25,
+    "color": [
+      0.8,
+      0.3,
+      1.0
+    ]
+  },
+  "tags": [
+    "purple",
+    "candy",
+    "paint",
+    "custom",
+    "flake"
+  ]
+}

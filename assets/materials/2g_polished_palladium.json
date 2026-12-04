@@ -1,0 +1,25 @@
+{
+  "id": "polished_palladium",
+  "name": "Parlak Paladyum",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.733,
+    0.697,
+    0.652
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.893,
+    0.879,
+    0.861
+  ],
+  "tags": [
+    "palladium",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "ivory_wax",
+  "name": "Fildişi Mum",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.8228,
+    0.7379,
+    0.5647
+  ],
+  "roughness": 0.38,
+  "metallic": 0,
+  "specular": 0.5,
+  "subsurface": {
+    "weight": 1.0,
+    "radius": [
+      1.0,
+      0.8,
+      0.55
+    ],
+    "scale": 0.03,
+    "anisotropy": 0
+  },
+  "tags": [
+    "ivory",
+    "wax",
+    "candle"
+  ]
+}

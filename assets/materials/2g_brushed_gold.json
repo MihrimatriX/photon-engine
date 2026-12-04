@@ -1,0 +1,26 @@
+{
+  "id": "brushed_gold",
+  "name": "Fırçalanmış Altın",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.941,
+    0.786,
+    0.396
+  ],
+  "roughness": 0.3,
+  "metallic": 1,
+  "specular": 0.5,
+  "anisotropy": 0.75,
+  "edgeTint": [
+    0.976,
+    0.914,
+    0.758
+  ],
+  "tags": [
+    "gold",
+    "brushed",
+    "metal",
+    "anisotropic"
+  ]
+}

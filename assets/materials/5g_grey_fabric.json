@@ -1,0 +1,26 @@
+{
+  "id": "grey_fabric",
+  "name": "Gri Kumaş",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.159,
+    0.1651,
+    0.1812
+  ],
+  "roughness": 0.85,
+  "metallic": 0,
+  "specular": 0.3,
+  "sheen": 0.8,
+  "diffuseRoughness": 0.7,
+  "sheenRoughness": 0.4,
+  "tags": [
+    "grey",
+    "gray",
+    "fabric",
+    "cloth",
+    "cotton",
+    "textile",
+    "upholstery"
+  ]
+}

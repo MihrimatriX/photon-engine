@@ -1,0 +1,24 @@
+{
+  "id": "gloss_blue_paint",
+  "name": "Parlak Mavi Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0075,
+    0.0612,
+    0.3916
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "tags": [
+    "blue",
+    "gloss",
+    "solid",
+    "car",
+    "paint",
+    "lacquer"
+  ]
+}

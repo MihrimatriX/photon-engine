@@ -1,0 +1,21 @@
+{
+  "id": "green_anodized",
+  "name": "Yeşil Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.0262,
+    0.2623,
+    0.0762
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "green",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

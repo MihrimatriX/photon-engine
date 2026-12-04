@@ -1,0 +1,23 @@
+{
+  "id": "silk_red",
+  "name": "Kırmızı İpek",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.3663,
+    0.006,
+    0.013
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "anisotropy": 0.6,
+  "sheen": 0.4,
+  "sheenRoughness": 0.25,
+  "tags": [
+    "red",
+    "silk",
+    "satin",
+    "fabric"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "id": "gloss_light_blue_paint",
+  "name": "Parlak Bebek Mavisi Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.2705,
+    0.5457,
+    0.7913
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "tags": [
+    "light",
+    "baby",
+    "blue",
+    "gloss",
+    "solid",
+    "car",
+    "paint",
+    "lacquer"
+  ]
+}

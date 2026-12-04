@@ -1,0 +1,27 @@
+{
+  "id": "galvanized_steel",
+  "name": "Galvaniz Sac",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.62,
+    0.66,
+    0.68
+  ],
+  "roughness": 0.38,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.848,
+    0.864,
+    0.872
+  ],
+  "tags": [
+    "galvanized",
+    "steel",
+    "zinc",
+    "coated",
+    "sheet",
+    "metal"
+  ]
+}

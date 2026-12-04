@@ -1,0 +1,22 @@
+{
+  "id": "rose_anodized",
+  "name": "Pembe Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.6939,
+    0.2542,
+    0.3231
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "rose",
+    "pink",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

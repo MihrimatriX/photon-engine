@@ -1,0 +1,22 @@
+{
+  "id": "blue_led",
+  "name": "Mavi LED",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    0.05,
+    0.25,
+    1.0
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 10.0,
+  "tags": [
+    "blue",
+    "led",
+    "indicator",
+    "emissive",
+    "light"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "borosilicate_glass",
+  "name": "Borosilikat Cam",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.47,
+  "tags": [
+    "borosilicate",
+    "pyrex",
+    "lab",
+    "glass"
+  ]
+}

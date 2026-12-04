@@ -204,6 +204,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 
 **Arayüz**
 - Kütüphane (malzeme / ortam / stüdyo / model / doku), sahne ağacı, özellikler (nesne, malzeme, ortam, ışıklar, kamera, görüntü).
+- **Malzeme kütüphanesi**: 248 hazır malzeme, 10 kategoride (plastik 41, metal 47, cam / mücevher / sıvı 36, boya 38, kumaş ve deri 23, kauçuk ve silikon 15, yarı saydam 16, seramik ve taş 13, ışık 14, dokulu 5). Metaller ölçülmüş yansıtma değerleriyle (F0 + kenar tonu), camlar gerçek kırılma indisi ve soğurmayla. Arama Türkçe ve İngilizce bulur, aksan ve büyük/küçük harfe bakmaz, sözcük sırası serbesttir ("celik", "ÇELİK", "steel", "fırçalanmış paslanmaz", "abs", "gem"). Sağ tıkla favorilere eklenen malzemeler **★ Favoriler** çipinde toplanır ve tercihlerde saklanır.
 - Viewport: orbit/pan/zoom, tıkla-seç, çift tıkla pivot, ImGuizmo ile taşı/döndür/ölçekle, yön küpü, seçim çerçevesi.
 - UI'ı asla bekletmeyen render thread'i; sürüklerken düşük çözünürlük + anlık OIDN (çözünürlük merdiveni).
 - Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.

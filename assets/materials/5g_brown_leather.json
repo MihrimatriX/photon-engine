@@ -1,0 +1,24 @@
+{
+  "id": "brown_leather",
+  "name": "Kahverengi Deri",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.147,
+    0.0423,
+    0.013
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "clearCoat": 0.25,
+  "clearCoatRoughness": 0.3,
+  "sheen": 0.15,
+  "sheenRoughness": 0.5,
+  "tags": [
+    "brown",
+    "tan",
+    "cognac",
+    "leather"
+  ]
+}

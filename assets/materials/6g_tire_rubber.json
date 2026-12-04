@@ -1,0 +1,21 @@
+{
+  "id": "tire_rubber",
+  "name": "Lastik",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.015,
+    0.015,
+    0.016
+  ],
+  "roughness": 0.85,
+  "metallic": 0,
+  "specular": 0.25,
+  "diffuseRoughness": 0.5,
+  "tags": [
+    "tire",
+    "tyre",
+    "rubber",
+    "black"
+  ]
+}

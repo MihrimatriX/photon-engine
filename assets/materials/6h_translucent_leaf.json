@@ -1,0 +1,20 @@
+{
+  "id": "translucent_leaf",
+  "name": "Yaprak",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.0482,
+    0.1946,
+    0.0232
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseTransmission": 0.4,
+  "tags": [
+    "leaf",
+    "foliage",
+    "plant"
+  ]
+}

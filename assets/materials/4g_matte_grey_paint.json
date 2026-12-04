@@ -1,0 +1,24 @@
+{
+  "id": "matte_grey_paint",
+  "name": "Mat Gri Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0908,
+    0.0976,
+    0.107
+  ],
+  "roughness": 0.58,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.3,
+  "tags": [
+    "grey",
+    "gray",
+    "matte",
+    "flat",
+    "paint",
+    "satin",
+    "wrap"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "glazed_red_ceramic",
+  "name": "Sırlı Kırmızı Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.3325,
+    0.0232,
+    0.016
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.9,
+  "clearCoatRoughness": 0.03,
+  "tags": [
+    "red",
+    "glazed",
+    "ceramic",
+    "tile",
+    "mug"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "neon_blue",
+  "name": "Mavi Neon",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    0.1,
+    0.4,
+    1.0
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 10.0,
+  "tags": [
+    "blue",
+    "neon",
+    "sign",
+    "tube",
+    "emissive",
+    "light"
+  ]
+}

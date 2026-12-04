@@ -1,0 +1,28 @@
+{
+  "id": "chocolate",
+  "name": "Çikolata",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.0685,
+    0.0232,
+    0.0091
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "subsurface": {
+    "weight": 0.6,
+    "radius": [
+      1.0,
+      0.5,
+      0.3
+    ],
+    "scale": 0.005,
+    "anisotropy": 0
+  },
+  "tags": [
+    "chocolate",
+    "food"
+  ]
+}

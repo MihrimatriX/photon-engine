@@ -1,0 +1,26 @@
+{
+  "id": "brushed_brass",
+  "name": "Fırçalanmış Pirinç",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.887,
+    0.789,
+    0.434
+  ],
+  "roughness": 0.3,
+  "metallic": 1,
+  "specular": 0.5,
+  "anisotropy": 0.75,
+  "edgeTint": [
+    0.955,
+    0.916,
+    0.774
+  ],
+  "tags": [
+    "brass",
+    "brushed",
+    "metal",
+    "anisotropic"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "skin_dark",
+  "name": "Koyu Ten",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.1946,
+    0.0685,
+    0.0319
+  ],
+  "roughness": 0.42,
+  "metallic": 0,
+  "specular": 0.5,
+  "subsurface": {
+    "weight": 1.0,
+    "radius": [
+      1.0,
+      0.2,
+      0.1
+    ],
+    "scale": 0.012,
+    "anisotropy": 0
+  },
+  "tags": [
+    "dark",
+    "deep",
+    "skin",
+    "human"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "white_jade",
+  "name": "Beyaz Yeşim",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.7758,
+    0.7913,
+    0.6724
+  ],
+  "roughness": 0.12,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.4,
+  "clearCoatRoughness": 0.05,
+  "subsurface": {
+    "weight": 1.0,
+    "radius": [
+      0.9,
+      1.0,
+      0.85
+    ],
+    "scale": 0.05,
+    "anisotropy": 0.2
+  },
+  "tags": [
+    "white",
+    "jade",
+    "nephrite",
+    "stone"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "bead_blasted_aluminum",
+  "name": "Kumlanmış Alüminyum",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.86,
+    0.87,
+    0.87
+  ],
+  "roughness": 0.48,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.944,
+    0.948,
+    0.948
+  ],
+  "tags": [
+    "bead",
+    "blasted",
+    "sandblasted",
+    "aluminium",
+    "aluminum",
+    "matte",
+    "metal"
+  ]
+}

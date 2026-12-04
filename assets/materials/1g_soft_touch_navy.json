@@ -1,0 +1,25 @@
+{
+  "id": "soft_touch_navy",
+  "name": "Yumuşak Dokunuş Lacivert",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.013,
+    0.0232,
+    0.0578
+  ],
+  "roughness": 0.66,
+  "metallic": 0,
+  "specular": 0.35,
+  "diffuseRoughness": 0.6,
+  "sheen": 0.25,
+  "sheenRoughness": 0.6,
+  "tags": [
+    "navy",
+    "soft",
+    "touch",
+    "rubberized",
+    "plastic",
+    "tpe"
+  ]
+}

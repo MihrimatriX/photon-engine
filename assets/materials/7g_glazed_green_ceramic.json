@@ -1,0 +1,24 @@
+{
+  "id": "glazed_green_ceramic",
+  "name": "Sırlı Yeşil Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.159,
+    0.3325,
+    0.2086
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.9,
+  "clearCoatRoughness": 0.03,
+  "tags": [
+    "green",
+    "celadon",
+    "glazed",
+    "ceramic",
+    "tile",
+    "mug"
+  ]
+}

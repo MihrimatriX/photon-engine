@@ -1,0 +1,26 @@
+{
+  "id": "gloss_grey_paint",
+  "name": "Parlak Gri Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.2664,
+    0.2789,
+    0.2918
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "tags": [
+    "grey",
+    "gray",
+    "nardo",
+    "gloss",
+    "solid",
+    "car",
+    "paint",
+    "lacquer"
+  ]
+}

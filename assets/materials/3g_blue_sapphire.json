@@ -1,0 +1,31 @@
+{
+  "id": "blue_sapphire",
+  "name": "Mavi Safir",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.77,
+  "abbe": 72,
+  "absorption": {
+    "color": [
+      0.1,
+      0.2,
+      0.9
+    ],
+    "distance": 0.004
+  },
+  "tags": [
+    "sapphire",
+    "blue",
+    "gem",
+    "gemstone",
+    "jewelry"
+  ]
+}

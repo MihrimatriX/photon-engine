@@ -1,0 +1,27 @@
+{
+  "id": "matte_olive_paint",
+  "name": "Mat Haki Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0704,
+    0.0844,
+    0.0331
+  ],
+  "roughness": 0.58,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.3,
+  "tags": [
+    "olive",
+    "military",
+    "army",
+    "green",
+    "khaki",
+    "matte",
+    "flat",
+    "paint",
+    "satin",
+    "wrap"
+  ]
+}

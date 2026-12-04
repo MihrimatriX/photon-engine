@@ -1,0 +1,24 @@
+{
+  "id": "neon_pink",
+  "name": "Pembe Neon",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    1.0,
+    0.1,
+    0.55
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 10.0,
+  "tags": [
+    "pink",
+    "magenta",
+    "neon",
+    "sign",
+    "tube",
+    "emissive",
+    "light"
+  ]
+}

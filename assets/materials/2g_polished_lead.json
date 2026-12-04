@@ -1,0 +1,25 @@
+{
+  "id": "polished_lead",
+  "name": "Parlak Kurşun",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.632,
+    0.626,
+    0.641
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.853,
+    0.85,
+    0.856
+  ],
+  "tags": [
+    "lead",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

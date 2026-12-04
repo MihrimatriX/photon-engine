@@ -1,0 +1,27 @@
+{
+  "id": "polished_white_gold",
+  "name": "Parlak Beyaz Altın",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.86,
+    0.83,
+    0.77
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.944,
+    0.932,
+    0.908
+  ],
+  "tags": [
+    "white",
+    "gold",
+    "jewelry",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

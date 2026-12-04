@@ -1,0 +1,23 @@
+{
+  "id": "green_matte_plastic",
+  "name": "Mat Yeşil Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.0284,
+    0.1946,
+    0.0482
+  ],
+  "roughness": 0.62,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseRoughness": 0.4,
+  "tags": [
+    "green",
+    "matte",
+    "textured",
+    "plastic",
+    "abs",
+    "pp"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "satin_gold",
+  "name": "Saten Altın",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.941,
+    0.786,
+    0.396
+  ],
+  "roughness": 0.26,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.976,
+    0.914,
+    0.758
+  ],
+  "tags": [
+    "gold",
+    "satin",
+    "metal"
+  ]
+}

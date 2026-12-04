@@ -1,0 +1,25 @@
+{
+  "id": "polished_nickel",
+  "name": "Parlak Nikel",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.66,
+    0.609,
+    0.526
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.864,
+    0.844,
+    0.81
+  ],
+  "tags": [
+    "nickel",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

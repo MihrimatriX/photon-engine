@@ -1,0 +1,23 @@
+{
+  "id": "white_led",
+  "name": "Beyaz LED (6500 K)",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    0.95,
+    0.97,
+    1.0
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 8.0,
+  "tags": [
+    "white",
+    "led",
+    "daylight",
+    "6500k",
+    "emissive",
+    "light"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "white_leather",
+  "name": "Beyaz Deri",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.8148,
+    0.7835,
+    0.7157
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "clearCoat": 0.25,
+  "clearCoatRoughness": 0.3,
+  "sheen": 0.15,
+  "sheenRoughness": 0.5,
+  "tags": [
+    "white",
+    "leather"
+  ]
+}

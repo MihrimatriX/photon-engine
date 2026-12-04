@@ -1,0 +1,25 @@
+{
+  "id": "beige_fabric",
+  "name": "Bej Kumaş",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.5776,
+    0.4735,
+    0.3231
+  ],
+  "roughness": 0.85,
+  "metallic": 0,
+  "specular": 0.3,
+  "sheen": 0.8,
+  "diffuseRoughness": 0.7,
+  "sheenRoughness": 0.4,
+  "tags": [
+    "beige",
+    "fabric",
+    "cloth",
+    "cotton",
+    "textile",
+    "upholstery"
+  ]
+}

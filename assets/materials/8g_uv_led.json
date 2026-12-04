@@ -1,0 +1,24 @@
+{
+  "id": "uv_led",
+  "name": "Mor (UV) LED",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    0.45,
+    0.08,
+    1.0
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 10.0,
+  "tags": [
+    "uv",
+    "purple",
+    "violet",
+    "blacklight",
+    "led",
+    "emissive",
+    "light"
+  ]
+}

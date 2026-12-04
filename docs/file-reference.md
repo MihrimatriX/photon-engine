@@ -47,6 +47,15 @@ Uygulama kamerayı yörünge (hedef, yarıçap, θ, φ) olarak tutar; anahtar ka
 noktası olarak saklanır (DCC kameraları da böyle gelir). Dönüşüm kayıpsızdır; yuvarlanma (roll)
 yoktur, yukarı her zaman +Y.
 
+### `src/app/explode.cpp`
+
+explode.cpp — Patlatılmış görünüm: Özellikler → Nesne bölümü ve patlatma animasyonu render'ı.
+
+Hesap scene/explode.*'dadır; burada hedef montaj seçimi, geri al, kaydırıcılar ve kare dizisi var.
+Animasyon render'ı sahnenin (malzemeler dahil) özel bir kopyasıyla kendi iş parçacığında çalışır:
+her karede kopyadaki patlatma miktarı değişir ve render sahnesi yeniden kurulur. Kullanıcı render
+sürerken sahneyi düzenlese bile kareler etkilenmez.
+
 ### `src/app/final_render.cpp`
 
 final_render.cpp — Dosyaya son render ve turntable (360° kare dizisi).
@@ -57,6 +66,15 @@ Son render, viewport'tan bağımsız bir iş parçacığında, malzemeleri kopya
 gitsin. Örnek sayısı ya da süre sınırına ulaşınca OIDN (yüksek kalite) ile
 gürültü giderilir ve seçilen biçimde kaydedilir. Render, CLI ile aynı yoldan geçer:
 seçilen RenderDevice üzerinde Final modlu bir RenderSession.
+
+### `src/app/labels.cpp`
+
+labels.cpp — Etiketler (logo, ürün etiketi): ekleme, modelde tıklayarak yerleştirme, Malzeme
+sekmesindeki düzenleyici ve görüntü bırakınca sorulan menü. Bkz. materials/label.h.
+
+Etiket malzemeye aittir ve parçanın nesne uzayında saklanır. Yerleştirme, tıklanan noktayı ve
+yüzey normalini parçanın dünya dönüşümünün tersiyle yerel uzaya çevirir; görüntünün üstü kameranın
+yukarısına bakar (kullanıcı gördüğü gibi yapıştırır).
 
 ### `src/app/live_link.cpp`
 
@@ -85,6 +103,16 @@ Güvenlik:
     ("POST / HTTP/1.1") hiçbir şey yaptıramaz;
   - yalnız var olan, desteklenen uzantılı dosyalar kabul edilir; istek boyutu 64 KB ile sınırlı.
 
+### `src/app/looks.cpp`
+
+looks.cpp — Varyasyonlar (renk seçenekleri, model setleri) ve toplu render. Bkz. scene/look.h.
+
+Varyasyon, sahnenin kaydedilmiş bir hâlidir (renk seçeneği, model seti); Özellikler → Varyasyonlar
+sekmesinden kaydedilir, tıklanınca uygulanır (geri alınabilir). Toplu render her varyasyonu sırayla
+ayrı dosyaya yazar: varyasyon yalnız render sahnesi kurulurken (startFinalRender'ın ilk adımı, UI
+thread'inde) geçici olarak uygulanır ve hemen birebir geri alınır; kullanıcının sahnesi render
+boyunca değişmez.
+
 ### `src/app/main_app.cpp`
 
 main_app.cpp — photon_app giriş noktası: komut satırı seçenekleri ve hata kutusu.
@@ -94,6 +122,15 @@ main_app.cpp — photon_app giriş noktası: komut satırı seçenekleri ve hata
   photon_app --screenshot cikti.png [--spp 16] [--size 1600x940] [--ui render]
 --screenshot: arayüzü çizer, viewport en az --spp örneğe ulaşınca pencerenin
 ekran görüntüsünü alır ve çıkar (otomatik görsel kontrol için).
+
+### `src/app/material_templates.cpp`
+
+material_templates.cpp — Malzeme şablonları penceresi (KeyShot "Material Templates"): kural düzenleyici,
+canlı eşleşme önizlemesi, sahneye / seçime uygulama ve içe aktarırken otomatik uygulama.
+Eşleştirme ve uygulama scene/material_template.* içinde (testler oradan).
+
+Hazır şablonlar assets/material_templates'ten gelir ve değiştirilmez ("Çoğalt" ile kullanıcıya kopyalanır);
+kullanıcı şablonları <kullanıcı klasörü>/material_templates/<id>.json, düzenledikçe kaydedilir.
 
 ### `src/app/raster_view.cpp`
 
@@ -204,7 +241,7 @@ resim kartı, dönüşümü konum/dönüş/ölçeğe ayırma ve geri birleştirm
 ### `src/app/ui_import.cpp`
 
 ui_import.cpp — İçe aktarma penceresi: bırakılan ya da seçilen model dosyaları için birim,
-yukarı eksen ve Alembic karesi. KeyShot'un "Import" penceresine karşılık gelir; ayarlar
+yukarı eksen, Alembic karesi ve CAD üçgenleme kalitesi. KeyShot'un "Import" penceresine karşılık gelir; ayarlar
 hatırlanır ve "bir daha sorma" ile pencere atlanabilir (Dosya menüsünden geri açılır).
 
 ### `src/app/ui_layout.cpp`
@@ -927,6 +964,81 @@ teğet enterpolasyonu. Mesh dışındaki bağımsız üçgenler (ör. alan ış�
 triangle.h — Tek üçgen şekli. Mesh dışındaki bağımsız üçgenler (alan ışığı dörtgenleri)
 bunu kullanır; mesh üçgenleri de isabet sonrası yüzey verisi için geçici olarak kurulur.
 
+### `src/hydra/delegate_factory.h`
+
+delegate_factory.h — RenderDelegate'i motor başlıkları olmadan oluşturur. renderer_plugin.cpp,
+USD 26.11'in retainedDataSource.h'si C++20'de derlenmediği için (bool özelleştirmesinin şablon-kimlikli
+yapıcısı, DR 2237) C++17 ile derlenir ve motorun C++20 başlıklarını içeremez.
+
+### `src/hydra/hydra_driver.cpp`
+
+hydra_driver.cpp — Başsız Hydra sürücüsü: render dizini + UsdImaging sahne dizini + tek bir görev.
+
+### `src/hydra/hydra_driver.h`
+
+hydra_driver.h — Bir USD sahnesini Hydra üzerinden (UsdImaging → hdPhoton) başsız render eder.
+
+photon_render --hydra ve Hydra golden testleri kullanır. Eklenti (hdPhoton) ayrı bir paylaşımlı
+kütüphanedir ve PlugRegistry ile yüklenir: usdview, Houdini Solaris gibi uygulamaların izlediği
+yolun aynısı. Başlık pxr içermez.
+
+### `src/hydra/prims.cpp`
+
+prims.cpp — hdPhoton prim'lerinin Sync'leri.
+
+### `src/hydra/prims.h`
+
+prims.h — hdPhoton'un Hydra prim'leri: Sync() sahne temsilcisinden okur ve SceneState'e kaydeder.
+
+Mesh ve örtük yüzeyler (küre, küp, silindir, koni, kapsül, düzlem) içe aktarıcının üçgenleyicisinden
+geçer (örtük yüzeyler aynı 128 dilimle; Hydra'nın kaba toMesh'i kullanılmaz). Malzeme ve ışıklar
+Hydra'nın düz parametrelerinden bellek içi bir UsdShade/UsdLux prim'ine geri yazılır ve içe
+aktarıcının çeviricisine verilir: tek bir eşleme kuralı kalır.
+
+### `src/hydra/render_delegate.cpp`
+
+render_delegate.cpp — hdPhoton render delegesi.
+
+### `src/hydra/render_delegate.h`
+
+render_delegate.h — hdPhoton render delegesi: prim fabrikası, render ayarları ve AOV varsayılanları.
+
+### `src/hydra/render_pass.cpp`
+
+render_pass.cpp — hdPhoton render geçişi.
+
+### `src/hydra/render_pass.h`
+
+render_pass.h — hdPhoton render geçişi: sahne, ayar, kamera ya da AOV değişince arka plan
+iş parçacığında render'ı yeniden başlatır ve renk tamponunu her partide günceller (aşamalı).
+
+### `src/hydra/renderer_plugin.cpp`
+
+renderer_plugin.cpp — hdPhoton eklenti kaydı.
+
+### `src/hydra/renderer_plugin.h`
+
+renderer_plugin.h — hdPhoton'un Hydra eklenti girişi (plugInfo.json'daki "HdPhotonRendererPlugin").
+TfType adı plugInfo'daki adla birebir eşleşmeli: sınıf bu yüzden genel ad alanındadır.
+
+### `src/hydra/scene_state.cpp`
+
+scene_state.cpp — Hydra kayıtlarından motor sahnesi.
+
+### `src/hydra/scene_state.h`
+
+scene_state.h — hdPhoton'un Hydra'dan senkronlanan sahnesi (yalnız hdPhoton eklentisinin içinde).
+
+Hydra prim'leri (mesh, ışık, malzeme, hacim) Sync() sırasında buraya kaydedilir; render geçişi
+sahne sürümü değiştiğinde bu kayıtlardan motorun belge ağacını (SceneGraph + LightDesc +
+EnvironmentDesc) kurar ve uygulamanın son render'ıyla aynı yoldan (buildRenderScene) derler.
+Malzeme, ışık ve mesh çevirisi içe aktarıcınınkidir (io/usd_convert.h): bir sahne doğrudan içe
+aktarıldığında da Hydra'dan geldiğinde de aynı malzemeyi, ışığı ve üçgenleri verir.
+
+### `src/hydra/tokens.h`
+
+tokens.h — hdPhoton'un kendi render ayarı anahtarları (Hydra'nın standart anahtarlarına ek).
+
 ### `src/integrators/integrator.h`
 
 integrator.h — Integrator arayüzü: bir kamera ışını boyunca gelen radyansı tahmin eder.
@@ -975,6 +1087,59 @@ Xform hiyerarşisi ve adlar korunur; PolyMesh ve SubD (kontrol kafesi) üçgenle
 (face set — genelde DCC'deki malzeme atamaları) ayrı parçalara bölünür ki her birine
 kütüphaneden ayrı malzeme bırakılabilsin. Alembic'te malzeme ve birim bilgisi yoktur: birim,
 arşivi yazan uygulamadan tahmin edilir (Maya/C4D/3ds Max → santimetre) ve uyarı olarak bildirilir.
+
+### `src/io/brep_data.h`
+
+brep_data.h — Kitaplıktan bağımsız NURBS B-rep tanımı: bir dosya biçimi okuyucusu (Rhino .3dm,
+openNURBS) kesin yüzeyleri buraya yazar, BrepMesher (Open CASCADE) onları üçgenler. Böylece iki
+büyük kitaplığın başlıkları aynı derleme birimine girmez.
+
+Kurallar ders kitabındaki (ve Open CASCADE'deki) gibidir:
+  • eğri/yüzey uçlarında kenetli (clamped) tam düğüm dizisi: kontrol noktası sayısı + derece + 1,
+  • kontrol noktaları Öklid koordinatında; ağırlıklar ayrı (boşsa rasyonel değil),
+  • bir yüzün ilk döngüsü dış sınırdır ve parametre uzayında saat yönünün tersinedir, iç
+    döngüler (delikler) saat yönündedir; yüz "reversed" ise normali yüzeyinkinin tersidir.
+
+### `src/io/brep_mesher.cpp`
+
+brep_mesher.cpp — BrepData → Open CASCADE topolojisi (BRep_Builder) → BRepMesh. Bkz. brep_mesher.h.
+
+Çeviri: her kenar bir Open CASCADE kenarı (3B eğrisi, uç noktaları paylaşılan köşeler), her
+kırpma o kenarın yüzdeki parametre eğrisi (pcurve). Dikiş kenarı (silindirin u = 0 ve u = 2π
+çizgisi) aynı yüzde iki pcurve alır. Tekil kırpma (küre kutbu) dejenere kenar olur. Kırpma
+eğrilerinin parametresi kenarınkiyle aynı değildir (Rhino'da bağımsızdır): önce doğrusal olarak
+kenarın aralığına eşlenir, sonra BRepLib::SameParameter onları 3B eğriyle tam uyumlu yeniden kurar.
+
+### `src/io/brep_mesher.h`
+
+brep_mesher.h — Kesin NURBS yüzeylerini (BrepData) Open CASCADE ile üçgenler.
+
+Kenarlar yüzler arasında paylaşılan Open CASCADE kenarlarına çevrilir, böylece komşu yüzlerin
+sınır üçgenleri aynı noktalarda buluşur (yüzeyler arasında çatlak kalmaz). Tüm B-rep'ler önce
+eklenir, sonra tek seferde paralel üçgenlenir (STEP yükleyicisindeki gibi).
+
+Yalnız Open CASCADE ile derlemede vardır (PHOTON_HAS_OCCT).
+
+### `src/io/cad_loader.cpp`
+
+cad_loader.cpp — STEP/IGES → ImportedModel (Open CASCADE XCAF + BRepMesh). Bkz. cad_loader.h.
+
+### `src/io/cad_loader.h`
+
+cad_loader.h — CAD yükleyicisi: STEP (.stp, .step; AP203/AP214/AP242) ve IGES (.igs, .iges),
+Open CASCADE Technology (OCCT, LGPL-2.1 + OCCT istisnası, paylaşılan kitaplık) ile.
+
+CAD dosyası üçgen değil kesin yüzey (B-rep: NURBS, silindir, ...) taşır; yükleyici yüzeyleri
+seçilen kalitede üçgenler (BRepMesh) ve köşe normallerini gerçek yüzeyden alır, böylece düz
+gölgelemede bile eğriler pürüzsüz görünür. XCAF belge yapısı korunur:
+  • montaj ağacı, parça ve örnek (instance) adları; aynı parçanın örnekleri geometriyi paylaşır,
+  • renkler (parça, örnek ve yüz düzeyinde) ve STEP görüntü malzemeleri → malzeme; aynı renk aynı
+    malzeme nesnesidir, farklı renkli yüzler ayrı parçalara bölünür (her birine ayrı malzeme),
+  • çok gövdeli parçada her gövde ayrı bir düğüm,
+  • gizli parçalar gizli düğüm olarak gelir,
+  • çok sayıda serbest yüzeyden oluşan dosyalar (çoğu IGES) katmana ve renge göre birleştirilir.
+Birim dosyadan okunur (STEP/IGES her zaman birim taşır); geometri milimetrede okunur, kök düğüm
+metreye çevirir.
 
 ### `src/io/fbx_loader.cpp`
 
@@ -1100,6 +1265,37 @@ Dosya güvenilmez girdi sayılır: boyut sınırları, indeks doğrulaması ve s
 obj_loader.h — Wavefront OBJ (+ MTL) model yükleyicisinin arayüzü.
 Her OBJ şekli malzeme kimliğine göre ayrı TriangleMesh'lere bölünür; MTL'deki Kd
 (dağınık renk) Lambertian malzemeye dönüşür. Sahne katmanındaki içe aktarma bunu çağırır.
+
+### `src/io/rhino_loader.cpp`
+
+rhino_loader.cpp — Rhino .3dm → ImportedModel (openNURBS). Bkz. rhino_loader.h.
+
+### `src/io/rhino_loader.h`
+
+rhino_loader.h — Rhino (.3dm) yükleyicisi, openNURBS (McNeel, MIT benzeri izin) ile. Rhino 4–8
+dosyalarını okur.
+
+Rhino modeli kesin yüzeyler (NURBS çoklu yüzeyleri, ekstrüzyonlar), meshler ve SubD'ler taşır:
+  • NURBS (Brep, ekstrüzyon, yüzey): Open CASCADE varsa seçilen kalitede yeniden üçgenlenir
+    (STEP ile aynı kalite ayarı, normaller gerçek yüzeyden). Dosyada Rhino'nun kendi render meshi
+    varsa yüz yüze karşılaştırılır; alanı tutmayan (çevrilemeyen) yüzde o mesh kullanılır.
+    Open CASCADE yoksa yalnız dosyadaki render meshleri kullanılır.
+  • SubD: Catmull-Clark ile kaliteye göre 2–5 kez bölünür, köşeler limit yüzeyine oturtulur.
+  • Mesh: olduğu gibi (normaller ve doku koordinatlarıyla).
+Yapı korunur: katman ağacı (gizli katmanlar gizli düğüm), nesne adları, bloklar (aynı bloğun
+örnekleri geometriyi paylaşır), malzemeler (PBR ve klasik Rhino malzemesi, doku dosyaları), yüz
+başına malzeme kanalları. Malzemesiz ama nesne rengi verilmiş nesneler o rengi alır.
+Birim ve eksen dosyadan: kök düğüm metreye ve Y yukarıya çevirir (Rhino Z yukarıdır).
+
+### `src/io/usd_convert.h`
+
+usd_convert.h — İçe aktarıcının (usd_loader.cpp) UsdShade, UsdLux ve mesh çeviricileri, sahne
+dosyası dışından gelen veriler için: Hydra render delegesi (src/hydra) aynı kuralları kullanır,
+böylece bir sahne içe aktarıldığında da Hydra'dan geldiğinde de aynı malzeme, ışık ve üçgenleri verir.
+
+Yalnız PHOTON_HAS_USD derlemesinde vardır ve pxr başlıklarını içerir (usd_loader.h'nin aksine).
+Uzay: ışıklar sahnenin dünya uzayında döner, birim metre ve Y yukarı sayılır (Hydra'nın kuralı;
+içe aktarıcı kendi birim/eksen düzeltmesini ayrıca uygular).
 
 ### `src/io/usd_loader.cpp`
 
@@ -1285,6 +1481,10 @@ Ek seçenekler: --threads N, --no-denoise, --bounces N, --stats stats.json,
   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
+  photon_render --hydra sahne.usda [--camera /Kamera] [...]
+    (USD sahnesi Hydra üzerinden: UsdImaging → hdPhoton; usdview/Solaris ile aynı yol)
+  photon_render --vol-to-vdb yogunluk.vol cikti.vdb [ızgara-adı]
+    (Mitsuba .vol yoğun ızgarası → OpenVDB; referans sahneleri iki motorda aynı veriyle kurulur)
 stats.json: süre, örnek sayısı, Mray/s (milyon birincil ışın / saniye).
 Render, uygulamanın son render'ıyla aynı yoldan geçer: RenderDevice + RenderSession (Final).
 
@@ -1338,6 +1538,39 @@ ince film girişimi (Airy toplamı). Hepsi kutuplanmamış ışık için (s ve p
 Kaynaklar: Born & Wolf §1.5 ve §13.4; Gulbrandsen 2014 (JCGT 3(4)); Kutz, Hasan,
 Edmondson 2021 "Novel aspects of the Adobe Standard Material" (F82); Belcour & Barla
 2017 "A Practical Extension to Microfacet Theory for the Modeling of Varying Iridescence".
+
+### `src/materials/label.cpp`
+
+label.cpp — Etiket görüntüsü yükleme ve nesne uzayındaki etiket ekseni. Bkz. label.h.
+
+### `src/materials/label.h`
+
+label.h — Etiketler (logo, çıkartma, ürün etiketi): bir malzemenin üstüne düzlemsel izdüşümle
+konan görüntü katmanları (KeyShot "Labels", V-Ray "Decal").
+
+Etiket malzemeye aittir ve parçanın NESNE uzayında tanımlıdır: merkez, yüzey normali (izdüşüm
+doğrultusu), yukarı yönü ve genişliği. Böylece parça taşınınca etiket onunla gider; aynı malzemeyi
+paylaşan parçaların her biri etiketi kendi uzayında alır. Render derlemesi (scene_graph) etiketli
+malzemeyi parçanın dünya dönüşümüyle LabeledMaterial'a (labeled_material.h) sarar.
+
+Görüntünün alfası kapsamadır: saydam yerde alttaki malzeme görünür. Etiket yüzeyi kendi malzemesidir
+(kâğıt, metal folyo: pürüzlülük / metaliklik / speküler); alttaki cam ya da boya etikete karışmaz.
+
+### `src/materials/labeled_material.cpp`
+
+labeled_material.cpp — Etiket izdüşümü ve kesişimde malzeme seçimi. Bkz. labeled_material.h.
+
+### `src/materials/labeled_material.h`
+
+labeled_material.h — Etiketli malzemenin render hali: alttaki malzeme + dünya uzayına taşınmış
+etiket izdüşümleri. SceneGraph derlemesi, etiketi olan her parça için bir tane kurar.
+
+Nasıl çalışır: kesişim anında (Scene::intersect → Material::resolveAt) noktanın her etiketteki
+kapsaması hesaplanır ve nokta ya bir etiketin yüzeyine ya alttaki malzemeye atanır. Kısmi
+kapsamada (yumuşak alfa kenarı, yarı saydam etiket) seçim noktanın karmasıyla rastgeledir:
+beklenen değer "üstüne koyma" (over) karışımının kendisidir (PBRT-v4 MixMaterial ile aynı yol).
+Bu yüzden etiket her malzemenin üstüne konabilir (cam şişe, krom, kumaş) ve integratör tek bir
+BSDF görür; delta loblar, ortam takibi ve geçirgen gölgeler alttaki malzemede olduğu gibi kalır.
 
 ### `src/materials/lambertian.cpp`
 
@@ -1483,6 +1716,47 @@ kopyalanabilir tanımları (LightDesc, EnvironmentDesc) düzenler. Her sahne
 derlemesinde tanımlardan yeni, değişmez render nesneleri üretilir. Böylece
 geri al, proje kaydetme ve render thread'i güvenliği kendiliğinden çözülür.
 
+### `src/scene/explode.cpp`
+
+explode.cpp — Patlatılmış görünüm hesabı (bkz. explode.h).
+
+Her uygulamada: (1) alt ağaçtaki eski ötelemeler çıkarılır (birleşik hal), (2) her düğümün kendi
+geometrisinin ve alt ağacının dünya kutusu bir kez ölçülür, (3) her birimin TOPLAM dünya kayması
+D hesaplanır, (4) birimin kendi ötelemesi D eksi en yakın birim atasının D'si olur ve ebeveynin
+doğrusal kısmının tersiyle ebeveyn uzayına çevrilir. Böylece iç içe birimler (Kademeli seviye,
+alt parçası olan parçalar) kaymayı iki kez almaz.
+
+### `src/scene/explode.h`
+
+explode.h — Patlatılmış görünüm: montajın parçalarını merkezden ya da bir eksen boyunca ayırır.
+
+Patlatma bir montaj grubunun (kök) ayarıdır (SceneNode::explode). Uygulamak, hareket eden her
+düğümün localTransform'una ebeveyn uzayında bir öteleme ekler ve bunu SceneNode::explodeOffset'te
+hatırlar: render, seçim, gizmo ve GPU modları ayrı bir şey bilmeden patlatılmış hali görür; öteleme
+her zaman geri çıkarılabildiği için kullanıcı patlatılmış bir parçayı taşısa bile birleşik konumu
+bozulmaz. Merkezler her uygulamada birleşik halde ölçülür, sonuç yalnız ayarlara bağlıdır.
+
+Kural: bir patlatma kökü tüm alt ağacının sahibidir. Kök uygulanınca alt ağaçtaki eski ötelemeler
+kaldırılır ve iç içe kökler kapatılır (iç içe patlatma için "Kademeli" seviye vardır).
+
+### `src/scene/look.cpp`
+
+look.cpp — Varyasyonları kaydetme, uygulama ve toplu render dosya adları. Bkz. look.h.
+
+### `src/scene/look.h`
+
+look.h — Varyasyonlar: sahnenin kaydedilmiş varyasyonları (KeyShot'ta Studio, Material Variation
+ve Model Set'in karşılığı).
+
+Ürün görselinde aynı model birkaç renk seçeneğiyle, bazı parçaları açık/kapalı, farklı kamera ya da
+ışıkla render edilir. Varyasyon bunların anlık kaydıdır: hangi kısımları (malzemeler, görünürlük,
+kamera, ortam + ışıklar) içerdiği seçilir, uygulanınca yalnız o kısımlar değişir. Toplu render her
+varyasyonu sırayla ayrı dosyaya yazar.
+
+Düğümler kimlikle (uid) eşlenir: sonradan silinen parçalar atlanır, sonradan eklenenler olduğu gibi
+kalır. Malzemeler varyasyona kopyalanır (aynı malzemeyi paylaşan parçalar kopyada da paylaşır):
+varyasyon kaydedildikten sonra sahnede yapılan düzenleme onu değiştirmez.
+
 ### `src/scene/ltc_lut.cpp`
 
 ltc_lut.cpp — Heitz 2016 GGX LTC1/LTC2 64×64 tablo üretici ve analitik dikdörtgen alan
@@ -1513,6 +1787,24 @@ material_library.h — Hazır malzeme kütüphanesi (assets/materials/*.json).
 Her JSON dosyası bir "preset"tir: ad, kategori, tür (genel/cam) ve fiziksel
 parametreler. Kütüphane panelinde küçük resimleriyle listelenir; bir parçaya
 sürüklenince createMaterial() ile gerçek bir Material nesnesine dönüşür.
+Dokusuz preset'lerin çoğu scripts/gen_material_library.py ile üretilir (<n>g_*.json); "tags"
+İngilizce arama sözcükleridir, presetMatchesSearch bunlarla birlikte Türkçe katlamalı arar.
+
+### `src/scene/material_template.cpp`
+
+material_template.cpp — Malzeme şablonlarının eşleştirmesi, uygulanması ve dosyaları.
+Bkz. material_template.h.
+
+### `src/scene/material_template.h`
+
+material_template.h — Malzeme şablonları (KeyShot "Material Templates"): parça adı, üst grup adları
+ve kaynak dosyadaki malzeme adından kütüphane malzemesine kurallar. CAD montajında yüzlerce parça
+adlarıyla gelir ("Vida M3", "Lens_Cam", "Conta"); şablon onları tek adımda gerçek malzemelere çevirir.
+
+Eşleştirme: kurallar sırayla denenir, ilk eşleşen kazanır. Adlar karşılaştırmadan önce katlanır
+(küçük harf, Türkçe ve Latin aksanlar ASCII'ye: "CIVATA" = "cıvata" = "civata"). Varsayılan "kelime"
+kipinde ad kelimelere bölünür (boşluk, _, -, ., rakam ↔ harf ve camelCase sınırları) ve desen bütün
+kelime olarak aranır; "cam" "Camera"yı yakalamaz ama "Cam_Kapak"ı, "Camlar"ı (çoğul) yakalar.
 
 ### `src/scene/mesh_binary.cpp`
 
@@ -1531,12 +1823,12 @@ indeksler sınır içinde, konumlar sonlu.
 
 ### `src/scene/model_import.cpp`
 
-model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic ve OpenUSD
-yükleyicilerini sahne ağacına bağlar.
+model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic, OpenUSD ve CAD
+(STEP/IGES, Open CASCADE) yükleyicilerini sahne ağacına bağlar.
 
 ### `src/scene/model_import.h`
 
-model_import.h — Model dosyasını (OBJ, glTF, FBX, Alembic, OpenUSD) sahne ağacına bir grup
+model_import.h — Model dosyasını (OBJ, glTF, FBX, Alembic, OpenUSD, STEP/IGES, Rhino) sahne ağacına bir grup
 düğümü olarak yükleme.
 
 ### `src/scene/package.cpp`
@@ -1590,6 +1882,7 @@ project_io.cpp — Proje dosyasının JSON şeması ve okuma/yazma kodu.
     "environment": { "hdr", "rotation", "intensity", "background", "ground", ... },
     "lights": [ { "type", "color", "intensity", "position", ... } ],
     "animation": { "cameraTracks": [ { "name", "fps", "smooth", "keys": [...] } ] },
+    "looks": [ { "name", "parts", "materials": [[uid, i]], "visibility": [[uid, bool]], ... } ],
     "materials": [ { "type": "disney"|"glass"|"lambert"|"mirror", ... } ],
     "nodes": [ { "name", "type", "visible", "xf": [16], "material": i,
                  "source": "model.obj", "sourceIndex": k, "geometry": {...},
@@ -1602,7 +1895,7 @@ project_io.h — .photon proje dosyası (JSON) okuma/yazma.
 
 Proje, sahnenin tam halini saklar: düğüm ağacı (dönüşüm, görünürlük, malzeme),
 içe aktarılan modellerin kaynak yolları, yerinde oluşturulmuş geometri, ışıklar,
-ortam ve uygulamanın kendi kamera/render ayarları (opak JSON olarak).
+ortam, varyasyonlar ve uygulamanın kendi kamera/render ayarları (opak JSON olarak).
 Yollar mümkünse proje dosyasına göre göreli yazılır; böylece klasör taşınabilir.
 
 ### `src/scene/realtime_scene.cpp`
@@ -1647,7 +1940,7 @@ Render için compile() ağacı dolaşır, her mesh'i dünya uzayına "bake" eder
 
 ### `src/scene/scene_node.h`
 
-scene_node.h — Sahne ağacının tek bir düğümü (grup, mesh ya da küre).
+scene_node.h — Sahne ağacının tek bir düğümü (grup, mesh, küre ya da hacim).
 
 Her düğümün hiç tekrar kullanılmayan bir kimliği (uid) vardır: seçim, geri al
 ve viewport'ta tıklayarak seçme bu kimlikle çalışır; ham işaretçiler silinen
@@ -1731,3 +2024,80 @@ widgets.h — Uygulamaya özel, tutarlı görünümlü ImGui bileşenleri.
 
 Paneller ham ImGui çağrıları yerine bunları kullanır; böylece her yerde aynı
 hizalama (solda etiket, sağda kontrol), aynı boşluk ve aynı vurgu dili olur.
+
+### `src/volumes/grid_volume.cpp`
+
+grid_volume.cpp — Majorant ızgarası, DDA yürüyüşü, delta/oran izleme, emisyon ve kara cisim.
+
+### `src/volumes/grid_volume.h`
+
+grid_volume.h — Sahnedeki heterojen hacim (duman, bulut, ateş): VDB ızgaraları + malzeme
+parametreleri + dünya dönüşümü. Render bununla iki soru sorar:
+  1. Bu ışın aralığında ilk gerçek çarpışma nerede? (delta izleme, analog: hayatta kalma
+     olasılığı tam geçirgenliktir) — yol köşesi ve hacim emisyonu.
+  2. Bu gölge ışınının geçirgenliği ne? (oran izleme, yansız tahmin)
+
+İkisi de "majorant" ızgarasında yürür: hacmin indis uzayı C³ voksellik hücrelere bölünür, her
+hücre içindeki en büyük yoğunluğu (trilineer karışımın komşu voksellerini de kapsayarak) tutar.
+Işın hücreden hücreye 3B DDA ile ilerler; her hücrede sabit σ̄ ile üstel adımlar atılır, adım
+noktasında gerçek σt(x)/σ̄ olasılıkla kabul edilir (boş çarpışma yöntemi, Woodcock 1965;
+Novák et al. 2014/2018; PBRT-v4 §14.2). Boş hücreler (σ̄ = 0) tek adımda atlanır.
+
+Parametreler Cycles "Principled Volume" anlamındadır:
+  σt = density · max(0, yoğunluk ızgarası)            (1 / dünya birimi; σt griyi korur)
+  σs = albedo · σt, σa = (1 − albedo) · σt              (renkli saçılma, gri sönüm)
+  ε  = emissionStrength · emissionColor · e(x)          e = emisyon ızgarası, yoksa yoğunluk
+     + blackbodyIntensity · tint · B̂(T) · σ_SB·10⁻⁶/π · T⁴,  T = offset + scale · sıcaklık
+B̂(T) kara cisim rengidir (parlaklığı 1); T⁴ terimi Stefan–Boltzmann yasasıdır, Cycles ile aynı
+ölçek (temperatureScale = 1000 → Blender'ın "Temperature" girişi).
+
+### `src/volumes/vdb_file.cpp`
+
+vdb_file.cpp — .vdb okuma (OpenVDB → NanoVDB) ve yazma.
+
+NanoVDB ızgarası tek bir bitişik bellek bloğudur (kök + iki iç düzey + 8³ yapraklar, düğüm
+başına min/max istatistikleri). Okuma salt-okunur ve iş parçacığı güvenlidir: her örnek
+kendi ReadAccessor'ını kurar (birkaç işaretçi), trilineer örnekleyici 8 komşuyu tek ağaç
+inişiyle bulur. GPU yolu aynı bloğu olduğu gibi yükleyebilecek.
+
+### `src/volumes/vdb_file.h`
+
+vdb_file.h — OpenVDB (.vdb) dosyası okuma/yazma. Skaler ızgaralar (float, double, half) okunup
+NanoVDB'ye çevrilir; render yalnız NanoVDB ile örnekler. Motor OpenVDB'siz derlendiyse
+(PHOTON_HAS_OPENVDB yok) okuma bir hata mesajıyla boş döner.
+
+Desteklenmeyenler (uyarıyla atlanır): vektör ızgaraları (hız, renk "Cd"), tam sayı/bool
+ızgaraları ve doğrusal olmayan (frustum) dönüşümler.
+
+### `src/volumes/volume_grid.cpp`
+
+volume_grid.cpp — Yoğun dizi ızgarası (testler ve yordamsal hacimler).
+
+### `src/volumes/volume_grid.h`
+
+volume_grid.h — Tek bir skaler hacim ızgarası (yoğunluk, sıcaklık, alev): indis uzayında
+trilineer örneklenen seyrek ya da yoğun alan.
+
+İndis uzayı OpenVDB kuralıdır: (i, j, k) vokselinin merkezi tam sayı koordinatta durur, değer
+komşu sekiz merkez arasında trilineer karışır. Etkin bölgenin dışı arka plan değeridir (sis
+hacimlerinde 0). Izgaranın kendi dönüşümü (voksel boyu, ofset) indexToObject'tedir; sahne
+düğümünün dönüşümü bunun üstüne biner (GridVolume).
+
+İki gerçekleme: NanoVDB (dosyadan, io: vdb_file.h) ve yoğun dizi (testler, yordamsal hacimler).
+Unity karşılığı: Texture3D + VFX Graph SDF/Volume; Unreal: Sparse Volume Texture (SVT).
+
+### `src/volumes/volume_set.cpp`
+
+volume_set.cpp — Çok hacimli ışın sorguları (bkz. volume_set.h).
+
+### `src/volumes/volume_set.h`
+
+volume_set.h — Sahnedeki tüm heterojen hacimler ve ışın sorguları.
+
+Üst üste binen hacimler birbirinden bağımsız çarpışma süreçleridir: birleşik ilk çarpışma,
+her hacmin kendi ilk çarpışmasının en küçüğüdür (sönüm katsayıları toplanır). Emisyon tahmini
+bu en küçük t'ye kadar sayılmalı; birden çok hacimde aynı tohumla ikinci kez yürünerek
+(aynı deneme noktaları) yalnız t* öncesindekiler toplanır. Tek hacimde tek geçiş yeter.
+
+Rastgele sayılar örnekleyiciden değil, ışın başına tohumlanan PCG32'den gelir: izleme adım
+sayısı değişkendir, örnekleyicinin boyut düzenini (Sobol/PMJ) bozmamalı.

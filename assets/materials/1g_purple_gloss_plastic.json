@@ -1,0 +1,24 @@
+{
+  "id": "purple_gloss_plastic",
+  "name": "Parlak Mor Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.1119,
+    0.0423,
+    0.2623
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "purple",
+    "violet",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

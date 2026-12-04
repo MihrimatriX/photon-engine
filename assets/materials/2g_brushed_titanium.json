@@ -1,0 +1,26 @@
+{
+  "id": "brushed_titanium",
+  "name": "Fırçalanmış Titanyum",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.605,
+    0.582,
+    0.542
+  ],
+  "roughness": 0.3,
+  "metallic": 1,
+  "specular": 0.5,
+  "anisotropy": 0.75,
+  "edgeTint": [
+    0.842,
+    0.833,
+    0.817
+  ],
+  "tags": [
+    "titanium",
+    "brushed",
+    "metal",
+    "anisotropic"
+  ]
+}

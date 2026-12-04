@@ -1,0 +1,22 @@
+{
+  "id": "powder_coat_red",
+  "name": "Toz Boya Kırmızı",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.3419,
+    0.011,
+    0.011
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.35,
+  "tags": [
+    "red",
+    "powder",
+    "coat",
+    "coating",
+    "textured"
+  ]
+}

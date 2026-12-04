@@ -1,0 +1,23 @@
+{
+  "id": "tan_leather",
+  "name": "Taba Deri",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.3916,
+    0.1746,
+    0.0497
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "clearCoat": 0.25,
+  "clearCoatRoughness": 0.3,
+  "sheen": 0.15,
+  "sheenRoughness": 0.5,
+  "tags": [
+    "tan",
+    "camel",
+    "leather"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "green_gloss_plastic",
+  "name": "Parlak Yeşil Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.0273,
+    0.2582,
+    0.063
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "green",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

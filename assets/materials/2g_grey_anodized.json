@@ -1,0 +1,23 @@
+{
+  "id": "grey_anodized",
+  "name": "Gri Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.1559,
+    0.1714,
+    0.1878
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "grey",
+    "gray",
+    "titanium",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

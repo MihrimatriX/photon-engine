@@ -1,0 +1,25 @@
+{
+  "id": "turquoise_gloss_plastic",
+  "name": "Parlak Turkuaz Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.0137,
+    0.3663,
+    0.3515
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "turquoise",
+    "teal",
+    "cyan",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

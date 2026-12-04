@@ -1,0 +1,22 @@
+{
+  "id": "frosted_polycarbonate",
+  "name": "Buzlu Polikarbonat",
+  "category": "Plastik",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.585,
+  "tags": [
+    "frosted",
+    "polycarbonate",
+    "diffuser",
+    "translucent",
+    "plastic"
+  ]
+}
