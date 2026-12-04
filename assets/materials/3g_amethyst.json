@@ -1,0 +1,31 @@
+{
+  "id": "amethyst",
+  "name": "Ametist",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.54,
+  "abbe": 70,
+  "absorption": {
+    "color": [
+      0.6,
+      0.25,
+      0.85
+    ],
+    "distance": 0.004
+  },
+  "tags": [
+    "amethyst",
+    "purple",
+    "gem",
+    "gemstone",
+    "jewelry"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "light_blue_gloss_plastic",
+  "name": "Parlak Açık Mavi Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.2051,
+    0.4735,
+    0.807
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "light",
+    "blue",
+    "sky",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

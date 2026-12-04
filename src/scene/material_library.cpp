@@ -1,5 +1,6 @@
 // material_library.cpp — Preset JSON okuma/yazma ve preset → Material dönüşümü.
 #include "scene/material_library.h"
+#include "scene/material_template.h"
 #include "materials/dielectric.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
@@ -54,6 +55,9 @@ bool MaterialLibrary::loadFile(const std::string& path) {
     if (p.category.empty()) p.category = "Genel";
     if (p.id.empty()) p.id = slug(p.name);
     p.kind = j.value("type", std::string("generic")) == "glass" ? MaterialKind::Glass : MaterialKind::Generic;
+    if (auto t = j.find("tags"); t != j.end() && t->is_array())
+        for (const auto& tag : *t)
+            if (tag.is_string()) p.tags.push_back(tag.get<std::string>());
     p.baseColor = readColor(j, "baseColor", Color3f(0.8f));
     p.metallic = j.value("metallic", 0.0f);
     p.roughness = j.value("roughness", 0.5f);
@@ -268,6 +272,22 @@ void presetAdvancedFromJson(const json& j, MaterialPreset& p) {
         p.flakeRoughness = f->value("roughness", p.flakeRoughness);
         p.flakeColor = readColor(*f, "color", p.flakeColor);
     }
+}
+
+bool presetMatchesSearch(const MaterialPreset& p, const std::string& query) {
+    const std::string q = foldName(query);
+    if (q.empty()) return true;
+    std::string hay = p.name + ' ' + p.category + ' ' + p.id;
+    for (const std::string& t : p.tags) hay += ' ' + t;
+    hay = foldName(hay);
+    size_t start = 0;
+    while (start < q.size()) {
+        size_t end = q.find(' ', start);
+        if (end == std::string::npos) end = q.size();
+        if (end > start && hay.find(q.substr(start, end - start)) == std::string::npos) return false;
+        start = end + 1;
+    }
+    return true;
 }
 
 std::string presetSignature(const MaterialPreset& p) {

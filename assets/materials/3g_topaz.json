@@ -1,0 +1,31 @@
+{
+  "id": "topaz",
+  "name": "Topaz",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.62,
+  "abbe": 70,
+  "absorption": {
+    "color": [
+      0.98,
+      0.75,
+      0.2
+    ],
+    "distance": 0.005
+  },
+  "tags": [
+    "topaz",
+    "yellow",
+    "gem",
+    "gemstone",
+    "jewelry"
+  ]
+}

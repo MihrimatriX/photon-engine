@@ -1,0 +1,23 @@
+{
+  "id": "amber_led",
+  "name": "Amber LED",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    1.0,
+    0.45,
+    0.02
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 9.0,
+  "tags": [
+    "amber",
+    "orange",
+    "led",
+    "indicator",
+    "emissive",
+    "light"
+  ]
+}

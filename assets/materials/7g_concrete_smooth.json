@@ -1,0 +1,21 @@
+{
+  "id": "concrete_smooth",
+  "name": "Brüt Beton",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.3231,
+    0.314,
+    0.2918
+  ],
+  "roughness": 0.82,
+  "metallic": 0,
+  "specular": 0.35,
+  "diffuseRoughness": 0.7,
+  "tags": [
+    "concrete",
+    "cement",
+    "smooth",
+    "architectural"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "silk_black",
+  "name": "Siyah İpek",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.006,
+    0.006,
+    0.007
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "anisotropy": 0.6,
+  "sheen": 0.4,
+  "sheenRoughness": 0.25,
+  "tags": [
+    "black",
+    "silk",
+    "satin",
+    "fabric"
+  ]
+}

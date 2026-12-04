@@ -1,0 +1,26 @@
+{
+  "id": "dark_grey_gloss_plastic",
+  "name": "Parlak Koyu Gri Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.0423,
+    0.0452,
+    0.0513
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "dark",
+    "grey",
+    "gray",
+    "anthracite",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

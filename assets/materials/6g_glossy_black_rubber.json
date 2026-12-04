@@ -1,0 +1,21 @@
+{
+  "id": "glossy_black_rubber",
+  "name": "Parlak Siyah Kauçuk",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.02,
+    0.02,
+    0.02
+  ],
+  "roughness": 0.35,
+  "metallic": 0,
+  "specular": 0.35,
+  "tags": [
+    "glossy",
+    "black",
+    "rubber",
+    "tire",
+    "wet"
+  ]
+}

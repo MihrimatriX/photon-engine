@@ -1,0 +1,24 @@
+{
+  "id": "glazed_blue_ceramic",
+  "name": "Sırlı Mavi Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.0137,
+    0.0723,
+    0.2747
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.9,
+  "clearCoatRoughness": 0.03,
+  "tags": [
+    "blue",
+    "cobalt",
+    "glazed",
+    "ceramic",
+    "tile",
+    "mug"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "orange_juice",
+  "name": "Portakal Suyu",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.35,
+  "absorption": {
+    "color": [
+      0.98,
+      0.55,
+      0.1
+    ],
+    "distance": 0.03
+  },
+  "scattering": {
+    "density": 80.0,
+    "color": [
+      1.0,
+      0.8,
+      0.4
+    ],
+    "anisotropy": 0.3
+  },
+  "tags": [
+    "orange",
+    "juice",
+    "liquid",
+    "drink"
+  ]
+}

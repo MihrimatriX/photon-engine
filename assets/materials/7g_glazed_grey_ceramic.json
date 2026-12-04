@@ -1,0 +1,24 @@
+{
+  "id": "glazed_grey_ceramic",
+  "name": "Sırlı Gri Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.2623,
+    0.2747,
+    0.2874
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.9,
+  "clearCoatRoughness": 0.03,
+  "tags": [
+    "grey",
+    "gray",
+    "glazed",
+    "ceramic",
+    "tile",
+    "mug"
+  ]
+}

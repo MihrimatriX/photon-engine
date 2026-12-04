@@ -1,0 +1,21 @@
+{
+  "id": "blue_anodized",
+  "name": "Mavi Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.013,
+    0.1046,
+    0.5647
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "blue",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

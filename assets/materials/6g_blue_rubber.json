@@ -1,0 +1,21 @@
+{
+  "id": "blue_rubber",
+  "name": "Mavi Kauçuk",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.013,
+    0.0482,
+    0.2623
+  ],
+  "roughness": 0.75,
+  "metallic": 0,
+  "specular": 0.3,
+  "tags": [
+    "blue",
+    "rubber",
+    "elastomer",
+    "tpu",
+    "grip"
+  ]
+}

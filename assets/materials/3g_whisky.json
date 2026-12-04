@@ -1,0 +1,30 @@
+{
+  "id": "whisky",
+  "name": "Viski",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.36,
+  "absorption": {
+    "color": [
+      0.85,
+      0.45,
+      0.1
+    ],
+    "distance": 0.04
+  },
+  "tags": [
+    "whisky",
+    "whiskey",
+    "bourbon",
+    "liquid",
+    "drink"
+  ]
+}

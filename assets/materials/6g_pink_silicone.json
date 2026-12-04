@@ -1,0 +1,20 @@
+{
+  "id": "pink_silicone",
+  "name": "Pembe Silikon",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.8228,
+    0.3515,
+    0.4793
+  ],
+  "roughness": 0.5,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseTransmission": 0.15,
+  "tags": [
+    "pink",
+    "silicone",
+    "soft"
+  ]
+}

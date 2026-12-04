@@ -113,6 +113,8 @@ void Application::loadPrefs() {
         }
         for (const auto& r : j.value("recent", nlohmann::json::array()))
             if (r.is_string()) m_s.recentFiles.push_back(r.get<std::string>());
+        for (const auto& f : j.value("favoriteMaterials", nlohmann::json::array()))
+            if (f.is_string()) m_s.favoriteMaterials.push_back(f.get<std::string>());
         m_s.output.device = j.value("renderDevice", m_s.output.device);
         m_s.liveLinkEnabled = j.value("liveLink", m_s.liveLinkEnabled);
     } catch (const nlohmann::json::exception&) {
@@ -127,6 +129,7 @@ void Application::savePrefs() {
                    {"lights", p.importLights}, {"cameras", p.importCameras}, {"cadQuality", p.cadQuality},
                    {"materialTemplate", p.materialTemplate}};
     j["recent"] = m_s.recentFiles;
+    j["favoriteMaterials"] = m_s.favoriteMaterials;
     j["renderDevice"] = m_s.output.device; // makineye özgü: projeye değil tercihlere
     j["liveLink"] = m_s.liveLinkEnabled;
     const fs::path file = pathFromUtf8(m_s.userDir) / "prefs.json";

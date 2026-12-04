@@ -1,0 +1,30 @@
+{
+  "id": "clear_silicone",
+  "name": "Şeffaf Silikon",
+  "category": "Kauçuk",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0.15,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.41,
+  "scattering": {
+    "density": 8.0,
+    "color": [
+      0.97,
+      0.98,
+      1.0
+    ],
+    "anisotropy": 0.3
+  },
+  "tags": [
+    "clear",
+    "transparent",
+    "silicone",
+    "gel"
+  ]
+}

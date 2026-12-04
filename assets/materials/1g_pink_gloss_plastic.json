@@ -1,0 +1,23 @@
+{
+  "id": "pink_gloss_plastic",
+  "name": "Parlak Pembe Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.7835,
+    0.2747,
+    0.4342
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "pink",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

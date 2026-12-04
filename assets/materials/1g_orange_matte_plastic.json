@@ -1,0 +1,23 @@
+{
+  "id": "orange_matte_plastic",
+  "name": "Mat Turuncu Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.7454,
+    0.1441,
+    0.011
+  ],
+  "roughness": 0.62,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseRoughness": 0.4,
+  "tags": [
+    "orange",
+    "matte",
+    "textured",
+    "plastic",
+    "abs",
+    "pp"
+  ]
+}

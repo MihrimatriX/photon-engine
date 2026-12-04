@@ -1,0 +1,33 @@
+{
+  "id": "transparent_amber_plastic",
+  "name": "Şeffaf Amber Plastik",
+  "category": "Plastik",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0.02,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.49,
+  "absorption": {
+    "color": [
+      0.95,
+      0.45,
+      0.05
+    ],
+    "distance": 0.004
+  },
+  "tags": [
+    "amber",
+    "orange",
+    "transparent",
+    "tinted",
+    "plastic",
+    "acrylic",
+    "lens",
+    "indicator"
+  ]
+}

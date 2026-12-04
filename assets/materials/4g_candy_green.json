@@ -1,0 +1,33 @@
+{
+  "id": "candy_green",
+  "name": "Şeker Yeşil (pullu)",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0,
+    0.22,
+    0.05
+  ],
+  "roughness": 0.35,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "flakes": {
+    "density": 0.6,
+    "size": 0.001,
+    "roughness": 0.25,
+    "color": [
+      0.3,
+      1.0,
+      0.4
+    ]
+  },
+  "tags": [
+    "green",
+    "candy",
+    "paint",
+    "custom",
+    "flake"
+  ]
+}

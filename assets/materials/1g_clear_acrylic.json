@@ -1,0 +1,23 @@
+{
+  "id": "clear_acrylic",
+  "name": "Şeffaf Akrilik",
+  "category": "Plastik",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.49,
+  "tags": [
+    "clear",
+    "acrylic",
+    "pmma",
+    "plexiglass",
+    "transparent",
+    "plastic"
+  ]
+}

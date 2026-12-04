@@ -1,0 +1,23 @@
+{
+  "id": "matte_white_paint",
+  "name": "Mat Beyaz Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.7011,
+    0.7011,
+    0.6724
+  ],
+  "roughness": 0.58,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.3,
+  "tags": [
+    "white",
+    "matte",
+    "flat",
+    "paint",
+    "satin",
+    "wrap"
+  ]
+}

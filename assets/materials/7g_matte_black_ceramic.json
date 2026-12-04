@@ -1,0 +1,20 @@
+{
+  "id": "matte_black_ceramic",
+  "name": "Mat Siyah Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.013,
+    0.013,
+    0.0144
+  ],
+  "roughness": 0.7,
+  "metallic": 0,
+  "specular": 0.4,
+  "tags": [
+    "matte",
+    "black",
+    "ceramic",
+    "stoneware"
+  ]
+}

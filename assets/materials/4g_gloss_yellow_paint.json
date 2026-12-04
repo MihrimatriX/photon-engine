@@ -1,0 +1,24 @@
+{
+  "id": "gloss_yellow_paint",
+  "name": "Parlak Sarı Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.8879,
+    0.5333,
+    0.0048
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "tags": [
+    "yellow",
+    "gloss",
+    "solid",
+    "car",
+    "paint",
+    "lacquer"
+  ]
+}

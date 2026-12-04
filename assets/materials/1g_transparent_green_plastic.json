@@ -1,0 +1,32 @@
+{
+  "id": "transparent_green_plastic",
+  "name": "Şeffaf Yeşil Plastik",
+  "category": "Plastik",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0.02,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.49,
+  "absorption": {
+    "color": [
+      0.1,
+      0.75,
+      0.2
+    ],
+    "distance": 0.004
+  },
+  "tags": [
+    "green",
+    "transparent",
+    "tinted",
+    "plastic",
+    "acrylic",
+    "lens",
+    "indicator"
+  ]
+}

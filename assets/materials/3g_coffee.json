@@ -1,0 +1,29 @@
+{
+  "id": "coffee",
+  "name": "Kahve",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.34,
+  "absorption": {
+    "color": [
+      0.25,
+      0.12,
+      0.05
+    ],
+    "distance": 0.008
+  },
+  "tags": [
+    "coffee",
+    "espresso",
+    "liquid",
+    "drink"
+  ]
+}

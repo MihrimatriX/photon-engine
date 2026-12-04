@@ -1,0 +1,25 @@
+{
+  "id": "navy_gloss_plastic",
+  "name": "Parlak Lacivert Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.0116,
+    0.0232,
+    0.0685
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "navy",
+    "dark",
+    "blue",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

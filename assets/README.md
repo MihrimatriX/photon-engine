@@ -6,7 +6,7 @@ Offline-friendly content for the desktop app. Paths are resolved relative to thi
 
 | Path | Purpose |
 |------|---------|
-| `materials/*.json` | Disney PBR material presets |
+| `materials/*.json` | Disney PBR material presets. Two-digit names (`10_…`) are hand-made; `<n>g_…` / `<n>h_…` are written by `scripts/gen_material_library.py` (re-run it after editing the lists; it deletes and rewrites only its own files). `"tags"` holds English search words. |
 | `environments/*.json` | Procedural / HDR environment entries |
 | `studios/*.json` | Camera + light + env packs |
 | `models/` | Built-in sample meshes for the test environment |

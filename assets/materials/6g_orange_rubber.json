@@ -1,0 +1,21 @@
+{
+  "id": "orange_rubber",
+  "name": "Turuncu Kauçuk",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.6445,
+    0.0931,
+    0.0116
+  ],
+  "roughness": 0.75,
+  "metallic": 0,
+  "specular": 0.3,
+  "tags": [
+    "orange",
+    "rubber",
+    "elastomer",
+    "tpu",
+    "grip"
+  ]
+}

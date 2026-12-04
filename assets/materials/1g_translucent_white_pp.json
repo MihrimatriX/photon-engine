@@ -1,0 +1,23 @@
+{
+  "id": "translucent_white_pp",
+  "name": "Yarı Saydam Beyaz PP",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.807,
+    0.807,
+    0.7758
+  ],
+  "roughness": 0.35,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseTransmission": 0.45,
+  "tags": [
+    "translucent",
+    "white",
+    "polypropylene",
+    "pp",
+    "milky",
+    "plastic"
+  ]
+}

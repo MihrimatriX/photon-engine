@@ -1,0 +1,23 @@
+{
+  "id": "beige_matte_plastic",
+  "name": "Mat Bej Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.624,
+    0.5395,
+    0.3813
+  ],
+  "roughness": 0.62,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseRoughness": 0.4,
+  "tags": [
+    "beige",
+    "matte",
+    "textured",
+    "plastic",
+    "abs",
+    "pp"
+  ]
+}

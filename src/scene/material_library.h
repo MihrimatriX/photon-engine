@@ -3,6 +3,8 @@
 // Her JSON dosyası bir "preset"tir: ad, kategori, tür (genel/cam) ve fiziksel
 // parametreler. Kütüphane panelinde küçük resimleriyle listelenir; bir parçaya
 // sürüklenince createMaterial() ile gerçek bir Material nesnesine dönüşür.
+// Dokusuz preset'lerin çoğu scripts/gen_material_library.py ile üretilir (<n>g_*.json); "tags"
+// İngilizce arama sözcükleridir, presetMatchesSearch bunlarla birlikte Türkçe katlamalı arar.
 #pragma once
 
 #include "materials/disney.h"
@@ -27,6 +29,7 @@ struct MaterialPreset {
     std::string name;
     std::string category;
     std::string file;      ///< Yüklendiği JSON (boş = bellekte oluşturuldu)
+    std::vector<std::string> tags; ///< arama için ek sözcükler (İngilizce adlar, ticari adlar: "steel", "abs")
     MaterialKind kind = MaterialKind::Generic;
     Color3f baseColor{0.8f};
     float metallic = 0.0f;
@@ -83,6 +86,10 @@ struct MaterialPreset {
 /// Preset dosyaları ve proje dosyası aynı anahtarları kullanır.
 void presetAdvancedToJson(const MaterialPreset& p, nlohmann::json& j);
 void presetAdvancedFromJson(const nlohmann::json& j, MaterialPreset& p);
+
+/// Kütüphane araması: sorgunun her sözcüğü adda, kategoride, kimlikte ya da etiketlerde geçmeli.
+/// Büyük/küçük harf ve Türkçe aksanlar yok sayılır ("celik" → "Çelik", "STEEL" → steel etiketi).
+bool presetMatchesSearch(const MaterialPreset& p, const std::string& query);
 
 /// Tüm parametrelerin kararlı metin özeti (küçük resim önbelleği, değişiklik algılama).
 std::string presetSignature(const MaterialPreset& p);

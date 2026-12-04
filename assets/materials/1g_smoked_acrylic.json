@@ -1,0 +1,32 @@
+{
+  "id": "smoked_acrylic",
+  "name": "Füme Akrilik",
+  "category": "Plastik",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.49,
+  "absorption": {
+    "color": [
+      0.35,
+      0.35,
+      0.37
+    ],
+    "distance": 0.003
+  },
+  "tags": [
+    "smoked",
+    "tinted",
+    "acrylic",
+    "pmma",
+    "transparent",
+    "grey",
+    "plastic"
+  ]
+}

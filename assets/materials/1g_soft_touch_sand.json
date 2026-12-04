@@ -1,0 +1,26 @@
+{
+  "id": "soft_touch_sand",
+  "name": "Yumuşak Dokunuş Kum",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.5841,
+    0.4793,
+    0.305
+  ],
+  "roughness": 0.66,
+  "metallic": 0,
+  "specular": 0.35,
+  "diffuseRoughness": 0.6,
+  "sheen": 0.25,
+  "sheenRoughness": 0.6,
+  "tags": [
+    "sand",
+    "beige",
+    "soft",
+    "touch",
+    "rubberized",
+    "plastic",
+    "tpe"
+  ]
+}

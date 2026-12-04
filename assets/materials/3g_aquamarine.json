@@ -1,0 +1,32 @@
+{
+  "id": "aquamarine",
+  "name": "Akuamarin",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.58,
+  "abbe": 66,
+  "absorption": {
+    "color": [
+      0.55,
+      0.85,
+      0.95
+    ],
+    "distance": 0.006
+  },
+  "tags": [
+    "aquamarine",
+    "light",
+    "blue",
+    "gem",
+    "gemstone",
+    "jewelry"
+  ]
+}

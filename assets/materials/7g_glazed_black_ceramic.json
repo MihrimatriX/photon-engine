@@ -1,0 +1,23 @@
+{
+  "id": "glazed_black_ceramic",
+  "name": "Sırlı Siyah Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.007,
+    0.007,
+    0.008
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.9,
+  "clearCoatRoughness": 0.03,
+  "tags": [
+    "black",
+    "glazed",
+    "ceramic",
+    "tile",
+    "mug"
+  ]
+}

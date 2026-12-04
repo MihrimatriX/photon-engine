@@ -1,0 +1,31 @@
+{
+  "id": "cola",
+  "name": "Kola",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.35,
+  "absorption": {
+    "color": [
+      0.35,
+      0.12,
+      0.04
+    ],
+    "distance": 0.02
+  },
+  "tags": [
+    "cola",
+    "soda",
+    "soft",
+    "drink",
+    "liquid",
+    "drink"
+  ]
+}

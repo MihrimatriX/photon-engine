@@ -1,0 +1,29 @@
+{
+  "id": "pink_glass",
+  "name": "Pembe Cam",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.52,
+  "absorption": {
+    "color": [
+      0.95,
+      0.62,
+      0.7
+    ],
+    "distance": 0.01
+  },
+  "tags": [
+    "pink",
+    "rose",
+    "glass",
+    "tinted"
+  ]
+}

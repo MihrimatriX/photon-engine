@@ -1,0 +1,23 @@
+{
+  "id": "warm_led",
+  "name": "Sıcak LED (2700 K)",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    1.0,
+    0.71,
+    0.42
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 8.0,
+  "tags": [
+    "warm",
+    "white",
+    "led",
+    "2700k",
+    "emissive",
+    "light"
+  ]
+}

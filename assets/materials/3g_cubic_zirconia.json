@@ -1,0 +1,25 @@
+{
+  "id": "cubic_zirconia",
+  "name": "Zirkon Taşı",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 2.15,
+  "abbe": 33,
+  "tags": [
+    "cubic",
+    "zirconia",
+    "cz",
+    "gem",
+    "jewelry",
+    "diamond",
+    "simulant"
+  ]
+}

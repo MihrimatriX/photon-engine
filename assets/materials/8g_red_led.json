@@ -1,0 +1,22 @@
+{
+  "id": "red_led",
+  "name": "Kırmızı LED",
+  "category": "Işık",
+  "type": "generic",
+  "baseColor": [
+    1.0,
+    0.05,
+    0.03
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "emissive": 10.0,
+  "tags": [
+    "red",
+    "led",
+    "indicator",
+    "emissive",
+    "light"
+  ]
+}

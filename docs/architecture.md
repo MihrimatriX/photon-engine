@@ -455,6 +455,13 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   dispersiyonu, ince duvar (+ film).
 - Parametreler `MaterialPreset` ile taşınır; preset dosyaları ve proje dosyası aynı JSON anahtarlarını
   kullanır (`presetAdvancedToJson/FromJson`), küçük resim önbelleği `presetSignature` ile anahtarlanır.
+- Hazır kütüphane (`assets/materials/`): iki haneli adlar (`10_…`) elle yazılmış, `<n>g_…` / `<n>h_…`
+  `scripts/gen_material_library.py`'nin ürettiği dokusuz malzemelerdir (renkler sRGB'den doğrusala,
+  metallerde ölçülmüş F0, kenar tonu F0'ın %60 beyaza kaydırılmışı; kimlik çakışırsa betik durur).
+  `MaterialPreset::tags` İngilizce arama sözcükleridir. `presetMatchesSearch` ad, kategori, kimlik ve
+  etiketleri `foldName` ile (Türkçe/Latin aksan, büyük/küçük harf; malzeme şablonlarıyla aynı katlama)
+  katlar, sorgudaki her sözcüğün herhangi bir yerde geçmesini ister (sıra serbest). Favoriler
+  kullanıcı tercihlerinde kimlik listesidir (`AppState::favoriteMaterials`).
 - **MaterialX düğüm grafikleri** (`io/mtlx_graph.*`, `io/mtlx_library.*`): malzeme girişine bağlı ağ
   doğrudan "dosya + UV dönüşümü" değilse küçük bir IR'ye kurulur. Düğümler MaterialX standart
   kütüphanesinin "temel" (genglsl'de kaynak kodlu) düğümleridir; alt grafikle tanımlı olanlar

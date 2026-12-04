@@ -1,0 +1,24 @@
+{
+  "id": "silk_champagne",
+  "name": "Şampanya İpek",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.6724,
+    0.5149,
+    0.2705
+  ],
+  "roughness": 0.3,
+  "metallic": 0,
+  "specular": 0.5,
+  "anisotropy": 0.6,
+  "sheen": 0.4,
+  "sheenRoughness": 0.25,
+  "tags": [
+    "champagne",
+    "gold",
+    "silk",
+    "satin",
+    "fabric"
+  ]
+}

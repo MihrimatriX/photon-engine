@@ -1,0 +1,29 @@
+{
+  "id": "cream",
+  "name": "Krema",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.8963,
+    0.855,
+    0.7682
+  ],
+  "roughness": 0.25,
+  "metallic": 0,
+  "specular": 0.5,
+  "subsurface": {
+    "weight": 1.0,
+    "radius": [
+      1.0,
+      0.85,
+      0.7
+    ],
+    "scale": 0.015,
+    "anisotropy": 0
+  },
+  "tags": [
+    "cream",
+    "cosmetic",
+    "lotion"
+  ]
+}

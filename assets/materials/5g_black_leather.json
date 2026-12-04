@@ -1,0 +1,22 @@
+{
+  "id": "black_leather",
+  "name": "Siyah Deri",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.007,
+    0.007,
+    0.008
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "clearCoat": 0.25,
+  "clearCoatRoughness": 0.3,
+  "sheen": 0.15,
+  "sheenRoughness": 0.5,
+  "tags": [
+    "black",
+    "leather"
+  ]
+}

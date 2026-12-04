@@ -1,0 +1,25 @@
+{
+  "id": "matte_sand_paint",
+  "name": "Mat Kum Boya",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.4851,
+    0.3763,
+    0.2122
+  ],
+  "roughness": 0.58,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.3,
+  "tags": [
+    "sand",
+    "desert",
+    "beige",
+    "matte",
+    "flat",
+    "paint",
+    "satin",
+    "wrap"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "red_wax",
+  "name": "Kırmızı Mum",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.4508,
+    0.0144,
+    0.0212
+  ],
+  "roughness": 0.38,
+  "metallic": 0,
+  "specular": 0.5,
+  "subsurface": {
+    "weight": 1.0,
+    "radius": [
+      1.0,
+      0.25,
+      0.2
+    ],
+    "scale": 0.03,
+    "anisotropy": 0
+  },
+  "tags": [
+    "red",
+    "wax",
+    "candle"
+  ]
+}

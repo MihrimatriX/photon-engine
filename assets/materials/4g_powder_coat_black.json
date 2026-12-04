@@ -1,0 +1,22 @@
+{
+  "id": "powder_coat_black",
+  "name": "Toz Boya Siyah",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.008,
+    0.008,
+    0.0086
+  ],
+  "roughness": 0.45,
+  "metallic": 0,
+  "specular": 0.45,
+  "diffuseRoughness": 0.35,
+  "tags": [
+    "black",
+    "powder",
+    "coat",
+    "coating",
+    "textured"
+  ]
+}

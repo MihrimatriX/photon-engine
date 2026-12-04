@@ -1,0 +1,25 @@
+{
+  "id": "polished_bronze",
+  "name": "Parlak Bronz",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.76,
+    0.54,
+    0.33
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.904,
+    0.816,
+    0.732
+  ],
+  "tags": [
+    "bronze",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

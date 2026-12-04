@@ -1,0 +1,24 @@
+{
+  "id": "grey_gloss_plastic",
+  "name": "Parlak Gri Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.2542,
+    0.2664,
+    0.2831
+  ],
+  "roughness": 0.16,
+  "metallic": 0,
+  "specular": 0.5,
+  "tags": [
+    "grey",
+    "gray",
+    "gloss",
+    "glossy",
+    "plastic",
+    "abs",
+    "pc",
+    "injection"
+  ]
+}

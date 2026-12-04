@@ -1,0 +1,26 @@
+{
+  "id": "polished_aluminum",
+  "name": "Parlak Alüminyum",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.916,
+    0.923,
+    0.924
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.966,
+    0.969,
+    0.97
+  ],
+  "tags": [
+    "aluminium",
+    "aluminum",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

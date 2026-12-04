@@ -1,0 +1,21 @@
+{
+  "id": "green_rubber",
+  "name": "Yeşil Kauçuk",
+  "category": "Kauçuk",
+  "type": "generic",
+  "baseColor": [
+    0.0284,
+    0.1559,
+    0.0369
+  ],
+  "roughness": 0.75,
+  "metallic": 0,
+  "specular": 0.3,
+  "tags": [
+    "green",
+    "rubber",
+    "elastomer",
+    "tpu",
+    "grip"
+  ]
+}

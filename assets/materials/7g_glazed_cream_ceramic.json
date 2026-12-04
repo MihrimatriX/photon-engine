@@ -1,0 +1,24 @@
+{
+  "id": "glazed_cream_ceramic",
+  "name": "Sırlı Krem Seramik",
+  "category": "Seramik",
+  "type": "generic",
+  "baseColor": [
+    0.8228,
+    0.7454,
+    0.5776
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 0.9,
+  "clearCoatRoughness": 0.03,
+  "tags": [
+    "cream",
+    "ivory",
+    "glazed",
+    "ceramic",
+    "tile",
+    "mug"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "gold_anodized",
+  "name": "Altın Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.6939,
+    0.3968,
+    0.0452
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "gold",
+    "champagne",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

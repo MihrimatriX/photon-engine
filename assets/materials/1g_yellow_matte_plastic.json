@@ -1,0 +1,23 @@
+{
+  "id": "yellow_matte_plastic",
+  "name": "Mat Sarı Plastik",
+  "category": "Plastik",
+  "type": "generic",
+  "baseColor": [
+    0.7605,
+    0.4851,
+    0.013
+  ],
+  "roughness": 0.62,
+  "metallic": 0,
+  "specular": 0.4,
+  "diffuseRoughness": 0.4,
+  "tags": [
+    "yellow",
+    "matte",
+    "textured",
+    "plastic",
+    "abs",
+    "pp"
+  ]
+}

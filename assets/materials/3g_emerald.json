@@ -1,0 +1,31 @@
+{
+  "id": "emerald",
+  "name": "Zümrüt",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.58,
+  "abbe": 56,
+  "absorption": {
+    "color": [
+      0.1,
+      0.8,
+      0.35
+    ],
+    "distance": 0.004
+  },
+  "tags": [
+    "emerald",
+    "green",
+    "gem",
+    "gemstone",
+    "jewelry"
+  ]
+}

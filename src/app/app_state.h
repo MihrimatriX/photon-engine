@@ -218,6 +218,7 @@ struct AppState {
     Vec3f importPoint;
     bool showImportDialog = false;
     std::vector<std::string> recentFiles;  ///< son projeler ve modeller, en yeni başta (prefs.json)
+    std::vector<std::string> favoriteMaterials; ///< kütüphanede yıldızlanan malzemeler (preset id; prefs.json)
 
     // ── Arayüz ──
     bool showRenderDialog = false;

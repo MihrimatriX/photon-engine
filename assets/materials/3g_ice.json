@@ -1,0 +1,30 @@
+{
+  "id": "ice",
+  "name": "Buz",
+  "category": "Cam",
+  "type": "glass",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "roughness": 0.04,
+  "metallic": 0,
+  "specular": 0.5,
+  "ior": 1.31,
+  "scattering": {
+    "density": 3.0,
+    "color": [
+      0.95,
+      0.97,
+      1.0
+    ],
+    "anisotropy": 0.6
+  },
+  "tags": [
+    "ice",
+    "frozen",
+    "water",
+    "cube"
+  ]
+}

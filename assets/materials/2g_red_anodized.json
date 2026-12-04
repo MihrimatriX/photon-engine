@@ -1,0 +1,21 @@
+{
+  "id": "red_anodized",
+  "name": "Kırmızı Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.5395,
+    0.0103,
+    0.0212
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "red",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

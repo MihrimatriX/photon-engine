@@ -1,0 +1,22 @@
+{
+  "id": "velvet_mustard",
+  "name": "Hardal Kadife",
+  "category": "Kumaş",
+  "type": "generic",
+  "baseColor": [
+    0.4793,
+    0.2384,
+    0.0116
+  ],
+  "roughness": 0.8,
+  "metallic": 0,
+  "specular": 0.3,
+  "sheen": 1.0,
+  "diffuseRoughness": 0.9,
+  "sheenRoughness": 0.3,
+  "tags": [
+    "mustard",
+    "velvet",
+    "plush"
+  ]
+}

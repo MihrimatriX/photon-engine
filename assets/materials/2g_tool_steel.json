@@ -1,0 +1,26 @@
+{
+  "id": "tool_steel",
+  "name": "Takım Çeliği",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.42,
+    0.42,
+    0.43
+  ],
+  "roughness": 0.22,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.768,
+    0.768,
+    0.772
+  ],
+  "tags": [
+    "tool",
+    "steel",
+    "dark",
+    "machined",
+    "metal"
+  ]
+}

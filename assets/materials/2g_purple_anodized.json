@@ -1,0 +1,22 @@
+{
+  "id": "purple_anodized",
+  "name": "Mor Eloksal",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.1946,
+    0.0467,
+    0.4793
+  ],
+  "roughness": 0.32,
+  "metallic": 1,
+  "specular": 0.5,
+  "tags": [
+    "purple",
+    "violet",
+    "anodized",
+    "anodised",
+    "aluminium",
+    "aluminum"
+  ]
+}

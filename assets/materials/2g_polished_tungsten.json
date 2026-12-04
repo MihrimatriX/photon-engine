@@ -1,0 +1,26 @@
+{
+  "id": "polished_tungsten",
+  "name": "Parlak Tungsten",
+  "category": "Metal",
+  "type": "generic",
+  "baseColor": [
+    0.504,
+    0.498,
+    0.478
+  ],
+  "roughness": 0.06,
+  "metallic": 1,
+  "specular": 0.5,
+  "edgeTint": [
+    0.802,
+    0.799,
+    0.791
+  ],
+  "tags": [
+    "tungsten",
+    "wolfram",
+    "polished",
+    "metal",
+    "mirror"
+  ]
+}

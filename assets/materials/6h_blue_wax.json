@@ -1,0 +1,29 @@
+{
+  "id": "blue_wax",
+  "name": "Mavi Mum",
+  "category": "Yarı Saydam",
+  "type": "generic",
+  "baseColor": [
+    0.0467,
+    0.159,
+    0.4793
+  ],
+  "roughness": 0.38,
+  "metallic": 0,
+  "specular": 0.5,
+  "subsurface": {
+    "weight": 1.0,
+    "radius": [
+      0.4,
+      0.6,
+      1.0
+    ],
+    "scale": 0.03,
+    "anisotropy": 0
+  },
+  "tags": [
+    "blue",
+    "wax",
+    "candle"
+  ]
+}

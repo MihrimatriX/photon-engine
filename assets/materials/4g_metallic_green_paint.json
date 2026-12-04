@@ -1,0 +1,36 @@
+{
+  "id": "metallic_green_paint",
+  "name": "Metalik Yeşil",
+  "category": "Boya",
+  "type": "generic",
+  "baseColor": [
+    0.0048,
+    0.0423,
+    0.016
+  ],
+  "roughness": 0.4,
+  "metallic": 0,
+  "specular": 0.5,
+  "clearCoat": 1.0,
+  "clearCoatRoughness": 0.02,
+  "flakes": {
+    "density": 0.6,
+    "size": 0.0014,
+    "roughness": 0.32,
+    "color": [
+      0.55,
+      0.85,
+      0.6
+    ]
+  },
+  "tags": [
+    "green",
+    "british",
+    "racing",
+    "metallic",
+    "car",
+    "paint",
+    "automotive",
+    "flake"
+  ]
+}
