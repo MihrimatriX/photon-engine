@@ -83,3 +83,25 @@ TEST(MaterialLibraryContent, SearchFoldsTurkishAndUsesTags) {
     EXPECT_GE(abs, 10);
     EXPECT_GE(gems, 6);
 }
+
+TEST(MaterialLibraryContent, ThumbnailShowsTintedGlassColour) {
+    MaterialLibrary lib;
+    ASSERT_TRUE(lib.loadFromDirectory(PHOTON_ASSETS_DIR "/materials"));
+    // Renkli cam: kartta küre çapı kadar yolda tam adındaki renk (gerçek değer mm ölçeğinde).
+    const MaterialPreset* ruby = lib.findById("ruby");
+    ASSERT_NE(ruby, nullptr);
+    ASSERT_EQ(ruby->kind, MaterialKind::Glass);
+    EXPECT_LT(ruby->absorbDistance, 0.05f);
+    const MaterialPreset t = libraryThumbnailPreset(*ruby);
+    EXPECT_FLOAT_EQ(t.absorbDistance, kThumbnailSphereDiameter);
+    EXPECT_FLOAT_EQ(t.absorbColor.r, ruby->absorbColor.r);
+    EXPECT_FLOAT_EQ(t.ior, ruby->ior);
+    EXPECT_NE(presetSignature(t), presetSignature(*ruby)); // küçük resim önbelleği ayrı anahtar alır
+
+    // Renksiz cam ve cam olmayan malzemeler aynen kalır (önbellekteki küçük resimleri geçerli).
+    for (const char* id : {"clear_glass", "brushed_stainless", "wax"}) {
+        const MaterialPreset* p = lib.findById(id);
+        ASSERT_NE(p, nullptr) << id;
+        EXPECT_EQ(presetSignature(libraryThumbnailPreset(*p)), presetSignature(*p)) << id;
+    }
+}

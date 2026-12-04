@@ -461,7 +461,10 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   `MaterialPreset::tags` İngilizce arama sözcükleridir. `presetMatchesSearch` ad, kategori, kimlik ve
   etiketleri `foldName` ile (Türkçe/Latin aksan, büyük/küçük harf; malzeme şablonlarıyla aynı katlama)
   katlar, sorgudaki her sözcüğün herhangi bir yerde geçmesini ister (sıra serbest). Favoriler
-  kullanıcı tercihlerinde kimlik listesidir (`AppState::favoriteMaterials`).
+  kullanıcı tercihlerinde kimlik listesidir (`AppState::favoriteMaterials`). Kart küçük resimleri
+  `libraryThumbnailPreset`'ten geçer: renkli camın soğurma mesafesi (gerçek kalınlık, mm–cm) 2 birim
+  çaplı önizleme küresinin çapına eşlenir, yoksa küre siyaha döner; seçili malzemenin önizlemesi ve
+  render gerçek değerleri kullanır.
 - **MaterialX düğüm grafikleri** (`io/mtlx_graph.*`, `io/mtlx_library.*`): malzeme girişine bağlı ağ
   doğrudan "dosya + UV dönüşümü" değilse küçük bir IR'ye kurulur. Düğümler MaterialX standart
   kütüphanesinin "temel" (genglsl'de kaynak kodlu) düğümleridir; alt grafikle tanımlı olanlar
