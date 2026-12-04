@@ -1,0 +1,28 @@
+{
+  "name": "Varsayılan (ürün ve CAD)",
+  "rules": [
+    {"pattern": "led, lcd, oled, display, ekran", "material": "led_panel"},
+    {"pattern": "ampul, bulb, filament", "material": "warm_bulb"},
+    {"pattern": "frosted, buzlu, diffuser, difüzör, satin glass", "material": "frosted_glass"},
+    {"pattern": "smoked, füme, tinted glass", "material": "smoked_glass"},
+    {"pattern": "glass, cam, lens, mercek, window, pencere, visor, vizör", "material": "clear_glass"},
+    {"pattern": "mirror, ayna", "material": "silver"},
+    {"pattern": "chrome, chromed, krom, kromaj", "material": "chrome"},
+    {"pattern": "anodized, anodised, eloksal, eloksallı", "material": "black_anodized"},
+    {"pattern": "aluminum, aluminium, alüminyum, alu", "material": "brushed_aluminum"},
+    {"pattern": "gold, altın", "material": "gold"},
+    {"pattern": "brass, pirinç", "material": "brass"},
+    {"pattern": "copper, bakır", "material": "copper"},
+    {"pattern": "titanium, titanyum", "material": "titanium"},
+    {"pattern": "screw, vida, bolt, cıvata, nut, somun, washer, rondela, pul, rivet, perçin, pin, spring, yay, shaft, mil, steel, çelik, stainless, paslanmaz, inox, metal", "material": "stainless_steel"},
+    {"pattern": "rubber, kauçuk, lastik, tire, tyre, gasket, conta, seal, o ring, oring, grommet, grip", "material": "black_rubber"},
+    {"pattern": "silicone, silikon", "material": "white_silicone"},
+    {"pattern": "wood, ahşap, oak, meşe, walnut, ceviz, plywood, kontrplak", "material": "wood_table"},
+    {"pattern": "leather, deri", "material": "red_leather"},
+    {"pattern": "fabric, kumaş, cloth, textile, tekstil", "material": "linen", "keepColor": true},
+    {"pattern": "ceramic, seramik, porcelain, porselen", "material": "porcelain"},
+    {"pattern": "marble, mermer", "material": "marble"},
+    {"pattern": "paint, painted, boya, boyalı, lacquer, lake", "material": "red_car_paint", "keepColor": true},
+    {"pattern": "plastic, plastik, abs, pc, pp, pom, nylon, naylon, polycarbonate, polikarbonat, polypropylene, polipropilen", "material": "white_gloss_plastic", "keepColor": true}
+  ]
+}

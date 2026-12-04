@@ -25,6 +25,7 @@ struct ImportedMesh {
     std::shared_ptr<TriangleMesh> mesh;
     std::shared_ptr<Material> material; ///< nullptr → çağıran varsayılan malzemeyi verir
     std::string name;                   ///< parça adı (düğüm adı, malzeme dilimi varsa "düğüm · malzeme")
+    std::string materialName;           ///< kaynak dosyadaki malzeme adı (yoksa boş); şablonlar eşler
 };
 
 struct ImportedNode {

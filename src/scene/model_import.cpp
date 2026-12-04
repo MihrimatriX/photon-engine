@@ -108,6 +108,7 @@ std::unique_ptr<SceneNode> toSceneNode(const ImportedNode& in, const ImportedMod
         node->mesh = im.mesh;
         node->material = im.material ? im.material : fallback;
         node->sourceIndex = k;
+        node->sourceMaterial = im.materialName;
         node->localTransform = local;
         return node;
     };
@@ -424,10 +425,13 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
     } else {
         std::vector<std::shared_ptr<TriangleMesh>> meshes;
         std::vector<std::shared_ptr<Material>> materials;
+        std::vector<std::string> names, materialNames;
         if (ext == ".obj") {
             auto r = ObjLoader::load(path, defaultMat.get());
             meshes = std::move(r.meshes);
             materials = std::move(r.materials);
+            names = std::move(r.names);
+            materialNames = std::move(r.materialNames);
         } else if (gltf) {
             // Hiyerarşiden önce kaydedilmiş proje: parçalar dünya uzayına gömülü, aynı sırada.
             auto r = GltfLoader::load(path, defaultMat.get());
@@ -446,7 +450,10 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
         group = std::make_unique<SceneNode>(pathToUtf8(p.stem()), SceneNodeType::Group);
         group->legacyFlatImport = gltf;
         for (size_t i = 0; i < meshes.size(); ++i) {
-            auto node = std::make_unique<SceneNode>("Parça " + std::to_string(i + 1), SceneNodeType::Mesh);
+            // OBJ nesne/grup adı varsa o; yoksa sırayla "Parça N".
+            const std::string name = i < names.size() && !names[i].empty() ? names[i] : "Parça " + std::to_string(i + 1);
+            auto node = std::make_unique<SceneNode>(name, SceneNodeType::Mesh);
+            if (i < materialNames.size()) node->sourceMaterial = materialNames[i];
             node->mesh = meshes[i];
             node->material = (i < materials.size() && materials[i]) ? materials[i] : defaultMat;
             node->sourceIndex = static_cast<int>(i);

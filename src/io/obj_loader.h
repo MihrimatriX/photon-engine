@@ -19,6 +19,10 @@ struct ObjLoadResult {
     std::vector<std::shared_ptr<TriangleMesh>> meshes;
     /// Parallel to meshes. Null means the caller-supplied default material.
     std::vector<std::shared_ptr<Material>> materials;
+    /// Parallel to meshes: part name ("o"/"g" name, "name · material" when a shape has several
+    /// materials; empty if the file names nothing) and the "usemtl" material name.
+    std::vector<std::string> names;
+    std::vector<std::string> materialNames;
 };
 
 /// @brief Utility class to load Wavefront .obj files.

@@ -109,6 +109,7 @@ void Application::loadPrefs() {
             p.importLights = ip->value("lights", p.importLights);
             p.importCameras = ip->value("cameras", p.importCameras);
             p.cadQuality = std::clamp(ip->value("cadQuality", p.cadQuality), 0, 3);
+            p.materialTemplate = ip->value("materialTemplate", p.materialTemplate);
         }
         for (const auto& r : j.value("recent", nlohmann::json::array()))
             if (r.is_string()) m_s.recentFiles.push_back(r.get<std::string>());
@@ -123,7 +124,8 @@ void Application::savePrefs() {
     const AppState::ImportPrefs& p = m_s.importPrefs;
     nlohmann::json j;
     j["import"] = {{"unit", p.unit}, {"zUp", p.zUp}, {"alembicFps", p.alembicFps}, {"dontAsk", p.dontAsk},
-                   {"lights", p.importLights}, {"cameras", p.importCameras}, {"cadQuality", p.cadQuality}};
+                   {"lights", p.importLights}, {"cameras", p.importCameras}, {"cadQuality", p.cadQuality},
+                   {"materialTemplate", p.materialTemplate}};
     j["recent"] = m_s.recentFiles;
     j["renderDevice"] = m_s.output.device; // makineye özgü: projeye değil tercihlere
     j["liveLink"] = m_s.liveLinkEnabled;
@@ -295,6 +297,7 @@ void Application::loadAssets() {
         }
     }
     m_s.studios = loadStudioPresets(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "studios"));
+    loadMaterialTemplates();
     scanEnvironments();
     scanFolderAssets();
 
@@ -528,6 +531,7 @@ void Application::frame(float dt) {
     drawProperties();
     drawRenderDialog();
     drawImportDialog();
+    drawMaterialTemplatesWindow();
     drawAboutWindows();
     drawDocumentDialogs();
     drawCommandPalette();
@@ -751,6 +755,30 @@ int Application::run() {
             selectNode(cube->uid);
         }
         m_s.rightTab = 1;
+    }
+    else if (ui == "templates" || ui == "templateresult") {
+        // Adlı parçalardan örnek cihaz yeni sahneye aktarılır ve hazır şablon uygulanır. "templates"
+        // şablon penceresini de açık gösterir (kurallar, parça sayıları, hedef).
+        const fs::path dir = fs::temp_directory_path() / "photon_template_demo";
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        const std::string obj = pathToUtf8(dir / "cihaz.obj");
+        writeDemoAssemblyObj(obj);
+        newScene();
+        std::string err;
+        if (auto node = importModelFile(obj, &err)) {
+            const uint64_t uid = node->uid;
+            attachImported(obj, std::move(node), false, {}, nullptr, nullptr);
+            m_s.camera.phi = 1.2f; // önden üç çeyrek: cam, vidalar ve LED görünsün
+            if (const MaterialTemplate* t = findTemplate("varsayilan")) applyTemplateTo(*t, uid);
+            if (ui == "templates") {
+                openMaterialTemplates(uid);
+                for (size_t i = 0; i < m_s.templates.size(); ++i)
+                    if (m_s.templates[i].id == "varsayilan") m_s.templatesUi.sel = static_cast<int>(i);
+            }
+        } else {
+            setStatus(err, true);
+        }
     }
     // Ekran görüntüsü çalıştırmaları kullanıcının kurtarma dosyasına dokunmaz.
     m_ownsRecovery = m_opts.screenshotPath.empty() || ui == "autosave" || ui == "recovery" || ui == "recovered";

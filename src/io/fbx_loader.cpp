@@ -201,7 +201,8 @@ bool convertNode(const ufbx_node* node, ImportedNode& out, Context& ctx) {
             im.mesh = geom;
             im.material = convertMaterial(fm, ctx);
             im.name = out.name;
-            if (mesh->material_parts.count > 1 && fm && fm->name.length > 0) im.name += " · " + str(fm->name);
+            if (fm && fm->name.length > 0) im.materialName = str(fm->name);
+            if (mesh->material_parts.count > 1 && !im.materialName.empty()) im.name += " · " + im.materialName;
             out.meshes.push_back(static_cast<int>(ctx.model.meshes.size()));
             ctx.model.meshes.push_back(std::move(im));
             hasContent = true;

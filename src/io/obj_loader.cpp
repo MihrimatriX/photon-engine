@@ -206,15 +206,23 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
 
         // MTL'den yalnız Kd okunur → Lambertian. Ks/Ns/map_Kd vb. şimdilik yok sayılır.
         // owned boşsa mesh çağıranın varsayılan malzemesini kullanır (materials, meshes'e paralel).
+        size_t filled = 0;
+        for (const auto& bucket : buckets) filled += bucket.positions.empty() ? 0 : 1;
         for (auto& bucket : buckets) {
             if (bucket.positions.empty()) continue;
             std::shared_ptr<Material> owned;
             const Material* matPtr = defaultMaterial;
+            std::string mtlName;
             if (bucket.matId >= 0 && bucket.matId < static_cast<int>(materials.size())) {
                 const auto& mtl = materials[static_cast<size_t>(bucket.matId)];
                 owned = std::make_shared<Lambertian>(Color3f(mtl.diffuse[0], mtl.diffuse[1], mtl.diffuse[2]));
                 matPtr = owned.get();
+                mtlName = mtl.name;
             }
+            std::string partName = shape.name;
+            if (filled > 1 && !mtlName.empty()) partName = partName.empty() ? mtlName : partName + " · " + mtlName;
+            result.names.push_back(partName);
+            result.materialNames.push_back(mtlName);
             result.materials.push_back(owned);
             result.meshes.push_back(std::make_shared<TriangleMesh>(
                 bucket.positions, bucket.normals, bucket.uvs, bucket.indices, matPtr));

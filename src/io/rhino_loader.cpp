@@ -642,6 +642,25 @@ struct Ctx {
         return (m && m->Index() >= 0) ? material(m) : fallback;
     }
 
+    /// Parçanın kaynak malzeme adı (şablonlar eşler): kanal ya da temel Rhino malzemesinin adı; malzeme
+    /// yoksa nesne renginin "#RRGGBB" hali (STEP ile aynı biçim).
+    std::string materialNameOf(const ON_Material* base, int channel, bool hasColor, const ON_Color& color) const {
+        const ON_Material* m = base;
+        if (base && channel > 0) {
+            const ON_UUID id = base->MaterialChannelIdFromIndex(channel);
+            const ON_Material* c = ON_UuidIsNil(id) ? nullptr : ON_Material::Cast(model.MaterialFromId(id).ModelComponent());
+            if (c && c->Index() >= 0) m = c;
+        }
+        if (m) {
+            const std::string n = utf8(m->Name());
+            if (!n.empty()) return n;
+        }
+        if (!hasColor) return {};
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", color.Red(), color.Green(), color.Blue());
+        return buf;
+    }
+
     // ── Geometri ──
 
     /// Nesnenin üçgenlenecek biçimini hazırlar (B-rep'ler Open CASCADE'e eklenir; üçgenleme sonra).
@@ -818,6 +837,7 @@ struct Ctx {
             ImportedMesh im;
             im.mesh = p.mesh;
             im.material = channelMaterial(base, p.channel, mat);
+            im.materialName = materialNameOf(base, p.channel, hasColor, color);
             im.name = node.name;
             if (ps.size() > 1 && p.channel > 0) im.name += " · " + std::to_string(p.channel);
             node.meshes.push_back(static_cast<int>(out.meshes.size()));

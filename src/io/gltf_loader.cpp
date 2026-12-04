@@ -1130,8 +1130,8 @@ std::vector<ImportedMesh> meshParts(const cgltf_node* node, const cgltf_mesh* me
         im.mesh = std::move(geom);
         im.material = mat.material;
         im.name = name;
-        if (mesh->primitives_count > 1 && prim.material && prim.material->name && *prim.material->name)
-            im.name += std::string(" · ") + prim.material->name;
+        if (prim.material && prim.material->name) im.materialName = prim.material->name;
+        if (mesh->primitives_count > 1 && !im.materialName.empty()) im.name += " · " + im.materialName;
         parts.push_back(std::move(im));
     }
     return parts;

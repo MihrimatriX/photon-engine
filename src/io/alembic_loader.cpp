@@ -138,6 +138,8 @@ void convertMesh(const std::string& name, Schema& schema, ImportedNode& owner, C
         ImportedMesh im;
         im.mesh = mesh;
         im.name = s < static_cast<int>(setNames.size()) ? name + " · " + setNames[static_cast<size_t>(s)] : name;
+        // Yüz kümeleri DCC'lerde malzeme atamasıdır (Maya: shading group adı).
+        if (s < static_cast<int>(setNames.size())) im.materialName = setNames[static_cast<size_t>(s)];
         owner.meshes.push_back(static_cast<int>(ctx.model.meshes.size()));
         ctx.model.meshes.push_back(std::move(im));
     }

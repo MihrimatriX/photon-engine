@@ -468,7 +468,10 @@ void Application::importWithOptions(const std::string& path, const ModelImportOp
                 }
                 m_liveNodes[liveKey] = (*holder)->uid;
             }
+            // İçe aktarma ayarlarındaki malzeme şablonu (canlı bağlantıda DCC'nin malzemeleri kalır).
+            const std::string tpl = liveKey.empty() ? applyImportTemplate(**holder) : std::string();
             attachImported(path, std::move(*holder), undoable, *warnings, hasPoint ? &point : nullptr, extras.get());
+            if (!tpl.empty()) m_s.statusText += "  ·  " + tpl;
         };
     });
 }

@@ -327,6 +327,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
         if (n.cadQuality >= 0) j["tessellation"] = n.cadQuality;
     }
     if (!packaging && n.sourceIndex >= 0) j["sourceIndex"] = n.sourceIndex;
+    if (!n.sourceMaterial.empty()) j["srcMaterial"] = n.sourceMaterial; // şablonlar için (paketlemede kaynak yok)
     if (n.type == SceneNodeType::Sphere) j["radius"] = n.sphereRadius;
     if (n.type == SceneNodeType::Volume) {
         // .vdb yolu proje klasörüne göreli (paketlemede dosya pakete alınır).
@@ -371,6 +372,7 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
         ctx.uidRemap[lu->get<uint64_t>()] = n.uid;
     }
     n.localTransform = readTransform(j);
+    n.sourceMaterial = j.value("srcMaterial", n.sourceMaterial);
     n.transformTrack = TransformTrack{};
     if (auto tk = j.find("transformKeys"); tk != j.end() && tk->is_array()) {
         n.transformTrack.smooth = j.value("transformSmooth", true);

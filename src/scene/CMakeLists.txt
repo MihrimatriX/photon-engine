@@ -7,6 +7,7 @@ add_library(photon_scene STATIC
     model_import.cpp
     project_io.cpp
     look.cpp
+    material_template.cpp
     camera_animation.cpp
     transform_animation.cpp
     mesh_binary.cpp

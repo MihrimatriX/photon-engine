@@ -46,6 +46,8 @@ void readCamera(const nlohmann::json& j, OrbitCamera& c);
 std::string lookBatchSummary(const AppState::LookBatch& b);
 /// Örnek etiket görüntüsü (saydam kenarlı rozet, 512×256 PNG): --ui labels denemesi ve belgeler için.
 bool writeDemoLabelImage(const std::string& path);
+/// Adlı parçalardan örnek cihaz (OBJ + MTL): --ui templates denemesi ve belgeler için.
+bool writeDemoAssemblyObj(const std::string& path);
 /// Son render'ın varsayılan dosyası: Resimler/PhotonEngine/render_<tarih-saat>.<uzantı> (final_render.cpp).
 std::string defaultRenderPath(int format);
 
@@ -247,6 +249,21 @@ public:
     /// Toplu render sürüyor mu (sırada varyasyon var ya da sonuncusu render ediliyor).
     bool lookBatchActive() const { return m_s.lookBatch.running; }
     void drawLooksPanel(); ///< Özellikler → Varyasyonlar sekmesi
+
+    // ── material_templates.cpp: malzeme şablonları ──
+    void loadMaterialTemplates();
+    const MaterialTemplate* findTemplate(const std::string& id) const;
+    /// Şablon penceresini açar; @p targetUid uygulanacak düğüm (0 = tüm sahne).
+    void openMaterialTemplates(uint64_t targetUid);
+    /// Şablonu uygular (geri alınabilir) ve sonucu durum çubuğunda söyler.
+    void applyTemplateTo(const MaterialTemplate& t, uint64_t targetUid);
+    /// İçe aktarılan modele içe aktarma ayarlarındaki şablonu uygular; durum metnine eklenecek özet.
+    std::string applyImportTemplate(SceneNode& imported);
+    void drawMaterialTemplatesWindow();
+    /// Şablon seçici (içe aktarma penceresi): @p allowNone "Yok" seçeneği ekler.
+    bool templateCombo(const char* id, std::string& templateId, bool allowNone);
+    /// Kütüphane malzemesi seçici (kategoriye göre, küçük resimli).
+    bool libraryMaterialCombo(const char* id, std::string& materialId);
 
     // ── labels.cpp: etiketler (logo, ürün etiketi) ──
     /// Parçanın malzemesine etiket ekler. Konum verilmezse parçanın ekrandaki ortasına, kameraya dönük.
