@@ -8,6 +8,9 @@
 #include "core/color/spectrum.h"
 #include "core/math/vec.h"
 #include "geometry/surface_interaction.h"
+#include "materials/label.h"
+
+#include <vector>
 
 namespace photon {
 
@@ -165,8 +168,20 @@ public:
         return Color3f::black();
     }
 
+    /// Kesişim noktasında gerçekte hangi malzemenin geçerli olduğu. Scene::intersect her isabette
+    /// çağırır; etiketli malzeme (LabeledMaterial) noktayı bir etikete ya da alttaki malzemeye atar
+    /// ve gerekirse @p si'nin doku koordinatını etiketinkiyle değiştirir. Varsayılan: kendisi.
+    virtual const Material* resolveAt(SurfaceInteraction& /*si*/) const { return this; }
+
+    /// Etiketler (label.h): malzemeyle birlikte kopyalanır, kaydedilir, varyasyonlara girer.
+    /// Parçanın nesne uzayında tanımlıdır; render derlemesi parçanın dönüşümüyle uygular.
+    const std::vector<Label>& labels() const { return m_labels; }
+    std::vector<Label>& labels() { return m_labels; }
+    bool hasLabels() const { return !m_labels.empty(); }
+
 protected:
     float m_roundEdges = 0.0f;
+    std::vector<Label> m_labels;
 };
 
 } // namespace photon

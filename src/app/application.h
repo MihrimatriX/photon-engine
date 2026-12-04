@@ -44,6 +44,8 @@ nlohmann::json cameraJson(const OrbitCamera& c);
 void readCamera(const nlohmann::json& j, OrbitCamera& c);
 /// Toplu render özeti: "3 varyasyon render edildi" ya da "Toplu render durdu: 1 / 3 ..." (looks.cpp).
 std::string lookBatchSummary(const AppState::LookBatch& b);
+/// Örnek etiket görüntüsü (saydam kenarlı rozet, 512×256 PNG): --ui labels denemesi ve belgeler için.
+bool writeDemoLabelImage(const std::string& path);
 /// Son render'ın varsayılan dosyası: Resimler/PhotonEngine/render_<tarih-saat>.<uzantı> (final_render.cpp).
 std::string defaultRenderPath(int format);
 
@@ -195,7 +197,8 @@ public:
     void applyCameraPreset(const char* id);
     CameraParams cameraParams() const;
     CameraParams cameraParamsFor(const OrbitCamera& c) const;
-    uint64_t pickAt(float u, float v, Vec3f* hitPoint = nullptr, Vec3f* hitNormal = nullptr);
+    uint64_t pickAt(float u, float v, Vec3f* hitPoint = nullptr, Vec3f* hitNormal = nullptr,
+                    bool* backFace = nullptr);
     /// Seçili ışığı, yansıması tıklanan noktada görünecek yere taşır (Maverick/KeyShot "highlight").
     void placeHighlight(const Vec3f& point, const Vec3f& normal);
     /// Kamerayı yatay bakışa getirir, konuyu kadrajda tutmak için dikey lens kaydırması uygular.
@@ -244,6 +247,22 @@ public:
     /// Toplu render sürüyor mu (sırada varyasyon var ya da sonuncusu render ediliyor).
     bool lookBatchActive() const { return m_s.lookBatch.running; }
     void drawLooksPanel(); ///< Özellikler → Varyasyonlar sekmesi
+
+    // ── labels.cpp: etiketler (logo, ürün etiketi) ──
+    /// Parçanın malzemesine etiket ekler. Konum verilmezse parçanın ekrandaki ortasına, kameraya dönük.
+    bool addLabel(uint64_t nodeUid, const std::string& image, const Vec3f* pointW = nullptr,
+                  const Vec3f* normalW = nullptr, bool backFace = false);
+    /// Yerleştirme kipindeki etiketi tıklanan noktaya taşır (dünya uzayında nokta ve yüzey normali).
+    void placeLabelAt(uint64_t hitUid, const Vec3f& pointW, const Vec3f& normalW, bool backFace);
+    void setLabelPlacement(Label& l, const SceneNode& node, const Vec3f& pointW, const Vec3f& normalW,
+                           bool backFace);
+    void drawLabelsSection(SceneNode& node, const std::shared_ptr<Material>& mat);
+    /// Viewport'ta (u, v) noktasına görüntü bırakıldı: altında malzemeli bir parça varsa "etiket mi,
+    /// taban rengi dokusu mu?" menüsünü açar ve true döner.
+    bool openLabelDrop(const std::string& image, float u, float v);
+    void drawLabelDropMenu(); ///< Viewport'a görüntü bırakınca açılan menü
+    /// Aynı kontrolün ardışık değişikliklerini tek geri al adımında toplar (ui_properties.cpp).
+    void coalescedUndo(unsigned int key);
 
     // ── final_render.cpp ──
     void startFinalRender();

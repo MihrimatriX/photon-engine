@@ -3,6 +3,7 @@
 #include "geometry/mesh_instance.h"
 #include "geometry/triangle.h"
 #include "geometry/sphere.h"
+#include "materials/labeled_material.h"
 #include "scene/material_library.h"
 #include <cmath>
 #include <unordered_map>
@@ -187,6 +188,19 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
     std::shared_ptr<Material> mat = overrideMaterial ? overrideMaterial : node.material;
     if (isolateMaterials && mat && !overrideMaterial) {
         if (auto copy = cloneMaterial(*mat)) mat = copy;
+    }
+    // Etiketler parçanın nesne uzayında: dünya dönüşümüyle sarılır (parça başına bir sarmalayıcı).
+    // Alttaki malzeme ve etiket yüzeyleri Cryptomatte'de parçanın adıyla görünsün diye adlandırılır.
+    if (mat && !overrideMaterial && mat->hasLabels() &&
+        (node.type == SceneNodeType::Mesh || node.type == SceneNodeType::Sphere)) {
+        auto labeled = std::make_shared<LabeledMaterial>(mat, mat->labels(), world0);
+        if (labeled->labelCount() > 0) {
+            if (outScene.materialNames().find(mat.get()) == outScene.materialNames().end())
+                outScene.setMaterialName(mat.get(), node.name + "_Mat");
+            for (size_t i = 0; i < labeled->labelCount(); ++i)
+                outScene.setMaterialName(labeled->labelSurface(i).get(), node.name + "_Etiket" + std::to_string(i + 1));
+            mat = std::move(labeled);
+        }
     }
 
     if (node.type == SceneNodeType::Mesh && node.mesh) {

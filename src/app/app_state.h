@@ -211,6 +211,20 @@ struct AppState {
     int viewportPxH = 0;
     bool pickFocus = false;        ///< Viewport'ta tıklayınca odak mesafesini ayarla
     bool pickHighlight = false;    ///< Viewport'ta tıklayınca seçili ışığın yansımasını oraya yerleştir
+    /// Etiket yerleştirme kipi: viewport'ta tıklanan nokta, placingLabelNode parçasının malzemesindeki
+    /// bu sıradaki etiketin merkezi olur. -1 = kapalı.
+    int materialTab = 0;           ///< Malzeme sekmesinin alt sekmesi: 0 malzeme, 1 etiketler
+    int placingLabel = -1;
+    uint64_t placingLabelNode = 0;
+    /// Viewport'ta bir parçanın üzerine görüntü bırakıldı: etiket mi, taban rengi dokusu mu diye sorulur.
+    struct LabelDrop {
+        bool open = false;         ///< bu kare menü açılsın
+        std::string image;
+        uint64_t nodeUid = 0;
+        Vec3f point, normal;       ///< bırakılan yer (dünya uzayı) ve oradaki yüzey normali
+        bool backFace = false;
+        float screenX = 0.0f, screenY = 0.0f; ///< menünün açılacağı ekran noktası
+    } labelDrop;
     int compositionGuide = 0;      ///< 0 yok, 1 üçler kuralı, 2 altın oran, 3 merkez + köşegenler
     bool showOutputFrame = false;  ///< Render çıktısının en-boy oranındaki kadrajı göster
 };

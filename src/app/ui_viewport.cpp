@@ -185,8 +185,13 @@ void Application::drawViewport() {
                    ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x * ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).x +
                            ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).y * ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f).y < 9.0f) {
             Vec3f hit, hitN;
-            const uint64_t uid = pickAt(u, v, &hit, &hitN);
-            if (m_s.pickHighlight) {
+            bool backFace = false;
+            const uint64_t uid = pickAt(u, v, &hit, &hitN, &backFace);
+            if (m_s.placingLabel >= 0) {
+                if (uid) placeLabelAt(uid, hit, hitN, backFace);
+                else setStatus("Etiketin merkezine, modelin üzerine tıklayın", true);
+                if (!io.KeyShift) m_s.placingLabel = -1; // Shift basılıysa yerini denemeye devam
+            } else if (m_s.pickHighlight) {
                 if (uid) placeHighlight(hit, hitN);
                 else setStatus("Modelin üzerine tıklayın", true);
                 m_s.pickHighlight = io.KeyShift; // Shift basılıysa art arda yerleştirmeye devam
@@ -275,18 +280,12 @@ void Application::drawViewport() {
             else addPrimitive(static_cast<PrimitiveKind>(kind));
         }
         if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kPayloadTexture)) {
-            SceneNode* n = m_s.graph.findByUid(under);
-            auto d = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
-            if (d) {
-                pushUndo();
-                const std::string path = static_cast<const char*>(p->Data);
-                editLive([&] { d->setAlbedoMap(path); });
-                selectNode(n->uid);
-                setStatus("Taban rengi dokusu: " + ui::fileName(path));
-            }
+            // Parçanın üzerine bırakılan görüntü: etiket olarak mı, taban rengi dokusu olarak mı?
+            openLabelDrop(static_cast<const char*>(p->Data), u, v);
         }
         ImGui::EndDragDropTarget();
     }
+    drawLabelDropMenu();
 
     drawCompositionGuides(origin, size);
     drawViewportOverlay(origin, size);
@@ -1005,10 +1004,13 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
         dl->AddText(np, ui::col(pal.warning), st.deviceNote.c_str());
     }
 
-    // Odak / yansıma seçme modu ipucu.
-    if (m_s.pickFocus || m_s.pickHighlight) {
-        const char* msg = m_s.pickFocus ? ICON_CROSSHAIR "  Odaklanacak noktaya tıklayın"
-                                        : ICON_CROSSHAIR "  Parlamanın görüneceği noktaya tıklayın  (Shift: devam, Esc: vazgeç)";
+    // Odak / yansıma / etiket seçme modu ipucu.
+    if (m_s.pickFocus || m_s.pickHighlight || m_s.placingLabel >= 0) {
+        const char* msg = m_s.placingLabel >= 0
+                              ? ICON_TAG "  Etiketin merkezine tıklayın  (Shift: devam, Esc: vazgeç)"
+                          : m_s.pickFocus
+                              ? ICON_CROSSHAIR "  Odaklanacak noktaya tıklayın"
+                              : ICON_CROSSHAIR "  Parlamanın görüneceği noktaya tıklayın  (Shift: devam, Esc: vazgeç)";
         const ImVec2 ms = ImGui::CalcTextSize(msg);
         const ImVec2 mp(origin.x + (size.x - ms.x) * 0.5f, origin.y + 18.0f);
         dl->AddRectFilled(ImVec2(mp.x - 12, mp.y - 6), ImVec2(mp.x + ms.x + 12, mp.y + ms.y + 6), ui::col(pal.accent), 8.0f);

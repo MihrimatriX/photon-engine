@@ -5,6 +5,8 @@ add_library(photon_materials STATIC
     dielectric.cpp
     disney.cpp
     microfacet.cpp
+    label.cpp
+    labeled_material.cpp
 )
 
 target_link_libraries(photon_materials PUBLIC photon_core photon_geometry)

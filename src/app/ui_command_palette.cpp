@@ -198,6 +198,11 @@ void Application::drawCommandPalette() {
             addLook();
             m_s.rightTab = 6;
         });
+    add("Malzeme", ICON_TAG, "Etiketler (logo, ürün etiketi, çıkartma)", "label decal logo sticker etiket ekle",
+        "", [this] {
+            m_s.rightTab = 1;
+            m_s.materialTab = 1;
+        });
     for (int i = 0; i < static_cast<int>(m_s.looks.size()); ++i)
         add("Varyasyon", ICON_SWATCH_BOOK, "Varyasyon Uygula: " + m_s.looks[static_cast<size_t>(i)].name,
             "look variant colorway studio uygula", "", [this, i] { applyLookAt(i); });
