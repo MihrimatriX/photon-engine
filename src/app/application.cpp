@@ -312,7 +312,7 @@ void Application::loadAssets() {
         if (e.sky) m_s.thumbs.requestSky("env:" + e.id, e.skyParams);
         else m_s.thumbs.requestEnvironment("env:" + e.id, e.path, e.zenith, e.horizon);
     }
-    for (const auto& p : m_s.materials.presets()) m_s.thumbs.requestMaterial("mat:" + p.id, p);
+    for (const auto& p : m_s.materials.presets()) m_s.thumbs.requestMaterial("mat:" + p.id, libraryThumbnailPreset(p));
 }
 
 void Application::onDrop(const std::vector<std::string>& paths) {

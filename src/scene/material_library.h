@@ -91,6 +91,14 @@ void presetAdvancedFromJson(const nlohmann::json& j, MaterialPreset& p);
 /// Büyük/küçük harf ve Türkçe aksanlar yok sayılır ("celik" → "Çelik", "STEEL" → steel etiketi).
 bool presetMatchesSearch(const MaterialPreset& p, const std::string& query);
 
+/// Kütüphane kartının küçük resmi için preset. Soğurma mesafesi sahne birimindedir ve renkli cam /
+/// sıvı / mücevher preset'leri gerçek parça kalınlığına (mm–cm) göre yazılır; 2 birim çaplı önizleme
+/// küresinde hepsi siyaha dönerdi. Kartta malzemenin adındaki renk görünsün diye mesafe küre çapına
+/// (kThumbnailSphereDiameter) eşlenir: ortadan geçen ışık tam absorbColor'a ulaşır. Seçili malzemenin
+/// önizlemesi ve render gerçek değerleri kullanır.
+inline constexpr float kThumbnailSphereDiameter = 2.0f;
+MaterialPreset libraryThumbnailPreset(const MaterialPreset& p);
+
 /// Tüm parametrelerin kararlı metin özeti (küçük resim önbelleği, değişiklik algılama).
 std::string presetSignature(const MaterialPreset& p);
 

@@ -693,7 +693,7 @@ void Application::importMaterialXFile(const std::string& path) {
                 MaterialPreset p = MaterialLibrary::presetFromMaterial(*m.material, m.name);
                 p.id = "mtlx:" + stem + "/" + m.name;
                 p.category = "MaterialX";
-                m_s.thumbs.requestMaterial("mat:" + p.id, p);
+                m_s.thumbs.requestMaterial("mat:" + p.id, libraryThumbnailPreset(p));
                 if (firstId.empty()) firstId = p.id;
                 m_s.materials.addOrReplace(std::move(p));
             }
@@ -1440,7 +1440,7 @@ void Application::saveMaterialToLibrary(const std::string& name) {
     MaterialPreset p = MaterialLibrary::presetFromMaterial(*n->material, name);
     p.category = "Benim";
     if (m_s.materials.savePreset(p, pathToUtf8(pathFromUtf8(m_s.userDir) / "materials"))) {
-        m_s.thumbs.requestMaterial("mat:" + p.id, p, true);
+        m_s.thumbs.requestMaterial("mat:" + p.id, libraryThumbnailPreset(p), true);
         setStatus("Kütüphaneye eklendi: " + name);
     } else {
         setStatus("Malzeme kaydedilemedi", true);

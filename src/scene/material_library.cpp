@@ -290,6 +290,13 @@ bool presetMatchesSearch(const MaterialPreset& p, const std::string& query) {
     return true;
 }
 
+MaterialPreset libraryThumbnailPreset(const MaterialPreset& p) {
+    MaterialPreset t = p;
+    const bool tinted = p.absorbColor.r < 1.0f || p.absorbColor.g < 1.0f || p.absorbColor.b < 1.0f;
+    if (p.kind == MaterialKind::Glass && tinted) t.absorbDistance = kThumbnailSphereDiameter;
+    return t;
+}
+
 std::string presetSignature(const MaterialPreset& p) {
     json j;
     j["k"] = static_cast<int>(p.kind);
