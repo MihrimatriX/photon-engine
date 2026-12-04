@@ -209,6 +209,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.
 - Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable kare dizisi.
 - **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
+- **Etiketler** (logo, ürün etiketi, çıkartma): saydam PNG parçanın yüzeyine düzlemsel izdüşümle yapışır ve parçayla birlikte hareket eder. Her malzemenin üstüne konabilir (cam şişe, krom, boya); etiketin kendi pürüzlülüğü ve metaliği vardır (kâğıt, parlak baskı, metal folyo). Yumuşak alfa kenarları ve yarı saydam etiketler yansız karışır, üst üste etiketlerde son eklenen üsttedir. Malzemeyle kaydedilir, varyasyonlara girer, malzeme değiştirilince parçada kalır. Şimdilik CPU'da render edilir.
 
 ---
 
@@ -349,6 +350,9 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 6. Renk seçenekleri için: parçalara malzeme verin, **Özellikler → Varyasyonlar → Şu anki sahneyi kaydet**;
    renkleri ya da görünürlüğü değiştirip yenisini kaydedin. Satıra tıklamak varyasyonu uygular; sağ tık ad ve
    içerik (malzemeler, görünürlük, kamera, ortam) içindir. **Hepsini render et** her birini ayrı dosyaya yazar.
+7. Logo için: PNG'yi viewport'ta parçanın üzerine bırakıp **Etiket olarak buraya yapıştır**'ı seçin (ya da
+   **Özellikler → Malzeme → Etiketler → Etiket ekle**). Yerini değiştirmek için hedef simgesine basıp modelde
+   tıklayın (Shift ile denemeye devam, Esc ile çıkış); boyut, döndürme ve opaklık aynı panelde.
 
 Tüm kısayollar: **F1**.
 

@@ -290,6 +290,32 @@ geri yüklenir. Render thread'i yalnız kendi sahnesini görür; kullanıcının
 `lookOutputPaths`: `urun.png` → `urun_<ad>.png`, geçersiz karakterler `_`, aynı adlar `_2`. Bir adım
 başarısız olursa kuyruk durur.
 
+### 4b. Etiketler (materials/label.*, materials/labeled_material.*, app/labels.cpp)
+
+KeyShot'taki Labels'ın karşılığı. `Label` malzemenin içinde (`Material::labels()`) parçanın **nesne
+uzayında** saklanır: merkez, normal, yukarı, genişlik (yükseklik görüntünün en-boyundan), döndürme,
+derinlik, aynalama, iki yüz, opaklık ve etiket yüzeyinin pürüzlülük / metalik / yansıması. Malzemeyle
+birlikte kopyalandığı için geri al, varyasyonlar ve proje dosyası (`"labels"`, görüntü yolu PathMap'ten)
+ayrıca bir şey yapmaz. Malzeme yeni bir nesneyle değiştirildiğinde (cam düzenleme, tür değişimi,
+kütüphaneden bırakma, yapıştırma) etiketler parçada kalır.
+
+Render: `SceneGraph::compileNode` etiketli malzemeyi düğüm başına bir `LabeledMaterial`'a sarar (alttaki
+malzeme + dünya uzayına taşınmış izdüşümler; eksenler kovaryant, `M⁻ᵀ`). `Scene::intersect` her
+isabette `Material::resolveAt`'i çağırır (yalnız sahnede etiket varsa): nokta etiketin kutusunda, derinlik
+aralığında ve (iki yüzlü değilse) etikete dönük yüzdeyse kapsama = opaklık × alfa. Kısmi kapsamada seçim
+noktanın karmasıyla rastgeledir; beklenen değer "over" karışımıdır (PBRT-v4 MixMaterial yolu), aynı nokta
+NEE, BSDF ve gölge ışınlarında aynı seçimi verir. Seçilen etiket `si.uv`'yi kendi görüntü koordinatıyla
+değiştirir ve Disney yüzeyi döner. Böylece integratör tek bir BSDF görür: alttaki camın delta lobları,
+ortam takibi ve geçirgen gölgeleri etiketin dışında aynen kalır. Görüntü sRGB 8 bit mipmap'li; saydam
+piksellerin rengi komşulardan doldurulur ki çift doğrusal okuma kenarda koyu hale bırakmasın.
+
+Sınırlar: GPU (Vulkan) ve gerçek zamanlı mod etiket çizmez; `deviceForScene` etiketli sahneyi CPU'ya
+yönlendirir ve nedeni viewport'ta yazar. İzdüşüm yalnız düzlemsel.
+
+Arayüz: Malzeme sekmesinde "Malzeme / Etiketler" alt sekmesi; viewport'a görüntü bırakmak "etiket mi,
+taban rengi dokusu mu?" menüsünü açar; yerleştirme kipinde tıklanan nokta ve yüzey normali parçanın ters
+dünya dönüşümüyle nesne uzayına çevrilir, görüntünün üstü kameranın yukarısına bakar.
+
 ## 5. Işık taşıma (integrators/path_tracer.cpp)
 
 Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yüzey köşesidir.
@@ -455,6 +481,7 @@ paketlenmez (yol olduğu gibi saklanır).
 | `live_link.*` | DCC canlı bağlantı sunucusu (127.0.0.1, jeton, satır başına JSON) |
 | `animation.cpp`, `camera_keys.h` | zaman çizelgesi, kamera anahtar kareleri, oynatma |
 | `looks.cpp` | varyasyonlar (kaydet / uygula / sahne paneli) ve toplu render kuyruğu (§4a) |
+| `labels.cpp` | etiketler: ekleme, modelde tıklayarak yerleştirme, Malzeme → Etiketler paneli, bırakma menüsü (§4b) |
 | `thumbnails.*` | malzeme küreleri ve HDRI önizlemeleri (arka planda, disk önbellekli) |
 | `ui_layout.cpp` | menü, panel yerleşimi, durum çubuğu, kısayollar |
 | `ui_library.cpp`, `ui_viewport.cpp`, `ui_scene.cpp`, `ui_properties.cpp`, `ui_render.cpp` | paneller |

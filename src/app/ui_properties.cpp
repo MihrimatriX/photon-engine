@@ -68,7 +68,9 @@ int countUsers(const SceneNode& root, const Material* m) {
     return count;
 }
 
+/// Malzeme yeni bir nesneyle değiştirilir (cam düzenleme, tür değişimi); etiketler yeni nesneye geçer.
 void replaceMaterial(SceneNode& root, const Material* oldMat, const std::shared_ptr<Material>& newMat) {
+    if (oldMat && newMat && newMat.get() != oldMat) newMat->labels() = oldMat->labels();
     std::function<void(SceneNode&)> walk = [&](SceneNode& n) {
         if (n.material.get() == oldMat) n.material = newMat;
         for (auto& c : n.children) walk(*c);
@@ -81,6 +83,8 @@ const char* kTabIcons[] = {ICON_BOX,    ICON_PALETTE, ICON_GLOBE,      ICON_LAMP
                            ICON_CAMERA, ICON_SLIDERS_HORIZONTAL, ICON_SWATCH_BOOK};
 
 } // namespace
+
+void Application::coalescedUndo(unsigned int key) { undoPoint(*this, key); }
 
 void Application::drawProperties() {
     if (!ImGui::Begin("Özellikler###Props")) {
@@ -563,6 +567,19 @@ void Application::drawMaterialProps() {
         ImGui::EndGroup();
     }
     ImGui::Spacing();
+
+    // Alt sekmeler: malzemenin kendisi ve üstüne yapıştırılan etiketler (KeyShot'taki gibi ayrı).
+    {
+        const size_t nl = mat->labels().size();
+        const std::string lt = nl ? "Etiketler (" + std::to_string(nl) + ")" : std::string("Etiketler");
+        const char* tabs[] = {"Malzeme", lt.c_str()};
+        ui::Segmented("mattab", &m_s.materialTab, tabs, 2);
+        ImGui::Spacing();
+        if (m_s.materialTab == 1) {
+            drawLabelsSection(*holders.front(), mat);
+            return;
+        }
+    }
 
     // Tür değişimi: yeni bir malzeme nesnesi oluşturulur ve bu malzemeyi kullanan
     // tüm parçalara atanır.
@@ -1378,6 +1395,7 @@ void Application::drawLightProps() {
     ImGui::Spacing();
     if (ui::GhostButton(ICON_SPARKLES "  Parlamayı yerleştir (tıkla)", ImVec2(-FLT_MIN, 0))) {
         m_s.pickHighlight = true;
+        m_s.placingLabel = -1;
         m_s.pickFocus = false;
     }
     ui::Tooltip("Modelde parlamanın görünmesini istediğiniz noktaya tıklayın: ışık, yansıması tam oraya "
@@ -1487,7 +1505,10 @@ void Application::drawCameraProps() {
             ui::EndProps();
         }
         if (dof) {
-            if (ui::GhostButton(ICON_CROSSHAIR "  Viewport'ta odak noktası seç")) m_s.pickFocus = true;
+            if (ui::GhostButton(ICON_CROSSHAIR "  Viewport'ta odak noktası seç")) {
+                m_s.pickFocus = true;
+                m_s.placingLabel = -1;
+            }
             ui::Hint("Ölçek: sahne birimi metre kabul edilir.");
         }
     }

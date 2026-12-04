@@ -9,6 +9,7 @@
 #include "lights/area_light.h"
 #include "lights/shape_lights.h"
 #include "materials/lambertian.h"
+#include "materials/labeled_material.h"
 #include <atomic>
 #include <unordered_map>
 
@@ -125,6 +126,7 @@ void Scene::setEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
 void Scene::retainMaterial(std::shared_ptr<const Material> material) {
     if (!material) return;
     if (material->transmitsShadows()) m_shadowTransmitters = true;
+    if (dynamic_cast<const LabeledMaterial*>(material.get())) m_hasLabels = true;
     m_materials.push_back(std::move(material));
 }
 
@@ -223,6 +225,7 @@ void Scene::reset() {
     m_cameraInvisible.clear();
     m_shadowCatcher = nullptr;
     m_shadowTransmitters = false;
+    m_hasLabels = false;
     m_background = Background{};
     m_lightLinks.clear();
     m_hasLightLinks = false;
@@ -233,7 +236,10 @@ void Scene::reset() {
 }
 
 bool Scene::intersect(Ray& ray, SurfaceInteraction& isect) const {
-    return m_embree ? m_embree->intersect(ray, isect) : m_bvh.intersect(ray, isect);
+    const bool hit = m_embree ? m_embree->intersect(ray, isect) : m_bvh.intersect(ray, isect);
+    // Etiketli malzemede nokta etikete ya da alttaki malzemeye atanır (labeled_material.h).
+    if (hit && m_hasLabels && isect.material) isect.material = isect.material->resolveAt(isect);
+    return hit;
 }
 
 bool Scene::intersectAny(const Ray& ray) const {

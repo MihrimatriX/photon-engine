@@ -9,6 +9,7 @@ add_executable(photon_app WIN32
     final_render.cpp
     animation.cpp
     looks.cpp
+    labels.cpp
     live_link.cpp
     ui_common.cpp
     ui_layout.cpp

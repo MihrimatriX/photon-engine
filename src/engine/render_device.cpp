@@ -158,12 +158,14 @@ std::unique_ptr<RenderDevice> createDevice(const std::string& id, std::string* e
 }
 
 std::string deviceForScene(const std::string& requested, const Scene* scene, std::string* note) {
-    if (!scene || !scene->hasVolumes() || requested == "cpu") return requested;
+    if (!scene || !(scene->hasVolumes() || scene->hasLabels()) || requested == "cpu") return requested;
     bool gpu = !requested.empty() && requested != "auto";
     if (!gpu)
         for (const DeviceInfo& d : enumerateDevices())
             if (d.usable && d.kind == DeviceKind::Vulkan && isVulkanHardwareGpu(d.id)) gpu = true;
-    if (gpu && note) *note = "Hacimler (OpenVDB) henüz yalnız CPU'da: bu sahne CPU ile render ediliyor";
+    if (gpu && note)
+        *note = scene->hasVolumes() ? "Hacimler (OpenVDB) henüz yalnız CPU'da: bu sahne CPU ile render ediliyor"
+                                    : "Etiketler henüz yalnız CPU'da: bu sahne CPU ile render ediliyor";
     return "cpu";
 }
 

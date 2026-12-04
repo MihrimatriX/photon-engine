@@ -22,6 +22,7 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <unordered_map>
 
 namespace photon {
 
@@ -40,6 +41,30 @@ void reassignUids(SceneNode& n) {
 void forEachMesh(SceneNode& n, const std::function<void(SceneNode&)>& fn) {
     if (n.type == SceneNodeType::Mesh || n.type == SceneNodeType::Sphere) fn(n);
     for (auto& c : n.children) forEachMesh(*c, fn);
+}
+
+/// @p mat'ı @p node altındaki her parçaya atar ama parçanın etiketleri (logo, ürün etiketi) korunur:
+/// etiketli eski malzeme başına @p mat'ın bir kopyası o etiketlerle kurulur. Malzeme denerken logo
+/// kaybolmasın diye kütüphaneden bırakma ve yapıştırma bunu kullanır. Atanan parça sayısını döner.
+int assignKeepingLabels(SceneNode& node, const std::shared_ptr<Material>& mat) {
+    std::unordered_map<const Material*, std::shared_ptr<Material>> byOld;
+    int count = 0;
+    forEachMesh(node, [&](SceneNode& n) {
+        ++count;
+        const Material* old = n.material.get();
+        if (!old || !old->hasLabels() || old == mat.get()) {
+            n.material = mat;
+            return;
+        }
+        std::shared_ptr<Material>& m = byOld[old];
+        if (!m) {
+            m = cloneMaterial(*mat);
+            if (m) m->labels() = old->labels();
+            else m = mat;
+        }
+        n.material = m;
+    });
+    return count;
 }
 
 } // namespace
@@ -639,12 +664,7 @@ void Application::applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& pr
         return;
     }
     pushUndo();
-    auto mat = MaterialLibrary::createMaterial(preset);
-    int count = 0;
-    forEachMesh(*node, [&](SceneNode& n) {
-        n.material = mat;
-        ++count;
-    });
+    const int count = assignKeepingLabels(*node, MaterialLibrary::createMaterial(preset));
     selectNode(nodeUid);
     m_s.rightTab = 1;
     markDocumentChanged();
@@ -1055,7 +1075,8 @@ CameraParams Application::cameraParamsFor(const OrbitCamera& c) const {
 
 // Viewport koordinatı (u sağa, v aşağı, [0,1]) → kamera ışını → derlenmiş sahnede
 // en yakın kesişim → düğüm kimliği. BVH kullanır, büyük modellerde de anlıktır.
-uint64_t Application::pickAt(float u, float v, Vec3f* hitPoint, Vec3f* hitNormal) {
+uint64_t Application::pickAt(float u, float v, Vec3f* hitPoint, Vec3f* hitNormal, bool* backFace) {
+    if (backFace) *backFace = false;
     if (!m_s.compiled) return 0;
     const float aspect = m_s.viewportPxH > 0 ? static_cast<float>(m_s.viewportPxW) / m_s.viewportPxH : 1.0f;
     CameraParams p = cameraParams();
@@ -1101,6 +1122,8 @@ uint64_t Application::pickAt(float u, float v, Vec3f* hitPoint, Vec3f* hitNormal
     if (!surface) return 0;
     if (hitPoint) *hitPoint = isect.point;
     if (hitNormal) *hitNormal = isect.normal.dot(ray.direction) > 0.0f ? -isect.normal : isect.normal; // bakana dönük
+    // Geometrik normal ışınla aynı yöne bakıyorsa modelin "arkasına" (ters sarım ya da içi) tıklandı.
+    if (backFace) *backFace = (isect.ng.lengthSquared() > 0.0f ? isect.ng : isect.normal).dot(dir) > 0.0f;
     return m_s.compiled->nodeUidOf(isect);
 }
 
@@ -1454,7 +1477,7 @@ void Application::pasteMaterial() {
     pushUndo();
     // Tek kopya tüm seçime: yapıştırılan parçalar aynı malzemeyi paylaşır.
     auto mat = cloneMaterial(*m_s.clipboardMaterial);
-    for (SceneNode* n : nodes) forEachMesh(*n, [&](SceneNode& s) { s.material = mat; });
+    for (SceneNode* n : nodes) assignKeepingLabels(*n, mat);
     markDocumentChanged();
     setStatus(nodes.size() == 1 ? "Malzeme yapıştırıldı → " + nodes.front()->name
                                 : "Malzeme yapıştırıldı → " + std::to_string(nodes.size()) + " nesne");

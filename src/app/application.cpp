@@ -354,6 +354,12 @@ void Application::processDrops() {
             confirmDiscard([this, p] { openProject(p); });
         } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})) {
             if (std::find(m_s.textures.begin(), m_s.textures.end(), p) == m_s.textures.end()) m_s.textures.push_back(p);
+            // Viewport'ta bir parçanın üstüne bırakıldıysa sorulur: etiket mi, taban rengi dokusu mu?
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            if (drops.size() == 1 && m_vpSize.x > 0 && m_vpSize.y > 0 && mp.x >= m_vpOrigin.x && mp.y >= m_vpOrigin.y &&
+                mp.x < m_vpOrigin.x + m_vpSize.x && mp.y < m_vpOrigin.y + m_vpSize.y &&
+                openLabelDrop(p, (mp.x - m_vpOrigin.x) / m_vpSize.x, (mp.y - m_vpOrigin.y) / m_vpSize.y))
+                continue;
             SceneNode* n = selectedNode();
             auto d = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
             if (d) {
@@ -422,8 +428,12 @@ void Application::handleShortcuts() {
     if (pressed(ImGuiKey_A) && shift) frameAll();
     if (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)) deleteSelection();
     if (pressed(ImGuiKey_Escape)) {
-        if (m_s.pickHighlight || m_s.pickFocus) m_s.pickHighlight = m_s.pickFocus = false;
-        else clearSelection();
+        if (m_s.pickHighlight || m_s.pickFocus || m_s.placingLabel >= 0) {
+            m_s.pickHighlight = m_s.pickFocus = false;
+            m_s.placingLabel = -1;
+        } else {
+            clearSelection();
+        }
     }
     if (pressed(ImGuiKey_Q)) m_s.gizmoOp = 0;
     if (pressed(ImGuiKey_W)) m_s.gizmoOp = 1;
@@ -718,6 +728,30 @@ int Application::run() {
             startLookBatch({0, 1, 2});
         }
     }
+    else if (ui == "labels" || ui == "labeldrop") {
+        // Küpün kameraya bakan yüzüne ve cam kürenin önüne aynı rozet; Malzeme sekmesinde küpün etiketi.
+        // "labeldrop": ayrıca küpün üzerine görüntü bırakılmış gibi menü açılır (çalışma döngüsünde).
+        const std::string logo = pathToUtf8(fs::temp_directory_path() / "photon_label_smoke.png");
+        writeDemoLabelImage(logo);
+        compileIfDirty();
+        auto firstMesh = [&](const char* name) -> SceneNode* {
+            SceneNode* found = nullptr;
+            std::function<void(SceneNode&)> walk = [&](SceneNode& n) {
+                if (!found && n.material) found = &n;
+                for (auto& c : n.children) walk(*c);
+            };
+            for (auto& c : m_s.graph.root()->children)
+                if (c->name == name) walk(*c);
+            return found;
+        };
+        SceneNode* cube = firstMesh("Küp");
+        if (SceneNode* glass = firstMesh("Cam Küre")) addLabel(glass->uid, logo);
+        if (cube) {
+            addLabel(cube->uid, logo);
+            selectNode(cube->uid);
+        }
+        m_s.rightTab = 1;
+    }
     // Ekran görüntüsü çalıştırmaları kullanıcının kurtarma dosyasına dokunmaz.
     m_ownsRecovery = m_opts.screenshotPath.empty() || ui == "autosave" || ui == "recovery" || ui == "recovered";
     std::error_code recoveryError;
@@ -790,7 +824,23 @@ int Application::run() {
                 }
                 m_animSmokeStarted = true;
             }
+            if (m_opts.uiState == "labeldrop" && !m_animSmokeStarted && frames > 5 && m_s.compiled) {
+                // Küpün ekrandaki ortasına görüntü "bırak": parça seçimi ve menü gerçek yoldan geçer.
+                const SceneNode* cube = nullptr;
+                for (const auto& c : m_s.graph.root()->children)
+                    if (c->name == "Küp" && !c->children.empty()) cube = c->children.front().get();
+                float su = 0, sv = 0, n = 0;
+                for (int y = 0; y < 60 && cube; ++y)
+                    for (int x = 0; x < 80; ++x) {
+                        const float u = (x + 0.5f) / 80.0f, v = (y + 0.5f) / 60.0f;
+                        if (pickAt(u, v) != cube->uid) continue;
+                        su += u, sv += v, n += 1;
+                    }
+                if (n > 0) openLabelDrop(pathToUtf8(fs::temp_directory_path() / "photon_label_smoke.png"), su / n, sv / n);
+                m_animSmokeStarted = true;
+            }
             const bool waitAnim = m_opts.uiState == "autosave" ||
+                                  (m_opts.uiState == "labeldrop" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "animrender" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "protools" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "livelink" && m_liveUpdates < 1); // bir yerinde güncelleme bekle

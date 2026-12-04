@@ -92,6 +92,9 @@ public:
     /// Sahnede gölge ışınlarını geçiren (ince duvarlı cam) bir malzeme var mı? Varsa
     /// integratör gölge testini geçirgenlik toplayan yavaş yoldan yapar.
     bool hasShadowTransmitters() const { return m_shadowTransmitters; }
+    /// Etiketli malzeme var mı (retainMaterial ile eklenen LabeledMaterial)? GPU yolu henüz etiket
+    /// çizmez: deviceForScene böyle sahneleri CPU'ya yönlendirir.
+    bool hasLabels() const { return m_hasLabels; }
 
     /// Gölge yakalayıcı yüzey (otomatik zemin). Kamera onu görmez; gölgesini görür.
     void setShadowCatcher(const void* shape) { m_shadowCatcher = shape; }
@@ -172,6 +175,7 @@ private:
     std::unordered_set<const void*> m_cameraInvisible;
     const void* m_shadowCatcher = nullptr;
     bool m_shadowTransmitters = false;
+    bool m_hasLabels = false;
 
     std::vector<CompiledLightLink> m_lightLinks;
     bool m_hasLightLinks = false;

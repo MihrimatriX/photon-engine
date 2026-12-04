@@ -106,7 +106,46 @@ Transform readTransform(const json& j) {
 
 // ── Malzemeler ───────────────────────────────────────────────────────────
 
+json labelJson(const Label& l, const PathMap& paths) {
+    return {{"image", paths(l.image)},   {"center", vec3(l.center)},   {"normal", vec3(l.normal)},
+            {"up", vec3(l.up)},          {"width", l.width},           {"rotation", l.rotation},
+            {"depth", l.depth},          {"flip", l.flip},             {"twoSided", l.twoSided},
+            {"opacity", l.opacity},      {"roughness", l.roughness},   {"metallic", l.metallic},
+            {"specular", l.specular}};
+}
+
+Label labelFromJson(const json& j, const fs::path& base) {
+    Label l;
+    l.center = readVec3(j, "center", l.center);
+    l.normal = readVec3(j, "normal", l.normal);
+    l.up = readVec3(j, "up", l.up);
+    l.width = j.value("width", l.width);
+    l.rotation = j.value("rotation", l.rotation);
+    l.depth = j.value("depth", l.depth);
+    l.flip = j.value("flip", l.flip);
+    l.twoSided = j.value("twoSided", l.twoSided);
+    l.opacity = j.value("opacity", l.opacity);
+    l.roughness = j.value("roughness", l.roughness);
+    l.metallic = j.value("metallic", l.metallic);
+    l.specular = j.value("specular", l.specular);
+    l.loadImage(resolvePath(j.value("image", std::string()), base)); // kayıp dosya: etiket kalır, görünmez
+    return l;
+}
+
+json materialJsonBody(const Material& mat, const PathMap& paths);
+
+/// Tür alanları + etiketler (her malzeme türünde; varsa).
 json materialJson(const Material& mat, const PathMap& paths) {
+    json j = materialJsonBody(mat, paths);
+    if (mat.hasLabels()) {
+        json arr = json::array();
+        for (const Label& l : mat.labels()) arr.push_back(labelJson(l, paths));
+        j["labels"] = std::move(arr);
+    }
+    return j;
+}
+
+json materialJsonBody(const Material& mat, const PathMap& paths) {
     json j;
     SurfaceInteraction si;
     if (const auto* d = dynamic_cast<const DisneyMaterial*>(&mat)) {
@@ -150,7 +189,17 @@ json materialJson(const Material& mat, const PathMap& paths) {
     return j;
 }
 
+std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& base);
+
 std::shared_ptr<Material> materialFromJson(const json& j, const fs::path& base) {
+    std::shared_ptr<Material> m = materialFromJsonBody(j, base);
+    if (auto it = j.find("labels"); m && it != j.end() && it->is_array())
+        for (const json& lj : *it)
+            if (lj.is_object()) m->labels().push_back(labelFromJson(lj, base));
+    return m;
+}
+
+std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& base) {
     const std::string type = j.value("type", std::string("disney"));
     // Gelişmiş alanlar (SSS, cam hacmi, dispersiyon, ince film, pullar) preset ile aynı anahtarlar.
     auto applyAdvanced = [&j](Material& m) {
