@@ -317,7 +317,9 @@ struct Ctx {
             const Style& st = g.styled ? g.style : inherited;
             im.material = material(st);
             im.name = name;
-            if (body.groups.size() > 1 && st.defined()) im.name += " · " + styleLabel(st);
+            // Malzeme adı XCAF malzemesinden, yoksa rengin "#RRGGBB" hali (şablonda renkle eşleşir).
+            if (st.defined()) im.materialName = styleLabel(st);
+            if (body.groups.size() > 1 && st.defined()) im.name += " · " + im.materialName;
             out.push_back(static_cast<int>(model.meshes.size()));
             model.meshes.push_back(std::move(im));
         }
@@ -444,6 +446,7 @@ struct Ctx {
                 if (!im.mesh) continue;
                 im.material = material(st);
                 im.name = st.defined() ? "Yüzeyler · " + styleLabel(st) : std::string("Yüzeyler");
+                if (st.defined()) im.materialName = styleLabel(st);
                 (nested ? ln.meshes : model.root.meshes).push_back(static_cast<int>(model.meshes.size()));
                 model.meshes.push_back(std::move(im));
             }

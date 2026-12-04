@@ -316,6 +316,38 @@ Arayüz: Malzeme sekmesinde "Malzeme / Etiketler" alt sekmesi; viewport'a görü
 taban rengi dokusu mu?" menüsünü açar; yerleştirme kipinde tıklanan nokta ve yüzey normali parçanın ters
 dünya dönüşümüyle nesne uzayına çevrilir, görüntünün üstü kameranın yukarısına bakar.
 
+### 4c. Malzeme şablonları (scene/material_template.*, app/material_templates.cpp)
+
+KeyShot'taki Material Templates'in karşılığı. `MaterialTemplate` sıralı kurallardır; kural bir desen
+(virgül, `|` ya da `;` ile seçenekler, `*` her parça), bir alan (parça adı / kaynak malzeme adı / ikisi ve
+üst gruplar), bir eşleşme kipi (kelime, içerir, tam, ile başlar), bir kütüphane malzemesi ve "rengi koru"dur.
+İlk eşleşen kural kazanır.
+
+Adlar karşılaştırmadan önce katlanır (`foldName`): ASCII küçük harf, Türkçe ve Latin-1 aksanları ASCII
+tabanına (ı/İ→i, ş→s, ß→ss), ayraçlar tek boşluğa. Kelime kipinde ad `nameTokens` ile bölünür: ayraçlar,
+harf ↔ rakam ve küçük → BÜYÜK geçişleri (BÜYÜK harf dizileri, yani kısaltmalar, bölünmez). Desen
+kelimeleri bitişik ve bütün olarak aranır; yalnız son kelime yaygın bir ek alabilir (`s, es, lar, ler,
+i, u, si, su, lari, leri, nin, nun`), böylece "Camlar", "vidaları" yakalanır, "Camera" yakalanmaz. Kurallar
+bir kez derlenir, adlar bir kez hazırlanır ve grup adları ağaç yürüyüşünde düğüm başına önbelleklenir.
+
+Adlar: parçanın adı, üst grupları (en yakından uygulama köküne kadar; içe aktarılan dosyanın kökü, yani
+`sourcePath`'li grup ve sahne kökü katılmaz) ve `SceneNode::sourceMaterial`. Bu son alanı yükleyiciler
+doldurur (`ImportedMesh::materialName`): glTF / FBX / USD malzeme adı, Alembic yüz kümesi, OBJ `usemtl`,
+CAD'de XCAF malzeme adı ya da renk (`#RRGGBB`), Rhino'da malzeme adı ya da nesne rengi. Projeyle
+(`"srcMaterial"`) ve `cloneTree` ile taşınır. OBJ parçaları artık dosyadaki şekil adını alır (birden çok
+malzemeli şekilde "şekil · malzeme").
+
+Uygulama tek geri al adımıdır. Aynı kurala düşen parçalar tek bir malzeme nesnesini paylaşır (birini
+düzenlemek hepsini değiştirir); "rengi koru"da anahtar (kural, renk, renk dokusu) olur ve renk
+`presetFromMaterial` ile okunur (doku eşlemesiyle birlikte). Cam hedeflerde ve cam kaynaklarda renk
+korunmaz. Parçanın etiketleri yeni malzemeye taşınır (eski malzeme başına bir etiketli kopya).
+Kütüphanede bulunmayan malzeme kimlikleri raporlanır, o kuralın parçaları değişmez.
+
+Şablonlar JSON'dur: hazırlar `assets/material_templates/` (salt okunur, "Çoğalt" düzenlenebilir kopya
+açar), kullanıcınınkiler `<kullanıcı klasörü>/material_templates/<id>.json` (geçici dosya + yeniden
+adlandırma ile yazılır). İçe aktarma tercihi (`ImportPrefs::materialTemplate`) seçilmişse şablon her
+içe aktarımda model sahneye eklenmeden uygulanır; canlı bağlantı güncellemelerinde uygulanmaz.
+
 ## 5. Işık taşıma (integrators/path_tracer.cpp)
 
 Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yüzey köşesidir.
@@ -482,6 +514,7 @@ paketlenmez (yol olduğu gibi saklanır).
 | `animation.cpp`, `camera_keys.h` | zaman çizelgesi, kamera anahtar kareleri, oynatma |
 | `looks.cpp` | varyasyonlar (kaydet / uygula / sahne paneli) ve toplu render kuyruğu (§4a) |
 | `labels.cpp` | etiketler: ekleme, modelde tıklayarak yerleştirme, Malzeme → Etiketler paneli, bırakma menüsü (§4b) |
+| `material_templates.cpp` | malzeme şablonları penceresi (kural tablosu, canlı eşleşme önizlemesi), içe aktarırken uygulama, demo montajı (§4c) |
 | `thumbnails.*` | malzeme küreleri ve HDRI önizlemeleri (arka planda, disk önbellekli) |
 | `ui_layout.cpp` | menü, panel yerleşimi, durum çubuğu, kısayollar |
 | `ui_library.cpp`, `ui_viewport.cpp`, `ui_scene.cpp`, `ui_properties.cpp`, `ui_render.cpp` | paneller |

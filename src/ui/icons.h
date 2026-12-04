@@ -51,6 +51,8 @@
 #define ICON_MINUS                   "\xEE\x84\x9C" // U+E11C
 #define ICON_CHEVRON_DOWN            "\xEE\x81\xAD" // U+E06D
 #define ICON_CHEVRON_RIGHT           "\xEE\x81\xAF" // U+E06F
+#define ICON_CHEVRON_UP              "\xEE\x81\xB0" // U+E070
+#define ICON_LIST_CHECKS             "\xEE\x87\x90" // U+E1D0
 #define ICON_INFO                    "\xEE\x83\xB9" // U+E0F9
 #define ICON_TRIANGLE_ALERT          "\xEE\x86\x93" // U+E193
 #define ICON_CIRCLE_HELP             "\xEE\x82\x82" // U+E082

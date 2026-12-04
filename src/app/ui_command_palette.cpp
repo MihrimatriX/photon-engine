@@ -198,6 +198,11 @@ void Application::drawCommandPalette() {
             addLook();
             m_s.rightTab = 6;
         });
+    add("Malzeme", ICON_WAND_SPARKLES, "Malzeme Şablonları (parça adına göre otomatik malzeme)",
+        "material template auto assign cad şablon otomatik vida cam", "", [this] {
+            const SceneNode* n = selectedNode();
+            openMaterialTemplates(n ? n->uid : 0);
+        });
     add("Malzeme", ICON_TAG, "Etiketler (logo, ürün etiketi, çıkartma)", "label decal logo sticker etiket ekle",
         "", [this] {
             m_s.rightTab = 1;

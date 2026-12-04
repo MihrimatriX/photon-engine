@@ -104,6 +104,10 @@ void Application::drawImportDialog() {
                                       "eklenir. Boş sahnede görünüm ilk kameraya geçer");
             ui::Toggle("impcams", &ip.importCameras);
         }
+        ui::Prop("Malzeme şablonu", "Parça ve malzeme adlarına göre kütüphaneden malzeme verir (vida → çelik, "
+                                    "cam → cam, conta → kauçuk). Şablonları Düzen → Malzeme şablonları'nda düzenleyin");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        templateCombo("##imptpl", ip.materialTemplate, true);
         ui::Prop("Bir daha sorma", "Sonraki içe aktarmalar bu ayarlarla doğrudan yapılır. Geri açmak için: "
                                    "Dosya → İçe aktarma ayarları");
         ui::Toggle("dontask", &ip.dontAsk);

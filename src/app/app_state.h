@@ -13,6 +13,7 @@
 #include "scene/material_library.h"
 #include "scene/document.h"
 #include "scene/look.h"
+#include "scene/material_template.h"
 #include "scene/camera_animation.h"
 #include "scene/model_import.h"
 #include "scene/undo_stack.h"
@@ -183,7 +184,23 @@ struct AppState {
         bool importLights = true;  ///< FBX: dosyadaki ışıkları sahneye ekle
         bool importCameras = true; ///< FBX: kameraları kayıtlı kamera / animasyon olarak ekle
         int cadQuality = 1;        ///< STEP/IGES üçgenleme: 0 taslak, 1 normal, 2 ince, 3 çok ince
+        std::string materialTemplate; ///< içe aktarınca uygulanan malzeme şablonu (id; boş = yok)
     } importPrefs;
+    /// Malzeme şablonları: önce uygulamayla gelenler (assets/material_templates), sonra kullanıcınınkiler.
+    std::vector<MaterialTemplate> templates;
+    struct TemplatesUi {
+        bool open = false;
+        int sel = 0;
+        uint64_t target = 0;   ///< uygulanacak düğüm; 0 = tüm sahne
+        bool dirty = false;    ///< seçili kullanıcı şablonu kaydedilmeyi bekliyor
+        std::string matchKey;  ///< önizleme önbelleğinin anahtarı (şablon + hedef)
+        double matchTime = -10.0;
+        struct Row {
+            std::string name;  ///< parçanın adı (önizleme listesi)
+            int rule = -1;
+        };
+        std::vector<Row> preview;
+    } templatesUi;
     bool liveLinkEnabled = true; ///< 3ds Max / Maya / Blender'dan gönderme (yalnız bu bilgisayardan)
     std::vector<std::string> importQueue;  ///< pencerede onay bekleyen dosyalar
     bool importHasPoint = false;           ///< viewport'a bırakıldı: model bu noktaya konur

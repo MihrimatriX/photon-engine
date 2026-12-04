@@ -47,6 +47,7 @@ struct SceneNode {
     int sourceIndex = -1;                    ///< Kaynak dosyadaki mesh sırası (proje yeniden yüklemede)
     bool legacyFlatImport = false;           ///< glTF eski düz biçimde açıldı (eski proje; bkz. ModelImportOptions)
     int cadQuality = -1;                     ///< STEP/IGES üçgenleme kalitesi (CadQuality); -1 = CAD değil
+    std::string sourceMaterial;              ///< Kaynak dosyadaki malzeme adı (malzeme şablonları eşler)
 
     SceneNode* parent = nullptr;
 

@@ -1532,6 +1532,7 @@ std::vector<ImportedMesh> triangulateParts(const usdconv::MeshInput& in, const s
         im.material = parts[pi].mat ? parts[pi].mat->material : nullptr;
         if (!im.material) im.material = in.fallback;
         im.name = parts[pi].name;
+        if (parts[pi].mat) im.materialName = parts[pi].mat->name;
         made.push_back(std::move(im));
     }
     return made;
