@@ -273,6 +273,23 @@ aynı eşiklerle tutar (`tests/test_hydra.cpp`).
 Geometri değişmez olduğu için paylaşılır; yalnız malzemeler ve dönüşümler kopyalanır. Kaydırıcı
 sürüklemeleri tek adımda birleşir (`undoPoint`).
 
+### 4a. Varyasyonlar (scene/look.*, app/looks.cpp)
+
+KeyShot'taki Studio / Material Variation / Model Set'in karşılığı. `Look` sahnenin seçilen kısımlarının
+anlık kaydıdır: parça malzemeleri, parça görünürlüğü, kamera (uygulamanın JSON'u), ortam + ışıklar
+(`parts` bit maskesi). Düğümler `uid` ile eşlenir; sonradan silinen parça atlanıp sayılır, sonradan
+eklenen olduğu gibi kalır. Malzemeler hem kaydederken hem uygularken derin kopyalanır (`cloneMaterial`,
+aynı kaynağı paylaşanlar kopyada da paylaşır), böylece sahnedeki düzenleme kayıtlı varyasyonu bozmaz.
+Uygulama tek geri al adımıdır. Proje dosyasında `"looks"` alanı malzemelere dizinle, düğümlere
+`linkUid` ile bağlanır ve yüklerken yeni uid'lere çevrilir; varyasyonsuz projede alan yazılmaz.
+
+Toplu render bir kuyruktur (`AppState::lookBatch`, her karede `tickLookBatch`). Her adımda UI thread'inde:
+sahnenin o kısımları kopyasız kaydedilir (`captureLook(..., false)`), varyasyon kopyasız uygulanır,
+`startFinalRender` yalıtılmış render sahnesini kurar (malzemeler orada kopyalanır), ardından kayıt birebir
+geri yüklenir. Render thread'i yalnız kendi sahnesini görür; kullanıcının sahnesi değişmez. Dosya adları
+`lookOutputPaths`: `urun.png` → `urun_<ad>.png`, geçersiz karakterler `_`, aynı adlar `_2`. Bir adım
+başarısız olursa kuyruk durur.
+
 ## 5. Işık taşıma (integrators/path_tracer.cpp)
 
 Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yüzey köşesidir.
@@ -437,6 +454,7 @@ paketlenmez (yol olduğu gibi saklanır).
 | `raster_view.*` | GPU modları: Gerçek zamanlı (PBR, gölge atlası), Katı, Tel kafes, Normaller |
 | `live_link.*` | DCC canlı bağlantı sunucusu (127.0.0.1, jeton, satır başına JSON) |
 | `animation.cpp`, `camera_keys.h` | zaman çizelgesi, kamera anahtar kareleri, oynatma |
+| `looks.cpp` | varyasyonlar (kaydet / uygula / sahne paneli) ve toplu render kuyruğu (§4a) |
 | `thumbnails.*` | malzeme küreleri ve HDRI önizlemeleri (arka planda, disk önbellekli) |
 | `ui_layout.cpp` | menü, panel yerleşimi, durum çubuğu, kısayollar |
 | `ui_library.cpp`, `ui_viewport.cpp`, `ui_scene.cpp`, `ui_properties.cpp`, `ui_render.cpp` | paneller |

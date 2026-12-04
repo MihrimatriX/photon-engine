@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iterator>
 
 namespace photon {
 
@@ -75,8 +76,9 @@ void replaceMaterial(SceneNode& root, const Material* oldMat, const std::shared_
     walk(root);
 }
 
-const char* kTabNames[] = {"Nesne", "Malzeme", "Ortam", "Işıklar", "Kamera", "Görüntü"};
-const char* kTabIcons[] = {ICON_BOX, ICON_PALETTE, ICON_GLOBE, ICON_LAMP_CEILING, ICON_CAMERA, ICON_SLIDERS_HORIZONTAL};
+const char* kTabNames[] = {"Nesne", "Malzeme", "Ortam", "Işıklar", "Kamera", "Görüntü", "Varyasyonlar"};
+const char* kTabIcons[] = {ICON_BOX,    ICON_PALETTE, ICON_GLOBE,      ICON_LAMP_CEILING,
+                           ICON_CAMERA, ICON_SLIDERS_HORIZONTAL, ICON_SWATCH_BOOK};
 
 } // namespace
 
@@ -86,7 +88,7 @@ void Application::drawProperties() {
         return;
     }
     const ui::Palette& pal = ui::palette();
-    const int n = 6;
+    const int n = static_cast<int>(std::size(kTabNames));
     const float w = ImGui::GetContentRegionAvail().x;
     const float bw = (w - 3.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, 5));
@@ -271,6 +273,7 @@ void Application::drawProperties() {
         case 2: drawEnvironmentProps(); break;
         case 3: drawLightProps(); break;
         case 4: drawCameraProps(); break;
+        case 6: drawLooksPanel(); break;
         default: drawImageProps(); break;
     }
     ImGui::EndChild();

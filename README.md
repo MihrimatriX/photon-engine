@@ -208,6 +208,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - UI'ı asla bekletmeyen render thread'i; sürüklerken düşük çözünürlük + anlık OIDN (çözünürlük merdiveni).
 - Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.
 - Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable kare dizisi.
+- **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
 
 ---
 
@@ -345,6 +346,9 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    Temel şekilleri Kütüphane → Model'den sürükleyin. **Z** görüntü modunu değiştirir: Render, Kil,
    Katı / Tel kafes / Normaller (GPU, anında) ve Render üstüne tel kafes bindirme.
 5. **Render** (Ctrl+P) → çözünürlük ve kaliteyi seçip başlatın. Çıktı varsayılan olarak `Resimler/PhotonEngine`.
+6. Renk seçenekleri için: parçalara malzeme verin, **Özellikler → Varyasyonlar → Şu anki sahneyi kaydet**;
+   renkleri ya da görünürlüğü değiştirip yenisini kaydedin. Satıra tıklamak varyasyonu uygular; sağ tık ad ve
+   içerik (malzemeler, görünürlük, kamera, ortam) içindir. **Hepsini render et** her birini ayrı dosyaya yazar.
 
 Tüm kısayollar: **F1**.
 
@@ -368,7 +372,7 @@ src/
 ├── hydra/         hdPhoton: OpenUSD Hydra render delegesi (eklenti) ve başsız sürücü (photon_render --hydra)
 ├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD, CAD (STEP/IGES, Open CASCADE; Rhino 3DM, openNURBS; ortak B-rep üçgenleyici brep_mesher) yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
-├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, proje dosyası, geri al
+├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, varyasyonlar, proje dosyası, geri al
 ├── ui/            tema + fontlar, ortak widget'lar, orbit kamera, dosya diyaloğu
 ├── app/           photon_app: render denetleyicisi, küçük resimler, paneller
 └── main.cpp       photon_render

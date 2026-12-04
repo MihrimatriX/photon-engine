@@ -488,6 +488,7 @@ void Application::frame(float dt) {
     processDrops();
     processLiveLink();
     pollAsync();
+    tickLookBatch();
     tickAutosave(dt);
     compileIfDirty();
 
@@ -678,6 +679,45 @@ int Application::run() {
         m_s.documentDirty = true;
         confirmDiscard([] {});
     }
+    else if (ui == "looks" || ui == "lookbatch") {
+        // Üç renk seçeneği: kırmızı (örnek sahne), mavi metalik, krom yerine bakır ve cam küre gizli.
+        // "looks" ilkini uygulanmış gösterir; "lookbatch" üçünü küçük çözünürlükte sırayla render eder.
+        auto assign = [&](const char* node, const char* preset) {
+            const MaterialPreset* p = m_s.materials.findById(preset);
+            auto set = [](auto&& self, SceneNode& n, const std::shared_ptr<Material>& m) -> void {
+                n.material = m;
+                for (auto& c : n.children) self(self, *c, m);
+            };
+            for (auto& c : m_s.graph.root()->children)
+                if (p && c->name == node) set(set, *c, MaterialLibrary::createMaterial(*p));
+        };
+        auto show = [&](const char* node, bool visible) {
+            for (auto& c : m_s.graph.root()->children)
+                if (c->name == node) c->visible = visible;
+        };
+        addLook();
+        m_s.looks.back().name = "Kırmızı";
+        assign("Küp", "metallic_blue");
+        addLook();
+        m_s.looks.back().name = "Mavi";
+        assign("Küp", "champagne_paint");
+        assign("Krom Küre", "copper");
+        show("Cam Küre", false);
+        addLook();
+        m_s.looks.back().name = "Şampanya, camsız";
+        applyLookAt(0);
+        m_s.rightTab = 6;
+        if (ui == "lookbatch") {
+            m_s.showRenderDialog = true;
+            m_s.renderLooks = true;
+            m_s.output.width = 320;
+            m_s.output.height = 180;
+            m_s.output.spp = 8;
+            m_s.output.format = 0;
+            m_s.output.path = pathToUtf8(fs::temp_directory_path() / "photon_looks_smoke.png");
+            startLookBatch({0, 1, 2});
+        }
+    }
     // Ekran görüntüsü çalıştırmaları kullanıcının kurtarma dosyasına dokunmaz.
     m_ownsRecovery = m_opts.screenshotPath.empty() || ui == "autosave" || ui == "recovery" || ui == "recovered";
     std::error_code recoveryError;
@@ -755,7 +795,8 @@ int Application::run() {
                                   (m_opts.uiState == "protools" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "livelink" && m_liveUpdates < 1); // bir yerinde güncelleme bekle
             const bool ready = frames > 30 && !st.interactive && (gpuView || st.converged || st.spp >= m_opts.screenshotSpp) &&
-                               m_jobs.empty() && !m_s.thumbs.busy() && !m_s.finalJob.active.load() && !waitAnim;
+                               m_jobs.empty() && !m_s.thumbs.busy() && !m_s.finalJob.active.load() &&
+                               !lookBatchActive() && !waitAnim;
             if (ready || elapsed > m_opts.screenshotTimeout) {
                 takeScreenshot(m_opts.screenshotPath);
                 glfwSwapBuffers(m_window);

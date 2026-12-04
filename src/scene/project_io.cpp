@@ -6,6 +6,7 @@
 //     "environment": { "hdr", "rotation", "intensity", "background", "ground", ... },
 //     "lights": [ { "type", "color", "intensity", "position", ... } ],
 //     "animation": { "cameraTracks": [ { "name", "fps", "smooth", "keys": [...] } ] },
+//     "looks": [ { "name", "parts", "materials": [[uid, i]], "visibility": [[uid, bool]], ... } ],
 //     "materials": [ { "type": "disney"|"glass"|"lambert"|"mirror", ... } ],
 //     "nodes": [ { "name", "type", "visible", "xf": [16], "material": i,
 //                  "source": "model.obj", "sourceIndex": k, "geometry": {...},
@@ -666,9 +667,18 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
     SaveCtx ctx;
     ctx.paths.base = pathFromUtf8(baseDir);
     ctx.paths.hooks = hooks;
-    for (const auto& l : data.lights) {
-        ctx.linkedUids.insert(l.lightLink.nodeUids.begin(), l.lightLink.nodeUids.end());
-        ctx.linkedUids.insert(l.lightLink.shadowNodeUids.begin(), l.lightLink.shadowNodeUids.end());
+    auto linkLights = [&](const std::vector<LightDesc>& lights) {
+        for (const auto& l : lights) {
+            ctx.linkedUids.insert(l.lightLink.nodeUids.begin(), l.lightLink.nodeUids.end());
+            ctx.linkedUids.insert(l.lightLink.shadowNodeUids.begin(), l.lightLink.shadowNodeUids.end());
+        }
+    };
+    linkLights(data.lights);
+    // Varyasyonlar düğümlere kimlikle bağlıdır: o düğümler de yüklemede eşlenebilsin diye kimliğini yazar.
+    for (const Look& lk : data.looks) {
+        for (const auto& e : lk.materials) ctx.linkedUids.insert(e.first);
+        for (const auto& e : lk.visibility) ctx.linkedUids.insert(e.first);
+        linkLights(lk.lights);
     }
     json root;
     root["format"] = "photon-project";
@@ -686,6 +696,29 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
     }
     json nodes = json::array();
     for (const auto& c : graph.root()->children) nodes.push_back(nodeJson(*c, ctx, false));
+    if (!data.looks.empty()) {
+        // Malzemeler ortak tabloya girer (varyasyonlar arasında ve sahneyle aynı nesne tek kayıt).
+        json looks = json::array();
+        for (const Look& lk : data.looks) {
+            json j;
+            j["name"] = lk.name;
+            j["parts"] = lk.parts;
+            json mats = json::array(), vis = json::array();
+            for (const auto& [uid, m] : lk.materials) mats.push_back(json::array({uid, ctx.materialId(m)}));
+            for (const auto& [uid, v] : lk.visibility) vis.push_back(json::array({uid, v}));
+            j["materials"] = std::move(mats);
+            j["visibility"] = std::move(vis);
+            if (lk.has(Look::Camera)) j["camera"] = lk.camera;
+            if (lk.has(Look::Environment)) {
+                j["environment"] = environmentJson(lk.environment, ctx.paths);
+                json ls = json::array();
+                for (const auto& l : lk.lights) ls.push_back(lightJson(l, ctx.paths));
+                j["lights"] = std::move(ls);
+            }
+            looks.push_back(std::move(j));
+        }
+        root["looks"] = std::move(looks);
+    }
     root["materials"] = std::move(ctx.materials);
     root["nodes"] = std::move(nodes);
     return root.dump(1);
@@ -751,6 +784,36 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
         if (auto an = root.find("animation"); an != root.end() && an->is_object())
             for (const auto& t : an->value("cameraTracks", json::array()))
                 if (CameraTrack tr = cameraTrackFromJson(t); !tr.empty()) data.cameraTracks.push_back(std::move(tr));
+        for (const auto& lj : root.value("looks", json::array())) {
+            if (!lj.is_object()) continue;
+            Look lk;
+            lk.name = lj.value("name", std::string("Varyasyon"));
+            lk.parts = static_cast<uint8_t>(lj.value("parts", Look::Materials | Look::Visibility) & Look::AllParts);
+            // Kayıttaki kimlik bu yüklemede oluşan düğüme çevrilir; artık olmayan düğüm atlanır.
+            auto node = [&](const json& e, uint64_t& uid) {
+                if (!e.is_array() || e.size() != 2 || !e[0].is_number_unsigned()) return false;
+                auto it = ctx.uidRemap.find(e[0].get<uint64_t>());
+                if (it == ctx.uidRemap.end()) return false;
+                uid = it->second;
+                return true;
+            };
+            for (const auto& e : lj.value("materials", json::array())) {
+                uint64_t uid = 0;
+                if (!node(e, uid) || !e[1].is_number_integer()) continue;
+                const int mi = e[1].get<int>();
+                if (mi >= 0 && mi < static_cast<int>(ctx.materials.size()))
+                    lk.materials.emplace_back(uid, ctx.materials[static_cast<size_t>(mi)]);
+            }
+            for (const auto& e : lj.value("visibility", json::array())) {
+                uint64_t uid = 0;
+                if (node(e, uid) && e[1].is_boolean()) lk.visibility.emplace_back(uid, e[1].get<bool>());
+            }
+            lk.camera = lj.value("camera", json::object());
+            if (auto ej = lj.find("environment"); ej != lj.end() && ej->is_object())
+                lk.environment = environmentFromJson(*ej, ctx.base);
+            for (const auto& l : lj.value("lights", json::array())) lk.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));
+            data.looks.push_back(std::move(lk));
+        }
     } catch (const std::exception& e) {
         if (error) *error = std::string("Proje okunamadı: ") + e.what();
         return false;

@@ -14,6 +14,7 @@
 #include <imgui_stdlib.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 
@@ -96,8 +97,13 @@ void Application::drawRenderDialog() {
         ImGui::End();
         return;
     }
-    const bool busy = job.active.load();
+    const bool busy = job.active.load() || lookBatchActive();
     OutputSettings& out = m_s.output;
+    m_s.lookRenderPick.resize(m_s.looks.size(), 1);
+    std::vector<int> pickedLooks;
+    for (int i = 0; i < static_cast<int>(m_s.looks.size()); ++i)
+        if (m_s.lookRenderPick[static_cast<size_t>(i)]) pickedLooks.push_back(i);
+    const bool batch = m_s.renderLooks && !pickedLooks.empty();
 
     // ── Sol sütun: ayarlar ──
     ImGui::BeginChild("settings", ImVec2(360, 0), ImGuiChildFlags_None);
@@ -263,6 +269,29 @@ void Application::drawRenderDialog() {
         }
         ui::Hint("Boş bırakılırsa tarih-saatli bir adla Resimler/PhotonEngine klasörüne kaydedilir.");
     }
+    if (!m_s.looks.empty() && ui::Section(ICON_SWATCH_BOOK, "Varyasyonlar", true)) {
+        if (ui::BeginProps("lk")) {
+            ui::Prop("Toplu render", "Seçili varyasyonları sırayla render eder; her biri ayrı dosyaya "
+                                     "(<ad>_<varyasyon>.png). Render ayarları hepsinde aynıdır");
+            ui::Toggle("rl", &m_s.renderLooks);
+            ui::EndProps();
+        }
+        ImGui::BeginDisabled(!m_s.renderLooks);
+        for (int i = 0; i < static_cast<int>(m_s.looks.size()); ++i) {
+            bool on = m_s.lookRenderPick[static_cast<size_t>(i)] != 0;
+            ImGui::PushID(i);
+            if (ImGui::Checkbox(m_s.looks[static_cast<size_t>(i)].name.c_str(), &on))
+                m_s.lookRenderPick[static_cast<size_t>(i)] = on ? 1 : 0;
+            ImGui::PopID();
+        }
+        ImGui::EndDisabled();
+        if (m_s.renderLooks) {
+            const std::vector<std::string> names = {m_s.looks.front().name};
+            const std::string example =
+                lookOutputPaths(out.path.empty() ? "render_<tarih>.png" : ui::fileName(out.path), names).front();
+            ui::Hint(("Dosyalar: " + example + ", …").c_str());
+        }
+    }
     if (ui::Section(ICON_ORBIT, "Turntable", false)) {
         if (ui::BeginProps("tt")) {
             ui::Prop("Kare sayısı");
@@ -334,6 +363,14 @@ void Application::drawRenderDialog() {
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, succeeded && !busy ? pal.success : pal.accent);
     ImGui::ProgressBar(busy || succeeded ? frac : 0.0f, ImVec2(-FLT_MIN, 0), overlay);
     ImGui::PopStyleColor();
+    if (lookBatchActive() && !m_s.lookBatch.current.empty()) {
+        char head[160];
+        std::snprintf(head, sizeof(head), "Varyasyon %d / %d: %s  •  ", m_s.lookBatch.started, m_s.lookBatch.total,
+                      m_s.lookBatch.current.c_str());
+        status = head + status;
+    } else if (!busy && m_s.lookBatch.started > 0 && outPath == m_s.lookBatch.lastOutput) {
+        status = lookBatchSummary(m_s.lookBatch) + "  •  " + status; // son iş toplu render'ın sonuncusu
+    }
     ImGui::TextColored(pal.textDim, "%s", status.empty() ? "Hazır" : status.c_str());
 
     const float bw = 170.0f;
@@ -345,14 +382,24 @@ void Application::drawRenderDialog() {
             ImGui::Dummy(ImVec2(bw, 34));
         }
         ImGui::SameLine(0, 8);
-        if (ui::PrimaryButton(ICON_PLAY "  Render başlat", ImVec2(bw, 34))) startFinalRender();
+        if (batch) {
+            char label[64];
+            std::snprintf(label, sizeof(label), ICON_PLAY "  %zu varyasyonu render et", pickedLooks.size());
+            if (ui::PrimaryButton(label, ImVec2(bw, 34))) startLookBatch(pickedLooks);
+        } else if (ui::PrimaryButton(ICON_PLAY "  Render başlat", ImVec2(bw, 34))) {
+            startFinalRender();
+        }
     } else {
         ImGui::Dummy(ImVec2(bw, 34));
         ImGui::SameLine(0, 8);
         ImGui::PushStyleColor(ImGuiCol_Button, pal.danger);
-        if (ImGui::Button(ICON_CIRCLE_STOP "  Durdur ve kaydet", ImVec2(bw, 34))) cancelFinalRender();
+        if (ImGui::Button(ICON_CIRCLE_STOP "  Durdur ve kaydet", ImVec2(bw, 34))) {
+            if (lookBatchActive()) cancelLookBatch();
+            else cancelFinalRender();
+        }
         ImGui::PopStyleColor();
-        ui::Tooltip("Şu ana kadarki örneklerle bitirir ve kaydeder");
+        ui::Tooltip(lookBatchActive() ? "Şu anki varyasyonu o ana kadarki örneklerle kaydeder, kalanları render etmez"
+                                      : "Şu ana kadarki örneklerle bitirir ve kaydeder");
     }
     ImGui::EndGroup();
     ImGui::End();
