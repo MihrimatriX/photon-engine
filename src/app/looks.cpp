@@ -1,0 +1,274 @@
+// looks.cpp — Varyasyonlar (renk seçenekleri, model setleri) ve toplu render. Bkz. scene/look.h.
+//
+// Varyasyon, sahnenin kaydedilmiş bir hâlidir (renk seçeneği, model seti); Özellikler → Varyasyonlar
+// sekmesinden kaydedilir, tıklanınca uygulanır (geri alınabilir). Toplu render her varyasyonu sırayla
+// ayrı dosyaya yazar: varyasyon yalnız render sahnesi kurulurken (startFinalRender'ın ilk adımı, UI
+// thread'inde) geçici olarak uygulanır ve hemen birebir geri alınır; kullanıcının sahnesi render
+// boyunca değişmez.
+#include "app/application.h"
+#include "ui/icons.h"
+#include "ui/theme.h"
+#include "ui/widgets.h"
+
+#include <imgui.h>
+#include <imgui_stdlib.h>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace photon {
+
+namespace {
+
+/// "Varyasyon N": kullanılmayan ilk numara.
+std::string nextLookName(const std::vector<Look>& looks) {
+    for (size_t n = looks.size() + 1;; ++n) {
+        const std::string name = "Varyasyon " + std::to_string(n);
+        if (std::none_of(looks.begin(), looks.end(), [&](const Look& l) { return l.name == name; })) return name;
+    }
+}
+
+std::string partsSummary(const Look& l) {
+    std::string s;
+    auto add = [&](Look::Part p, const char* text) {
+        if (!l.has(p)) return;
+        s += s.empty() ? "" : ", ";
+        s += text;
+    };
+    add(Look::Materials, "malzemeler");
+    add(Look::Visibility, "görünürlük");
+    add(Look::Camera, "kamera");
+    add(Look::Environment, "ortam ve ışıklar");
+    return s.empty() ? "boş" : s;
+}
+
+} // namespace
+
+std::string lookBatchSummary(const AppState::LookBatch& b) {
+    if (b.done == b.total) return std::to_string(b.total) + " varyasyon render edildi";
+    return "Toplu render durdu: " + std::to_string(b.done) + " / " + std::to_string(b.total) + " varyasyon render edildi";
+}
+
+void Application::resetLooks(std::vector<Look> looks) {
+    m_s.looks = std::move(looks);
+    m_s.lookRenderPick.assign(m_s.looks.size(), 1);
+    m_s.activeLook = -1;
+    // Sıradaki dizinler önceki belgenin varyasyonlarını gösterir: kalanlar render edilmez,
+    // sürmekte olan (yalıtılmış sahnesi kurulmuş) iş biter.
+    m_s.lookBatch.queue.clear();
+    m_s.lookBatch.paths.clear();
+}
+
+void Application::addLook() {
+    Look look = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, nextLookName(m_s.looks),
+                            Look::Materials | Look::Visibility);
+    look.camera = cameraJson(m_s.camera);
+    m_s.looks.push_back(std::move(look));
+    m_s.lookRenderPick.resize(m_s.looks.size(), 1);
+    m_s.activeLook = static_cast<int>(m_s.looks.size()) - 1;
+    m_s.documentDirty = true;
+    setStatus("Varyasyon kaydedildi: " + m_s.looks.back().name + ". Sahneyi değiştirip yenisini kaydedin");
+}
+
+void Application::updateLook(int index) {
+    if (index < 0 || index >= static_cast<int>(m_s.looks.size())) return;
+    Look& old = m_s.looks[static_cast<size_t>(index)];
+    Look look = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, old.name, old.parts);
+    look.camera = cameraJson(m_s.camera);
+    old = std::move(look);
+    m_s.activeLook = index;
+    m_s.documentDirty = true;
+    setStatus("Varyasyon güncellendi: " + old.name);
+}
+
+void Application::deleteLook(int index) {
+    if (index < 0 || index >= static_cast<int>(m_s.looks.size())) return;
+    m_s.looks.erase(m_s.looks.begin() + index);
+    if (index < static_cast<int>(m_s.lookRenderPick.size()))
+        m_s.lookRenderPick.erase(m_s.lookRenderPick.begin() + index);
+    if (m_s.activeLook == index) m_s.activeLook = -1;
+    else if (m_s.activeLook > index) --m_s.activeLook;
+    m_s.documentDirty = true;
+}
+
+void Application::applyLookAt(int index) {
+    if (index < 0 || index >= static_cast<int>(m_s.looks.size())) return;
+    const Look& look = m_s.looks[static_cast<size_t>(index)];
+    pushUndo();
+    const LookApplyResult r = applyLook(look, *m_s.graph.root(), m_s.lights, m_s.environment);
+    if (look.has(Look::Camera)) readCamera(look.camera, m_s.camera);
+    m_s.activeLook = index;
+    markDocumentChanged();
+    std::string msg = "Varyasyon: " + look.name;
+    if (r.missing > 0) msg += " (" + std::to_string(r.missing) + " parça artık sahnede yok, atlandı)";
+    setStatus(msg);
+}
+
+void Application::startLookBatch(const std::vector<int>& indices) {
+    if (m_s.finalJob.active || lookBatchActive()) return;
+    AppState::LookBatch& b = m_s.lookBatch;
+    b = AppState::LookBatch{};
+    std::vector<std::string> names;
+    for (int i : indices) {
+        if (i < 0 || i >= static_cast<int>(m_s.looks.size())) continue;
+        b.queue.push_back(i);
+        names.push_back(m_s.looks[static_cast<size_t>(i)].name);
+    }
+    if (b.queue.empty()) return;
+    // Tüm dosyalar aynı adın türevleri: render_<tarih-saat>_Kırmızı.png, ..._Mavi.png.
+    const std::string base = m_s.output.path.empty() ? defaultRenderPath(m_s.output.format) : m_s.output.path;
+    b.paths = lookOutputPaths(base, names);
+    b.total = static_cast<int>(b.queue.size());
+    b.running = true;
+    tickLookBatch();
+}
+
+void Application::cancelLookBatch() {
+    AppState::LookBatch& b = m_s.lookBatch;
+    b.queue.clear();
+    b.paths.clear();
+    if (m_s.finalJob.active) cancelFinalRender();
+}
+
+void Application::tickLookBatch() {
+    AppState::LookBatch& b = m_s.lookBatch;
+    if (!b.running || m_s.finalJob.active) return;
+    if (!b.current.empty()) {
+        // Önceki varyasyon bitti. Hata olduysa sıradakiler de aynı hatayı verir: dur.
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> lk(m_s.finalJob.mutex);
+            ok = m_s.finalJob.succeeded;
+        }
+        b.current.clear();
+        if (ok) {
+            ++b.done;
+        } else {
+            b.queue.clear();
+            b.paths.clear();
+        }
+    }
+    if (b.queue.empty()) {
+        b.running = false; // sayaçlar pencerede özet için kalır
+        if (b.started > 0) setStatus(lookBatchSummary(b), b.done < b.total);
+        return;
+    }
+    const int index = b.queue.front();
+    const std::string path = b.paths.front();
+    b.queue.erase(b.queue.begin());
+    b.paths.erase(b.paths.begin());
+    if (index < 0 || index >= static_cast<int>(m_s.looks.size())) return; // bu arada silindi; sonraki karede devam
+    const Look& look = m_s.looks[static_cast<size_t>(index)];
+    ++b.started;
+    b.lastOutput = path;
+    b.current = look.name;
+
+    // Geçici uygula → render sahnesini kur (malzemeler kopyalanır) → birebir geri al.
+    const Look saved = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, {}, look.parts, false);
+    const OrbitCamera savedCamera = m_s.camera;
+    const std::string savedPath = m_s.output.path;
+    applyLook(look, *m_s.graph.root(), m_s.lights, m_s.environment, false);
+    if (look.has(Look::Camera)) readCamera(look.camera, m_s.camera);
+    m_s.output.path = path;
+    startFinalRender();
+    m_s.output.path = savedPath;
+    m_s.camera = savedCamera;
+    applyLook(saved, *m_s.graph.root(), m_s.lights, m_s.environment, false);
+}
+
+void Application::drawLooksPanel() {
+    const ui::Palette& pal = ui::palette();
+    const float w = ImGui::GetContentRegionAvail().x;
+    if (ui::PrimaryButton(ICON_PLUS "  Şu anki sahneyi kaydet", ImVec2(w, 30))) addLook();
+    ui::Tooltip("Parça malzemelerini ve görünürlüğünü yeni bir varyasyon olarak kaydeder");
+    if (m_s.looks.empty()) {
+        ImGui::Spacing();
+        ui::Hint("Ürünün renk seçeneklerini ya da parça setlerini (ör. kapaklı / kapaksız) varyasyon olarak "
+                 "kaydedin: malzemeleri veya görünürlüğü değiştirip yenisini kaydedin. Tıklayınca o varyasyona "
+                 "geçilir; Render penceresinden hepsi sırayla ayrı dosyalara render edilir.");
+        return;
+    }
+    ImGui::Spacing();
+
+    // Satır: ad ve içerik özeti iki satırda; sağda güncelle / sil. Tık uygular, sağ tık düzenler.
+    const float lineH = ImGui::GetTextLineHeight();
+    const float rowH = lineH * 2.0f + 10.0f;
+    const float bs = ImGui::GetFrameHeight();
+    const float textIndent = ImGui::CalcTextSize(ICON_SWATCH_BOOK "  ").x;
+    int remove = -1;
+    for (int i = 0; i < static_cast<int>(m_s.looks.size()); ++i) {
+        Look& look = m_s.looks[static_cast<size_t>(i)];
+        ImGui::PushID(i);
+        const bool active = m_s.activeLook == i;
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        if (ImGui::Selectable("##look", active, ImGuiSelectableFlags_AllowOverlap, ImVec2(w, rowH))) applyLookAt(i);
+        if (ImGui::IsItemHovered()) ui::Tooltip("Uygula (geri alınabilir). Sağ tık: ad ve içerik");
+        if (ImGui::BeginPopupContextItem("lookctx")) {
+            ImGui::SetNextItemWidth(220.0f);
+            if (ImGui::InputText("##lookname", &look.name)) m_s.documentDirty = true;
+            ImGui::Separator();
+            if (ImGui::MenuItem(ICON_CHECK "  Uygula")) applyLookAt(i);
+            if (ImGui::MenuItem(ICON_REFRESH_CW "  Şu anki sahneyle güncelle")) updateLook(i);
+            ImGui::Separator();
+            ImGui::TextColored(pal.textDim, "İçerik");
+            auto part = [&](Look::Part p, const char* text) {
+                bool on = look.has(p);
+                if (ImGui::MenuItem(text, nullptr, &on)) {
+                    // Yeni eklenen kısım şu anki sahneden alınır (kaydedildiği anın verisi yoksa).
+                    look.parts = static_cast<uint8_t>(on ? look.parts | p : look.parts & ~p);
+                    if (on) {
+                        const Look now = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, {}, p);
+                        if (p == Look::Materials) look.materials = now.materials;
+                        if (p == Look::Visibility) look.visibility = now.visibility;
+                        if (p == Look::Environment) {
+                            look.environment = now.environment;
+                            look.lights = now.lights;
+                        }
+                        if (p == Look::Camera) look.camera = cameraJson(m_s.camera);
+                    }
+                    m_s.documentDirty = true;
+                }
+            };
+            part(Look::Materials, ICON_PALETTE "  Malzemeler");
+            part(Look::Visibility, ICON_EYE "  Parça görünürlüğü");
+            part(Look::Camera, ICON_CAMERA "  Kamera");
+            part(Look::Environment, ICON_GLOBE "  Ortam ve ışıklar");
+            ImGui::Separator();
+            if (ImGui::MenuItem(ICON_TRASH_2 "  Sil")) remove = i;
+            ImGui::EndPopup();
+        }
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float textRight = p0.x + w - 2.0f * bs - 10.0f;
+        dl->PushClipRect(p0, ImVec2(textRight, p0.y + rowH), true);
+        const std::string title = std::string(ICON_SWATCH_BOOK "  ") + look.name;
+        dl->AddText(ImVec2(p0.x + 6.0f, p0.y + 4.0f), ImGui::GetColorU32(active ? pal.accent : pal.text), title.c_str());
+        dl->AddText(ImVec2(p0.x + 6.0f + textIndent, p0.y + 6.0f + lineH), ImGui::GetColorU32(pal.textDim),
+                    partsSummary(look).c_str());
+        dl->PopClipRect();
+
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + w - 2.0f * bs - 4.0f, p0.y + (rowH - bs) * 0.5f));
+        if (ui::IconButton(ICON_REFRESH_CW, "Şu anki sahneyle güncelle")) updateLook(i);
+        ImGui::SameLine(0, 4);
+        if (ui::IconButton(ICON_TRASH_2, "Sil")) remove = i;
+        ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + rowH + 2.0f));
+        ImGui::Dummy(ImVec2(w, 0.0f));
+        ImGui::PopID();
+    }
+    if (remove >= 0) deleteLook(remove);
+
+    ImGui::Spacing();
+    if (lookBatchActive()) {
+        const AppState::LookBatch& b = m_s.lookBatch;
+        ImGui::TextColored(pal.textDim, "Toplu render: %d / %d  %s", b.started, b.total, b.current.c_str());
+        if (ui::GhostButton(ICON_CIRCLE_STOP "  Durdur", ImVec2(w, 0))) cancelLookBatch();
+    } else if (ui::GhostButton(ICON_CLAPPERBOARD "  Hepsini render et…", ImVec2(w, 0))) {
+        m_s.renderLooks = true;
+        m_s.showRenderDialog = true;
+    }
+    ImGui::Spacing();
+    ui::Hint("Varyasyon kaydederken malzemeler kopyalanır: sahnede sonradan yapılan düzenleme kayıtlı "
+             "varyasyonu değiştirmez. Silinen parçalar uygulanırken atlanır.");
+}
+
+} // namespace photon

@@ -70,6 +70,7 @@
 #define ICON_GEM                     "\xEE\x89\x82" // U+E242
 #define ICON_PAINTBRUSH              "\xEE\x8B\xA7" // U+E2E7
 #define ICON_BLEND                   "\xEE\x96\x9C" // U+E59C
+#define ICON_SWATCH_BOOK             "\xEE\x96\x9F" // U+E59F
 #define ICON_CONTRAST                "\xEE\x82\x9D" // U+E09D
 #define ICON_SUN_MEDIUM              "\xEE\x8A\xB1" // U+E2B1
 #define ICON_LAMP_DESK               "\xEE\x8B\x9A" // U+E2DA

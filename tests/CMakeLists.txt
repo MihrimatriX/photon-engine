@@ -57,6 +57,7 @@ add_executable(photon_tests
     test_gltf_import.cpp
     test_crash_report.cpp
     test_volumes.cpp
+    test_looks.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 

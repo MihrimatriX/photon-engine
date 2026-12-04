@@ -293,6 +293,7 @@ void Application::newScene() {
     m_s.undo.clear();
     m_s.projectPath.clear();
     m_s.savedCameras.clear();
+    resetLooks({});
     m_s.cameraTracks.clear();
     m_s.activeTrack = -1;
     m_s.animTime = 0.0f;
@@ -1148,8 +1149,6 @@ void Application::applyTwoPointPerspective() {
 
 // ── Proje ────────────────────────────────────────────────────────────────
 
-namespace {
-
 json cameraJson(const OrbitCamera& c) {
     return {{"target", {c.target[0], c.target[1], c.target[2]}}, {"radius", c.radius}, {"theta", c.theta},
             {"phi", c.phi}, {"fov", c.fov}, {"focalLengthMm", c.focalLengthMm}, {"orthographic", c.orthographic},
@@ -1177,8 +1176,6 @@ void readCamera(const json& j, OrbitCamera& c) {
     c.shiftY = std::clamp(j.value("shiftY", 0.0f), -2.0f, 2.0f);
 }
 
-} // namespace
-
 ProjectData Application::currentProjectData() const {
     ProjectData d;
     d.camera = cameraJson(m_s.camera);
@@ -1198,6 +1195,7 @@ ProjectData Application::currentProjectData() const {
     d.environment = m_s.environment;
     d.lights = m_s.lights;
     d.cameraTracks = m_s.cameraTracks;
+    d.looks = m_s.looks;
     return d;
 }
 
@@ -1305,6 +1303,7 @@ bool Application::openProject(const std::string& path, bool recovery) {
     m_s.lights = d.lights;
     m_s.environment = d.environment;
     m_s.cameraTracks = d.cameraTracks;
+    resetLooks(d.looks);
     m_s.activeTrack = m_s.cameraTracks.empty() ? -1 : 0;
     m_s.animTime = 0.0f;
     m_s.animPlaying = false;

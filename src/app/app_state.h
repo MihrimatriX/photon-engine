@@ -12,6 +12,7 @@
 #include "scene/scene_graph.h"
 #include "scene/material_library.h"
 #include "scene/document.h"
+#include "scene/look.h"
 #include "scene/camera_animation.h"
 #include "scene/model_import.h"
 #include "scene/undo_stack.h"
@@ -106,6 +107,23 @@ struct AppState {
         OrbitCamera cam;
     };
     std::vector<SavedCamera> savedCameras;
+
+    // ── Varyasyonlar (renk seçenekleri, model setleri; projeyle saklanır, look.h) ──
+    std::vector<Look> looks;
+    int activeLook = -1;                   ///< son uygulanan ya da kaydedilen varyasyon (vurgu)
+    bool renderLooks = false;              ///< render penceresi: seçili varyasyonları sırayla render et
+    std::vector<uint8_t> lookRenderPick;   ///< render penceresinde seçili varyasyonlar (looks ile aynı sıra)
+    /// Toplu render sırası: her iş bitince sıradaki varyasyon uygulanıp render başlatılır.
+    struct LookBatch {
+        bool running = false;
+        std::vector<int> queue;            ///< render bekleyen varyasyonlar
+        std::vector<std::string> paths;    ///< çıktı dosyaları (queue ile aynı sıra)
+        int total = 0;                     ///< sıraya alınan
+        int started = 0;                   ///< render'ı başlatılan
+        int done = 0;                      ///< dosyası yazılan
+        std::string current;               ///< şu an render edilen varyasyon
+        std::string lastOutput;            ///< son başlatılan dosya: pencerede özet yalnız bu iş içinse
+    } lookBatch;
 
     // ── Kamera animasyonu (zaman çizelgesi) ──
     std::vector<CameraTrack> cameraTracks; ///< projeyle ve paketle kaydedilir

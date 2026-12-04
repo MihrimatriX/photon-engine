@@ -39,6 +39,14 @@ struct LaunchOptions {
 
 struct ProjectData;
 
+/// Kameranın proje JSON'u (scene_ops.cpp): projede, kayıtlı kameralarda ve varyasyonlarda ortak.
+nlohmann::json cameraJson(const OrbitCamera& c);
+void readCamera(const nlohmann::json& j, OrbitCamera& c);
+/// Toplu render özeti: "3 varyasyon render edildi" ya da "Toplu render durdu: 1 / 3 ..." (looks.cpp).
+std::string lookBatchSummary(const AppState::LookBatch& b);
+/// Son render'ın varsayılan dosyası: Resimler/PhotonEngine/render_<tarih-saat>.<uzantı> (final_render.cpp).
+std::string defaultRenderPath(int format);
+
 class Application {
 public:
     explicit Application(LaunchOptions options = {});
@@ -217,6 +225,25 @@ public:
         m_s.viewport.edit(std::forward<F>(fn), true, SceneUpdateKind::Materials);
         m_s.documentDirty = true;
     }
+
+    // ── looks.cpp: varyasyonlar ──
+    /// Yeni / açılan belgenin varyasyonları (seçimler sıfırlanır, sıradaki toplu render bırakılır).
+    void resetLooks(std::vector<Look> looks);
+    /// Sahnenin şu anki halini yeni varyasyon olarak kaydeder (malzemeler ve görünürlük).
+    void addLook();
+    /// Varyasyonu uygular (geri alınabilir); kamera içeriyorsa kamerayı da.
+    void applyLookAt(int index);
+    /// Varyasyonu sahnenin şu anki haliyle günceller (adı ve içerdiği kısımlar kalır).
+    void updateLook(int index);
+    void deleteLook(int index);
+    /// Seçili varyasyonları sırayla render eder (her biri ayrı dosya: <ad>_<varyasyon>.png).
+    void startLookBatch(const std::vector<int>& indices);
+    /// Ana döngüden: önceki render bitince sıradakini başlatır.
+    void tickLookBatch();
+    void cancelLookBatch();
+    /// Toplu render sürüyor mu (sırada varyasyon var ya da sonuncusu render ediliyor).
+    bool lookBatchActive() const { return m_s.lookBatch.running; }
+    void drawLooksPanel(); ///< Özellikler → Varyasyonlar sekmesi
 
     // ── final_render.cpp ──
     void startFinalRender();

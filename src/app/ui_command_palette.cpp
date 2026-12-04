@@ -193,6 +193,19 @@ void Application::drawCommandPalette() {
             m_s.environment.groundEnabled = !m_s.environment.groundEnabled;
             markDocumentChanged();
         });
+    add("Varyasyon", ICON_SWATCH_BOOK, "Varyasyon Kaydet (renk seçeneği, model seti)", "look variant colorway studio model set kaydet",
+        "", [this] {
+            addLook();
+            m_s.rightTab = 6;
+        });
+    for (int i = 0; i < static_cast<int>(m_s.looks.size()); ++i)
+        add("Varyasyon", ICON_SWATCH_BOOK, "Varyasyon Uygula: " + m_s.looks[static_cast<size_t>(i)].name,
+            "look variant colorway studio uygula", "", [this, i] { applyLookAt(i); });
+    if (!m_s.looks.empty())
+        add("Render", ICON_FILM, "Tüm Varyasyonları Render Et", "batch render looks variants queue toplu", "", [this] {
+            m_s.renderLooks = true;
+            m_s.showRenderDialog = true;
+        });
     add("Render", ICON_REFRESH_CW, "Viewport Önizlemesini Yeniden Başlat", "restart preview", "F5",
         [this] { m_s.viewport.restart(false); });
 

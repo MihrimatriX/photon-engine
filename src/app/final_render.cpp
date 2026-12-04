@@ -29,8 +29,6 @@ namespace photon {
 
 namespace fs = std::filesystem;
 
-namespace {
-
 // Varsayılan çıktı klasörü: Resimler/PhotonEngine.
 std::string defaultRenderPath(int format) {
     fs::path base;
@@ -54,6 +52,8 @@ std::string defaultRenderPath(int format) {
     std::strftime(name, sizeof(name), "render_%Y%m%d_%H%M%S.", &tm);
     return pathToUtf8(base / (std::string(name) + ext));
 }
+
+namespace {
 
 bool saveByFormat(const Image& img, const Image* alpha, const std::string& path, int format,
                   ToneMapOperator tmo, float ev, bool transparent) {

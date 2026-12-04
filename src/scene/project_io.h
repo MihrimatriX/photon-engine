@@ -2,13 +2,14 @@
 //
 // Proje, sahnenin tam halini saklar: düğüm ağacı (dönüşüm, görünürlük, malzeme),
 // içe aktarılan modellerin kaynak yolları, yerinde oluşturulmuş geometri, ışıklar,
-// ortam ve uygulamanın kendi kamera/render ayarları (opak JSON olarak).
+// ortam, varyasyonlar ve uygulamanın kendi kamera/render ayarları (opak JSON olarak).
 // Yollar mümkünse proje dosyasına göre göreli yazılır; böylece klasör taşınabilir.
 #pragma once
 
 #include "scene/scene_graph.h"
 #include "scene/document.h"
 #include "scene/camera_animation.h"
+#include "scene/look.h"
 #include "core/color/color_management.h"
 #include <nlohmann/json.hpp>
 #include <functional>
@@ -23,6 +24,7 @@ struct ProjectData {
     EnvironmentDesc environment;
     std::vector<LightDesc> lights;
     std::vector<CameraTrack> cameraTracks; ///< Kamera animasyonları (anahtar kareler)
+    std::vector<Look> looks;               ///< Varyasyonlar (renk seçenekleri, model setleri; look.h)
 };
 
 /// Paketleme (package.cpp) için yazım kancaları. mapAsset: doku/HDRI/IES yolunu paket içi ada
