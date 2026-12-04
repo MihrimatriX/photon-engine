@@ -73,6 +73,8 @@ std::unique_ptr<SceneNode> cloneNodeRec(const SceneNode& src, bool cloneMaterial
     n->legacyFlatImport = src.legacyFlatImport;
     n->cadQuality = src.cadQuality;
     n->sourceMaterial = src.sourceMaterial;
+    n->explode = src.explode;
+    n->explodeOffset = src.explodeOffset;
     if (src.material) {
         if (!cloneMaterials) {
             n->material = src.material;

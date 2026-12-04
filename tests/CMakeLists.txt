@@ -60,6 +60,7 @@ add_executable(photon_tests
     test_looks.cpp
     test_labels.cpp
     test_material_templates.cpp
+    test_explode.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 

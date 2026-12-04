@@ -211,6 +211,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
 - **Etiketler** (logo, ürün etiketi, çıkartma): saydam PNG parçanın yüzeyine düzlemsel izdüşümle yapışır ve parçayla birlikte hareket eder. Her malzemenin üstüne konabilir (cam şişe, krom, boya); etiketin kendi pürüzlülüğü ve metaliği vardır (kâğıt, parlak baskı, metal folyo). Yumuşak alfa kenarları ve yarı saydam etiketler yansız karışır, üst üste etiketlerde son eklenen üsttedir. Malzemeyle kaydedilir, varyasyonlara girer, malzeme değiştirilince parçada kalır. Şimdilik CPU'da render edilir.
 - **Malzeme şablonları** (CAD montajları için): yüzlerce parçayı adlarına, üst grup adlarına ve kaynak dosyadaki malzeme adına göre tek adımda gerçek malzemelere çevirir ("Vida M3" → paslanmaz çelik, "Ön Cam" → cam, "Conta" → kauçuk). Türkçe ve İngilizce adları tanır ("CIVATA" = "cıvata" = "civata", "Camlar", "vidaları"), bütün kelime eşleştirir ("cam" "Camera"yı yakalamaz). Rengi koru seçeneği CAD renklerini saklar; aynı kurala düşen parçalar tek malzemeyi paylaşır. Hazır şablon 23 kural içerir; kendi şablonunuzu canlı eşleşme önizlemesiyle düzenleyebilir, içe aktarırken otomatik uygulatabilirsiniz.
+- **Patlatılmış görünüm** (montaj açılımı): montajın parçaları bir kaydırıcıyla merkezden ya da X / Y / Z ekseni boyunca ayrılır, render anında güncellenir. Alt montajlar birlikte, tüm parçalar ayrı ya da kademeli (alt montajlar kendi içinde de açılır); gövde yerinde kalır, montajın tabanı zeminde kalır. Ayarlar ve açıklık projeyle kaydedilir, geri alınabilir, birleştirmek parçaları birebir eski yerine koyar; patlatılmış parçayı elle taşımak da korunur. Açılış / kapanış animasyonu kare dizisi olarak render edilir (isteğe bağlı kamera animasyonuyla birlikte).
 
 ---
 
@@ -358,6 +359,9 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    hazır şablonu seçip **Uygula**'ya basın; tablo hangi kuralın kaç parçayı yakaladığını, eşleşmeyenleri gösterir.
    **Çoğalt** ile kendi kurallarınızı yazın (örn. `#FF0000` → kırmızı boya, `Conta` → silikon). İçe aktarma
    penceresinde **Malzeme şablonu** seçilirse model her açıldığında otomatik uygulanır.
+9. Montajı açmak için: montajı (ya da bir parçasını) seçip **Özellikler → Nesne → Patlatılmış görünüm**'de
+   **Açıklık**'ı sürükleyin (ya da sahne ağacında sağ tık → **Patlatılmış görünüm…**). Yön, hangi parçaların
+   hareket edeceği ve uzaklık aynı yerde; **Animasyonu render et** açılışı kare dizisi olarak yazar.
 
 Tüm kısayollar: **F1**.
 

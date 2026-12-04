@@ -328,6 +328,19 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     }
     if (!packaging && n.sourceIndex >= 0) j["sourceIndex"] = n.sourceIndex;
     if (!n.sourceMaterial.empty()) j["srcMaterial"] = n.sourceMaterial; // şablonlar için (paketlemede kaynak yok)
+    // Patlatılmış görünüm: "xf" ötelemeyi içerir; öteleme ayrıca yazılır ki birleşik konum geri alınabilsin.
+    if (n.explodeOffset.x != 0.0f || n.explodeOffset.y != 0.0f || n.explodeOffset.z != 0.0f)
+        j["explodeOffset"] = vec3(n.explodeOffset);
+    if (const ExplodeSettings& e = n.explode; e.amount > 0.0f) {
+        static const char* kDir[] = {"radial", "x", "y", "z"};
+        static const char* kLevel[] = {"children", "parts", "tree"};
+        j["explode"] = {{"amount", e.amount},
+                        {"spread", e.spread},
+                        {"direction", kDir[static_cast<int>(e.direction)]},
+                        {"level", kLevel[static_cast<int>(e.level)]},
+                        {"anchorLargest", e.anchorLargest},
+                        {"keepGround", e.keepGround}};
+    }
     if (n.type == SceneNodeType::Sphere) j["radius"] = n.sphereRadius;
     if (n.type == SceneNodeType::Volume) {
         // .vdb yolu proje klasörüne göreli (paketlemede dosya pakete alınır).
@@ -373,6 +386,24 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
     }
     n.localTransform = readTransform(j);
     n.sourceMaterial = j.value("srcMaterial", n.sourceMaterial);
+    n.explodeOffset = readVec3(j, "explodeOffset", Vec3f(0.0f));
+    n.explode = ExplodeSettings{};
+    if (auto ej = j.find("explode"); ej != j.end() && ej->is_object()) {
+        ExplodeSettings& e = n.explode;
+        e.amount = std::clamp(ej->value("amount", 0.0f), 0.0f, 1.0f);
+        e.spread = std::clamp(ej->value("spread", e.spread), 0.0f, 10.0f);
+        const std::string dir = ej->value("direction", std::string("radial"));
+        e.direction = dir == "x"   ? ExplodeSettings::Direction::AxisX
+                      : dir == "y" ? ExplodeSettings::Direction::AxisY
+                      : dir == "z" ? ExplodeSettings::Direction::AxisZ
+                                   : ExplodeSettings::Direction::Radial;
+        const std::string level = ej->value("level", std::string("children"));
+        e.level = level == "parts"  ? ExplodeSettings::Level::Parts
+                  : level == "tree" ? ExplodeSettings::Level::Hierarchical
+                                    : ExplodeSettings::Level::Children;
+        e.anchorLargest = ej->value("anchorLargest", e.anchorLargest);
+        e.keepGround = ej->value("keepGround", e.keepGround);
+    }
     n.transformTrack = TransformTrack{};
     if (auto tk = j.find("transformKeys"); tk != j.end() && tk->is_array()) {
         n.transformTrack.smooth = j.value("transformSmooth", true);

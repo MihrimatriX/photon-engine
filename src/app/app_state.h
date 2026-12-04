@@ -201,6 +201,17 @@ struct AppState {
         };
         std::vector<Row> preview;
     } templatesUi;
+    /// Patlatılmış görünüm bölümü (ayarların kendisi montaj düğümünde: SceneNode::explode).
+    struct ExplodeUi {
+        bool focus = false;     ///< bir sonraki karede bölümü aç (menü, komut paleti)
+        int motion = 0;         ///< animasyon: 0 aç, 1 kapat, 2 aç ve kapat
+        float seconds = 3.0f;
+        float fps = 30.0f;
+        bool withCamera = false; ///< zaman çizelgesindeki kamera izi de oynar
+        uint64_t lastUid = 0;   ///< son uygulanan montaj (bilgi satırı)
+        int lastUnits = 0;
+        int lastMoved = 0;
+    } explodeUi;
     bool liveLinkEnabled = true; ///< 3ds Max / Maya / Blender'dan gönderme (yalnız bu bilgisayardan)
     std::vector<std::string> importQueue;  ///< pencerede onay bekleyen dosyalar
     bool importHasPoint = false;           ///< viewport'a bırakıldı: model bu noktaya konur

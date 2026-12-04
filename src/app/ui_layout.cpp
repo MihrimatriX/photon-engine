@@ -159,6 +159,7 @@ void Application::drawMenuBar() {
         if (ImGui::MenuItem(ICON_EYE "  Hepsini göster", "Alt+H")) showAllNodes();
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_WAND_SPARKLES "  Malzeme şablonları…")) openMaterialTemplates(hasNode ? m_s.selUid : 0);
+        if (ImGui::MenuItem(ICON_EXPAND "  Patlatılmış görünüm…")) openExplode(hasNode ? m_s.selUid : 0);
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_COMMAND "  Komut paleti…", "Ctrl+K")) m_s.showCommandPalette = true;
         ImGui::EndMenu();

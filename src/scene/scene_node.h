@@ -21,6 +21,18 @@ namespace photon {
 
 enum class SceneNodeType { Group, Mesh, Sphere, Light, Volume };
 
+/// Patlatılmış görünüm ayarları (montaj grubunda; bkz. scene/explode.h). amount 0 = birleşik.
+struct ExplodeSettings {
+    enum class Direction : uint8_t { Radial, AxisX, AxisY, AxisZ };
+    enum class Level : uint8_t { Children, Parts, Hierarchical };
+    float amount = 0.0f;  ///< 0 = birleşik, 1 = tam patlatılmış
+    float spread = 1.0f;  ///< tam patlatmada parçanın merkeze uzaklığına eklenen kat (1 = iki katı)
+    Direction direction = Direction::Radial;
+    Level level = Level::Children;
+    bool anchorLargest = true; ///< en büyük parça (gövde) yerinde kalır, patlatma onun merkezinden
+    bool keepGround = true;    ///< montajın en alt noktası aynı yükseklikte kalır (zemin ve kadraj oynamaz)
+};
+
 /// Uygulama ömrü boyunca artan kimlik sayacı (0 = geçersiz).
 inline uint64_t allocateNodeUid() {
     static std::atomic<uint64_t> next{1};
@@ -48,6 +60,8 @@ struct SceneNode {
     bool legacyFlatImport = false;           ///< glTF eski düz biçimde açıldı (eski proje; bkz. ModelImportOptions)
     int cadQuality = -1;                     ///< STEP/IGES üçgenleme kalitesi (CadQuality); -1 = CAD değil
     std::string sourceMaterial;              ///< Kaynak dosyadaki malzeme adı (malzeme şablonları eşler)
+    ExplodeSettings explode;                 ///< Grup: patlatılmış görünüm (amount > 0 ise bu düğüm patlatma köküdür)
+    Vec3f explodeOffset{0.0f, 0.0f, 0.0f};   ///< localTransform'a eklenmiş patlatma ötelemesi (ebeveyn uzayında)
 
     SceneNode* parent = nullptr;
 
