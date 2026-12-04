@@ -123,6 +123,13 @@ if(PHOTON_OCCT_FOUND)
         set_source_files_properties(test_cad_import.cpp PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4267;/wd4100;/wd4127;/wd4458")
     endif()
 endif()
+if(TARGET photon_rhino)
+    # Rhino testleri: .3dm dosyalarını yazan yardımcı ayrı hedefte (openNURBS tanımları ona kapalı),
+    # openNURBS deposundaki gerçek Rhino 7/8 örnekleri de okunur.
+    target_sources(photon_tests PRIVATE test_rhino_import.cpp)
+    target_link_libraries(photon_tests PRIVATE photon_rhino photon_rhino_testkit)
+    target_compile_definitions(photon_tests PRIVATE PHOTON_TEST_RHINO_EXAMPLES="${opennurbs_SOURCE_DIR}/example_files")
+endif()
 target_compile_definitions(photon_tests PRIVATE PHOTON_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
                                                PHOTON_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
 

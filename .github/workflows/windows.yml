@@ -191,12 +191,17 @@ jobs:
           $step = Join-Path ([IO.Path]::GetTempPath()) 'photon_cad_test\montaj.step'
           ./photon_render.exe $step --res 160x90 --spp 2 --out "$env:RUNNER_TEMP\duman_step.png"
           if ($LASTEXITCODE -ne 0) { throw "photon_render (STEP) çıkış kodu $LASTEXITCODE" }
+          # Rhino .3dm (openNURBS statik; NURBS'ler Open CASCADE ile yeniden üçgenlenir): gerçek Rhino 7 dosyası.
+          $rhino = "$env:GITHUB_WORKSPACE/build/fetch-release/_deps/opennurbs-src/example_files/V7/v7_rhino_logo_nurbs.3dm"
+          ./photon_render.exe $rhino --res 160x90 --spp 2 --out "$env:RUNNER_TEMP\duman_3dm.png"
+          if ($LASTEXITCODE -ne 0) { throw "photon_render (3DM) çıkış kodu $LASTEXITCODE" }
           Pop-Location
           if ((Get-Item "$env:RUNNER_TEMP\duman.png").Length -lt 1000) { throw 'duman.png boş' }
           if ((Get-Item "$env:RUNNER_TEMP\duman_usd.png").Length -lt 1000) { throw 'duman_usd.png boş' }
           if ((Get-Item "$env:RUNNER_TEMP\duman_hydra.png").Length -lt 1000) { throw 'duman_hydra.png boş' }
           if ((Get-Item "$env:RUNNER_TEMP\duman_aces2.png").Length -lt 500) { throw 'duman_aces2.png boş' }
           if ((Get-Item "$env:RUNNER_TEMP\duman_step.png").Length -lt 500) { throw 'duman_step.png boş' }
+          if ((Get-Item "$env:RUNNER_TEMP\duman_3dm.png").Length -lt 500) { throw 'duman_3dm.png boş' }
 
       - name: SHA-256
         shell: pwsh

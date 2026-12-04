@@ -135,6 +135,9 @@ if (Test-Path (Join-Path $build '_deps\alembic-src')) {
     Copy-License 'alembic' @() @('alembic-src')
     Copy-License 'imath' @() @('imath-src')
 }
+# Rhino .3dm (openNURBS, statik): LICENSE gömülü zlib'in lisansını da içerir; Windows'ta FreeType ve
+# uuid derlenmez.
+if (Test-Path (Join-Path $build '_deps\opennurbs-src')) { Copy-License 'opennurbs' @() @('opennurbs-src') }
 # glTF sıkıştırması ve WebP dokular.
 Copy-License 'meshoptimizer' @() @('meshoptimizer-src')
 if (Test-Path (Join-Path $build '_deps\draco-src')) { Copy-License 'draco' @() @('draco-src') }

@@ -7,6 +7,7 @@
 #include "io/fbx_loader.h"
 #include "io/gltf_loader.h"
 #include "io/obj_loader.h"
+#include "io/rhino_loader.h"
 #include "io/usd_loader.h"
 #include "materials/disney.h"
 #include "core/math/constants.h"
@@ -45,6 +46,14 @@ bool usdAvailable() {
 
 bool cadAvailable() {
 #ifdef PHOTON_HAS_OCCT
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool rhinoAvailable() {
+#ifdef PHOTON_HAS_OPENNURBS
     return true;
 #else
     return false;
@@ -129,6 +138,7 @@ bool isSupportedModelFile(const std::string& path) {
     const std::string e = lowerExtension(path);
     return e == ".obj" || e == ".gltf" || e == ".glb" || e == ".fbx" || (e == ".abc" && alembicAvailable()) ||
            (isUsdExtension(e) && usdAvailable()) || (CadLoader::isCadExtension(e) && cadAvailable()) ||
+           (RhinoLoader::isRhinoExtension(e) && rhinoAvailable()) ||
            isDccNativeFile(path) || isSupportedVolumeFile(path);
 }
 
@@ -175,6 +185,7 @@ std::string supportedModelPatterns() {
     if (usdAvailable()) p += ";*.usd;*.usda;*.usdc;*.usdz";
     if (alembicAvailable()) p += ";*.abc";
     if (cadAvailable()) p += ";*.stp;*.step;*.igs;*.iges";
+    if (rhinoAvailable()) p += ";*.3dm";
     if (vdbSupported()) p += ";*.vdb";
     return p + ";*.max;*.ma;*.mb;*.blend";
 }
@@ -360,7 +371,8 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
     std::unique_ptr<SceneNode> group;
     const bool gltf = ext == ".gltf" || ext == ".glb";
     const bool cad = CadLoader::isCadExtension(ext);
-    if (ext == ".fbx" || ext == ".abc" || isUsdExtension(ext) || cad || (gltf && !options.legacyFlatGltf)) {
+    const bool rhino = RhinoLoader::isRhinoExtension(ext);
+    if (ext == ".fbx" || ext == ".abc" || isUsdExtension(ext) || cad || rhino || (gltf && !options.legacyFlatGltf)) {
         ImportedModel model;
         std::string err;
         if (ext == ".fbx") {
@@ -379,6 +391,12 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
 #else
             err = "Bu sürüm CAD (STEP/IGES) desteği olmadan derlendi (" + ext + ").";
 #endif
+        } else if (rhino) {
+#ifdef PHOTON_HAS_OPENNURBS
+            model = RhinoLoader::load(path, &err, options.cadQuality, options.unitMeters);
+#else
+            err = "Bu sürüm Rhino (.3dm) desteği olmadan derlendi.";
+#endif
         } else {
 #ifdef PHOTON_HAS_ALEMBIC
             model = AlembicLoader::load(path, &err, options.alembicTime, options.unitMeters);
@@ -395,7 +413,7 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
         // Kök her zaman grup: proje dosyası sourcePath'i ondan okur.
         group = std::make_unique<SceneNode>(pathToUtf8(p.stem()), SceneNodeType::Group);
         group->localTransform = model.root.local;
-        if (cad) group->cadQuality = static_cast<int>(options.cadQuality);
+        if (cad || rhino) group->cadQuality = static_cast<int>(options.cadQuality);
         for (int k : model.root.meshes)
             group->addChild(toSceneNode(ImportedNode{model.meshes[static_cast<size_t>(k)].name, Transform(), {k}, {}, {}},
                                         model, defaultMat, warnings));
@@ -437,7 +455,8 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
     }
     group->sourcePath = path;
     Transform fix;
-    if (options.zUp) fix = Transform::rotateX(-0.5f * PI);
+    // Rhino her zaman Z yukarıdır ve yükleyici bunu kök dönüşümünde çevirir: ayar ikinci kez döndürmesin.
+    if (options.zUp && !rhino) fix = Transform::rotateX(-0.5f * PI);
     float s = options.scale > 0.0f ? options.scale : 1.0f;
     if (ext == ".obj" && options.unitMeters > 0.0f) s *= options.unitMeters;
     if (s != 1.0f) fix = Transform::scale(Vec3f(s)) * fix;

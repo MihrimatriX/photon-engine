@@ -26,3 +26,8 @@ target_include_directories(photon_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_compile_features(photon_scene PUBLIC cxx_std_20)
 
 target_link_libraries(photon_scene PRIVATE photon_build_flags)
+
+# Rhino .3dm (openNURBS): model_import.cpp RhinoLoader'ı çağırır.
+if(TARGET photon_rhino)
+    target_link_libraries(photon_scene PRIVATE photon_rhino)
+endif()

@@ -497,6 +497,46 @@ if(PHOTON_ENABLE_CAD)
     endif()
 endif()
 
+# openNURBS (McNeel, MIT benzeri izin; içindeki zlib: zlib lisansı, Linux'ta FreeType 2.6.3: FTL ve
+# libuuid: BSD): Rhino .3dm içe aktarma. Sabit sürüm kaynaktan statik derlenir (~1 dk); yalnız bağlanan
+# hedefler (OpenNURBS, zlib, Linux'ta freetype ve uuid) derlenir. NURBS yüzeylerini yeniden üçgenlemek
+# için Open CASCADE de gerekir; o yoksa dosyadaki Rhino render meshleri kullanılır.
+option(PHOTON_ENABLE_RHINO "Rhino .3dm import via openNURBS" ON)
+set(PHOTON_OPENNURBS_FOUND FALSE)
+if(PHOTON_ENABLE_RHINO)
+    set(OPENNURBS_BUILD_STATIC ON CACHE BOOL "" FORCE)
+    if(MSVC)
+        # openNURBS'ün CMake'i MSVC'de Rhino SDK ağacındaki bir hata ayıklayıcı görselleştiricisini
+        # (../rhino4/SDK/Visualizers/opennurbs.natvis) kaynak olarak ister; açık kaynak dağıtımda yok.
+        # Kaynak klasörün yanına boş ama geçerli bir natvis yazılır.
+        if(DEFINED FETCHCONTENT_SOURCE_DIR_OPENNURBS)
+            get_filename_component(_on_parent "${FETCHCONTENT_SOURCE_DIR_OPENNURBS}" DIRECTORY)
+        else()
+            set(_on_parent "${FETCHCONTENT_BASE_DIR}")
+        endif()
+        set(_on_natvis "${_on_parent}/rhino4/SDK/Visualizers/opennurbs.natvis")
+        if(NOT EXISTS "${_on_natvis}")
+            file(WRITE "${_on_natvis}"
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                "<AutoVisualizer xmlns=\"http://schemas.microsoft.com/vstudio/debugger/natvis/2010\"/>\n")
+        endif()
+    endif()
+    FetchContent_Declare(opennurbs
+        GIT_REPOSITORY https://github.com/mcneel/opennurbs.git
+        GIT_TAG        v9.1.26314.09001
+        GIT_SHALLOW    TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(opennurbs)
+    if(TARGET OpenNURBS)
+        set_property(DIRECTORY "${opennurbs_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL ON)
+        # Gömülü zlib, bellek ayırıcısını (z_zcalloc) OpenNURBS'ten alır: statik kitaplıklar arasında
+        # döngü. CMake döngüyü görünce bağlayıcı satırında ikisini yineler (GNU ld sırayı önemser).
+        set_property(TARGET zlib APPEND PROPERTY INTERFACE_LINK_LIBRARIES OpenNURBS)
+        set(PHOTON_OPENNURBS_FOUND TRUE)
+        message(STATUS "openNURBS: building v9.1.26314.09001 (Rhino .3dm import)")
+    endif()
+endif()
+
 # Open CASCADE çalışma zamanı (Windows: TK*.dll exe'nin yanına; Linux'ta rpath yeter).
 function(photon_copy_occt_runtime target)
     if(PHOTON_OCCT_FOUND AND WIN32)

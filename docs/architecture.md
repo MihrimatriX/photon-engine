@@ -207,6 +207,30 @@ Kalite `SceneNode::cadQuality` → proje dosyasında `"tessellation"`; yeniden a
 üçgenler (parça sırası kaliteden bağımsız). OCCT yalnız paylaşılan kitaplık olarak, değiştirilmeden
 kullanılır (LGPL-2.1 + OCCT istisnası).
 
+**Rhino (io/rhino_loader.cpp, openNURBS v9.1; io/brep_mesher.cpp).** `.3dm` `ONX_Model`'e okunur
+(kısmi okumada uyarı). openNURBS statik bağlanır ve kendi `OPENNURBS_EXPORTS`'u yüzünden `ON::Begin()`
+sınıf kimliklerini bağlamaya zorlamaz: `linkClassIds()` gereken her sınıfın `Cast`'ini çağırır, yoksa
+okuyucu nesneleri tanımaz. Birim dosyadan (`None` → içe aktarma birimi); kök düğüm Z-yukarıyı Y-yukarıya
+döndürür ve metreye ölçekler, bu yüzden `options.zUp` .3dm'ye uygulanmaz.
+
+Geometri: B-rep, ekstrüzyon (`BrepForm`) ve tek başına yüzey openNURBS'ten bağımsız bir veri yapısına
+(`io/brep_data.h`: NURBS eğri/yüzey, kenar, kırpma, döngü) çevrilir; `BrepMesher` bunu Open CASCADE'de
+`BRep_Builder` ile paylaşılan kenarlı, dikişli, tekil kırpmalı bir kabuğa kurar, `BRepLib::SameParameter`
+sonrası tüm modeli tek paralel `BRepMesh_IncrementalMesh` ile STEP ile aynı kaliteden üçgenler. Yüzeyin
+NURBS biçimi farklı parametreli ise (dönel yüzey, `GetNurbForm` = 2) kırpma eğrileri örneklenip yeni
+parametreye eşlenir. Her yüzün alanı dosyadaki render meshiyle karşılaştırılır (0.9–1.25 dışı → dosyanın
+meshi; özel doku eşlemesi varsa her zaman dosyanın meshi, UV'si doğru olduğu için). OCCT'siz derlemede
+yalnız render meshleri kullanılır. SubD'ler kaliteye göre 2–5 kez Catmull-Clark bölünür (en çok 4M
+dörtgen), noktalar ve normaller limit yüzeyinden; doku koordinatları Rhino'nun paketli SubD UV'sinden
+(yüzün paket dikdörtgeni, n-gende parça dikdörtgeni) bölmeler boyunca taşınır: openNURBS her yüzün alt
+dörtgenlerini sırayla ve [kenar(i−1) ortası, köşe i, kenar(i) ortası, merkez] düzeninde ekler.
+
+Malzeme kaynağı nesne / katman / blok ebeveyni; Rhino PBR doğrudan, klasik malzeme parlaklıktan
+(Phong → GGX), yansıtıcılıktan (Fresnel'li → kaplama, değilse metal), saydamlık ve IOR'dan çevrilir;
+renkler sRGB'den doğrusala. Blok örnekleri (16 düzeye kadar iç içe) geometriyi paylaşır, katman ağacı
+yalnız içerikli katmanlardan kurulur. Işıklar, gömülü dokular ve kesit düzlemleri henüz okunmaz
+(uyarı verilir).
+
 ### 3b. Hydra render delegesi (hydra/)
 
 hdPhoton, OpenUSD'nin Hydra 1.0 render delegesi arayüzünü uygular; uygulama (usdview, Solaris,
