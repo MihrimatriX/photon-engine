@@ -756,7 +756,7 @@ int Application::run() {
         }
         m_s.rightTab = 1;
     }
-    else if (ui == "templates" || ui == "templateresult") {
+    else if (ui == "templates" || ui == "templateresult" || ui == "explode" || ui == "explodeanim") {
         // Adlı parçalardan örnek cihaz yeni sahneye aktarılır ve hazır şablon uygulanır. "templates"
         // şablon penceresini de açık gösterir (kurallar, parça sayıları, hedef).
         const fs::path dir = fs::temp_directory_path() / "photon_template_demo";
@@ -775,6 +775,21 @@ int Application::run() {
                 openMaterialTemplates(uid);
                 for (size_t i = 0; i < m_s.templates.size(); ++i)
                     if (m_s.templates[i].id == "varsayilan") m_s.templatesUi.sel = static_cast<int>(i);
+            }
+            // "explode": aynı cihaz tam patlatılmış, Nesne → Patlatılmış görünüm açık. "explodeanim": küçük
+            // çözünürlükte 4 karelik açılış animasyonu render eder (pencere son kareyi gösterir).
+            if (SceneNode* root = ui.rfind("explode", 0) == 0 ? m_s.graph.findByUid(uid) : nullptr) {
+                openExplode(uid);
+                setExplodeAmount(*root, 1.0f);
+                frameSelection();
+                if (ui == "explodeanim") {
+                    m_s.output.width = 320;
+                    m_s.output.height = 180;
+                    m_s.output.turntableSpp = 4;
+                    m_s.explodeUi.seconds = 0.5f;
+                    m_s.explodeUi.fps = 8.0f;
+                    startExplodeAnimationRender(uid);
+                }
             }
         } else {
             setStatus(err, true);

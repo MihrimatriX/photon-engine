@@ -348,6 +348,39 @@ açar), kullanıcınınkiler `<kullanıcı klasörü>/material_templates/<id>.js
 adlandırma ile yazılır). İçe aktarma tercihi (`ImportPrefs::materialTemplate`) seçilmişse şablon her
 içe aktarımda model sahneye eklenmeden uygulanır; canlı bağlantı güncellemelerinde uygulanmaz.
 
+### 4d. Patlatılmış görünüm (scene/explode.*, app/explode.cpp)
+
+Montajın parçalarını ayırır (CAD ürün sunumu, montaj talimatı). Ayar montaj grubundadır
+(`SceneNode::explode`: açıklık 0–1, uzaklık katı, yön merkezden / X / Y / Z, seviye, gövde yerinde,
+zemin sabit). Uygulamak hareket eden her düğümün `localTransform`'una ebeveyn uzayında bir öteleme ekler
+ve bunu `SceneNode::explodeOffset`'te tutar. Böylece render, seçim, gizmo, GPU ve gerçek zamanlı modlar
+ayrı bir yol bilmeden patlatılmış hali görür. Öteleme her zaman geri çıkarılabildiği için birleşik konum
+kaybolmaz: kullanıcının patlatılmış parçayı taşıması da birleşik konuma işlenir.
+
+Her uygulamada önce alt ağaçtaki ötelemeler çıkarılır, kutular birleşik halde bir kez ölçülür (mesh'in
+yerel kutusu dünya dönüşümüyle; gizli düğümler dahil ki gizlemek sonucu değiştirmesin). Her birimin
+toplam dünya kayması `D = v · (1 + 0,2 · boyut / |v|) · uzaklık · açıklık`; `v` birimin merkezinin patlatma
+merkezine uzaklığı (eksen kipinde yalnız o bileşeni), boyut montajın kutu köşegeni. Orantılı kısım üst
+üste dizilen parçaları birbirinden ayırır; sabit kısım (`kExplodeGap`) gövdeye yakın ince parçaların
+(ön cam, kapak) da görünür biçimde ayrılmasını sağlar. Merkeze boyutun %1'inden yakın birim kımıldamaz
+(CAD'deki kayan nokta farkları rastgele yöne itmesin). Patlatma merkezi en büyük birimin (gövde) merkezidir ve o birim kımıldamaz; kapalıysa
+montajın kutusunun merkezi. Seviyeler: doğrudan çocuklar (alt montajlar tek parça), kendi geometrisi olan
+her düğüm, ya da kademeli (her grup çocuklarını kendi merkezinden açar, kaymalar atadan çocuğa birikir).
+Düğümün kendi ötelemesi `D − en yakın birim atasının D'si`dir, ebeveynin doğrusal kısmının tersiyle
+ebeveyn uzayına çevrilir (ölçekli / döndürülmüş dosya kökleri). "Zemin sabit" tüm birimlere aynı dikey
+kaymayı ekler ki montajın en alt noktası yerinde kalsın; otomatik zemin her derlemede sahnenin altına
+konduğu için aksi halde zemin iner ve kadraj kayar.
+
+Bir patlatma kökü alt ağacının sahibidir: uygulanınca iç içe kökler kapanır. Arayüzde hedef montaj
+seçimden bulunur (`explodeTargetFor`): patlatılmış en üst ata, yoksa seçimin kendisi ya da tek çocuklu
+sarmalayıcıların altındaki ilk montaj (dosya kökü → üst montaj), yoksa en yakın montaj atası. Proje
+dosyasında `"explode"` (yalnız açıklık > 0 iken) ve `"explodeOffset"`; `"xf"` ötelemeyi içerir.
+
+Animasyon: sahnenin malzemeleriyle birlikte özel bir kopyası (`cloneTree(…, true)`) render iş
+parçacığına verilir; her karede kopyada açıklık değişir (smoothstep, aç / kapat / aç ve kapat), render
+sahnesi `buildRenderScene` ile yeniden kurulur (ortam önbelleği kilitli, paylaşılır), cihaza tam sahne
+olarak verilir ve kare PNG yazılır. İsteğe bağlı olarak zaman çizelgesindeki kamera izi de oynar.
+
 ## 5. Işık taşıma (integrators/path_tracer.cpp)
 
 Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yüzey köşesidir.
@@ -515,6 +548,7 @@ paketlenmez (yol olduğu gibi saklanır).
 | `looks.cpp` | varyasyonlar (kaydet / uygula / sahne paneli) ve toplu render kuyruğu (§4a) |
 | `labels.cpp` | etiketler: ekleme, modelde tıklayarak yerleştirme, Malzeme → Etiketler paneli, bırakma menüsü (§4b) |
 | `material_templates.cpp` | malzeme şablonları penceresi (kural tablosu, canlı eşleşme önizlemesi), içe aktarırken uygulama, demo montajı (§4c) |
+| `explode.cpp` | patlatılmış görünüm: hedef montaj, Nesne → Patlatılmış görünüm bölümü, açılış / kapanış animasyonu render'ı (§4d) |
 | `thumbnails.*` | malzeme küreleri ve HDRI önizlemeleri (arka planda, disk önbellekli) |
 | `ui_layout.cpp` | menü, panel yerleşimi, durum çubuğu, kısayollar |
 | `ui_library.cpp`, `ui_viewport.cpp`, `ui_scene.cpp`, `ui_properties.cpp`, `ui_render.cpp` | paneller |

@@ -285,6 +285,7 @@ void Application::drawSceneTree() {
             if (ImGui::MenuItem(ICON_PALETTE "  Malzemeyi kopyala", "Ctrl+C")) copyMaterial();
             if (ImGui::MenuItem("      Malzemeyi yapıştır", "Ctrl+V", false, m_s.clipboardMaterial != nullptr)) pasteMaterial();
             if (ImGui::MenuItem(ICON_WAND_SPARKLES "  Malzeme şablonu uygula…")) openMaterialTemplates(n.uid);
+            if (ImGui::MenuItem(ICON_EXPAND "  Patlatılmış görünüm…")) openExplode(n.uid);
             ImGui::Separator();
             if (ImGui::MenuItem(n.visible ? ICON_EYE_OFF "  Gizle" : ICON_EYE "  Göster", "H")) toggleSelectionVisibility();
             if (ImGui::MenuItem(ICON_SCAN_EYE "  Yalnız bunu göster", "I")) isolateSelection();

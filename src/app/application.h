@@ -265,6 +265,16 @@ public:
     /// Kütüphane malzemesi seçici (kategoriye göre, küçük resimli).
     bool libraryMaterialCombo(const char* id, std::string& materialId);
 
+    // ── explode.cpp: patlatılmış görünüm ──
+    /// Seçimin montajını bulur, seçer ve Nesne → Patlatılmış görünüm bölümünü açar.
+    void openExplode(uint64_t uid);
+    /// Patlatma miktarını ayarlayıp uygular (geri al noktası çağıranın işi).
+    void setExplodeAmount(SceneNode& root, float amount, bool interactive = false);
+    void drawExplodeSection(SceneNode& node);
+    int explodeFrameCount() const;
+    /// Montajın açılış / kapanış animasyonunu kare dizisi olarak render eder.
+    void startExplodeAnimationRender(uint64_t rootUid);
+
     // ── labels.cpp: etiketler (logo, ürün etiketi) ──
     /// Parçanın malzemesine etiket ekler. Konum verilmezse parçanın ekrandaki ortasına, kameraya dönük.
     bool addLabel(uint64_t nodeUid, const std::string& image, const Vec3f* pointW = nullptr,

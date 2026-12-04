@@ -253,6 +253,7 @@ void Application::drawProperties() {
                     }
                 }
             }
+            drawExplodeSection(*node);
             if (node->type != SceneNodeType::Volume && ui::Section(ICON_INFO, "Bilgi", false)) {
                 size_t tris = 0, parts = 0;
                 std::function<void(const SceneNode&)> walk = [&](const SceneNode& s) {

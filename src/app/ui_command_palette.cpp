@@ -203,6 +203,11 @@ void Application::drawCommandPalette() {
             const SceneNode* n = selectedNode();
             openMaterialTemplates(n ? n->uid : 0);
         });
+    add("Düzen", ICON_EXPAND, "Patlatılmış Görünüm (montaj parçalarını ayır, animasyon)",
+        "explode exploded view assembly patlat ayır montaj cad animasyon", "", [this] {
+            const SceneNode* n = selectedNode();
+            openExplode(n ? n->uid : 0);
+        });
     add("Malzeme", ICON_TAG, "Etiketler (logo, ürün etiketi, çıkartma)", "label decal logo sticker etiket ekle",
         "", [this] {
             m_s.rightTab = 1;
