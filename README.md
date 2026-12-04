@@ -141,6 +141,24 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   dokuya pişirilir: yalnız UV dönüşümü olan ağlar kaynak dokunun çözünürlüğünde (döşeme malzemeye
   geçer), diğerleri 4K'ya kadar. Konum/normal isteyen 3B düğümler (noise3d, position, triplanar) henüz
   pişirilmez; uyarı düğümün adını verir ve sabit değer kullanılır.
+- **CAD: STEP (.stp, .step) ve IGES (.igs, .iges)** (SolidWorks, CATIA, NX, Creo, Inventor, Fusion,
+  Rhino, FreeCAD; Open CASCADE 8.0.2 ile): montaj ağacı, parça ve örnek adları; aynı parçanın örnekleri
+  geometriyi paylaşır. Renkler parça, örnek ve yüz düzeyinde okunur: aynı renk aynı malzemedir, farklı
+  renkli yüzler ayrı parçaya bölünür; STEP görüntü malzemesinin (parlaklık, saydamlık) karşılığı kurulur.
+  Çok gövdeli parçada her gövde ayrı düğüm, gizli parçalar gizli gelir, binlerce serbest yüzeyli dosyalar
+  (çoğu IGES) katmana ve renge göre birleştirilir. Birim dosyadan. Yüzeyler içe aktarma penceresinde
+  seçilen kalitede (**Taslak / Normal / İnce / Çok ince**) üçgenlenir, normaller gerçek yüzeyden alınır;
+  kalite proje dosyasında saklanır. Bozuk dosya çökme değil hata mesajı verir.
+- **Rhino (.3dm)** (Rhino 3–8, Grasshopper'dan pişirilenler; openNURBS ile, Open CASCADE gerekmeden
+  açılır): katman ağacı (gizli katmanlar gizli gelir), bloklar (örnekler geometriyi paylaşır, iç içe
+  bloklar), nesne adları. Malzemeler katmandan, nesneden ya da bloğun ebeveyninden: Rhino PBR (taban,
+  metalik, pürüzlülük, kaplama, saydamlık, ışıma) ve klasik malzeme (renk, parlaklık, yansıtıcılık,
+  saydamlık, kırılma indisi), dokular (renk, opaklık, PBR pürüzlülük/metalik; Windows yolu başka
+  makinede ise `.3dm`'nin yanında aranır). Malzemesiz nesnede nesne rengi. NURBS yüzeyleri, B-rep'ler
+  ve ekstrüzyonlar seçilen kalitede gerçek yüzeyden yeniden üçgenlenir (Open CASCADE ile; yüzey alanı
+  tutmayan yüzde dosyadaki render meshi kullanılır), SubD'ler kaliteye göre 2–5 kez bölünüp limit
+  yüzeyinden üçgenlenir (Rhino'nun paketli SubD doku koordinatlarıyla). Birim ve Z-yukarı ekseni
+  dosyadan.
 - **Alembic (.abc)** (Houdini, Maya, Marvelous Designer, Blender, C4D önbellekleri): Xform hiyerarşisi,
   PolyMesh ve SubD, yüz kümeleri malzeme parçası olur, seçilen kare okunur; birim yazan uygulamadan tahmin edilir.
 - **glTF 2.0 (.gltf, .glb)** (Blender, Sketchfab, three.js, glTF-Transform/gltfpack çıktıları): düğüm
@@ -152,7 +170,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   sparse ve nicemlenmiş öznitelikler, **Draco** ve **meshopt** sıkıştırması, **WebP** dokular
   (`EXT_texture_webp`). Henüz yok: KTX2/BasisU dokular, emisyon dokusu (ortalaması alınır), animasyon,
   malzeme varyantı seçimi (varsayılanlar alınır); her biri içe aktarma uyarısıyla bildirilir.
-- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi; VDB için de birim ve eksen;
+- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi, CAD üçgenleme kalitesi; VDB için de birim ve eksen;
   "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
   bırakma, **son dosyalar** menüsü.
 
@@ -212,6 +230,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build_usd.ps1
 powershell -ExecutionPolicy Bypass -File scripts\build_ocio.ps1
 #    ve OpenVDB (duman, bulut, ateş hacimleri; build_usd'den sonra, ~10 dk) — third_party/openvdb
 powershell -ExecutionPolicy Bypass -File scripts\build_openvdb.ps1
+#    ve Open CASCADE (STEP/IGES CAD içe aktarma; LGPL, yalnız DLL; ~30 dk) — third_party/occt
+powershell -ExecutionPolicy Bypass -File scripts\build_occt.ps1
 
 # 4) Yapılandır, derle, test et
 cmake --preset release
@@ -233,6 +253,7 @@ bash scripts/fetch_deps.sh   # isteğe bağlı: Embree 4 + OIDN 2 (Linux paketle
 bash scripts/build_usd.sh    # isteğe bağlı: OpenUSD (+ Hydra) + oneTBB + MaterialX + OpenSubdiv (~20 dk, bir kez)
 bash scripts/build_ocio.sh   # isteğe bağlı: OpenColorIO 2.6 (ACES 2.0, renk uzayları; ~5 dk, bir kez)
 bash scripts/build_openvdb.sh  # isteğe bağlı: OpenVDB 14 (.vdb hacimleri; build_usd'den sonra, ~10 dk, bir kez)
+bash scripts/build_occt.sh     # isteğe bağlı: Open CASCADE 8.0.2 (STEP/IGES; ~20–25 dk, bir kez)
 cmake --preset fetch-release -DGLFW_BUILD_WAYLAND=OFF
 cmake --build --preset fetch-release
 ctest --preset fetch-release
@@ -304,13 +325,15 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 | `PHOTON_ENABLE_OCIO` | `ON` | `third_party/ocio` bulunursa OpenColorIO renk yönetimi: ACES 2.0, OCIO görünümleri, doku renk uzayları (bir kez: `scripts/build_ocio.ps1` / `build_ocio.sh`) |
 | `PHOTON_ENABLE_HYDRA` | `ON` | OpenUSD görüntüleme modülleriyle (Hydra, UsdImaging) derlenmişse hdPhoton render delegesi ve `photon_render --hydra` (`build_usd` bunları ve OpenSubdiv'i açar) |
 | `PHOTON_ENABLE_OPENVDB` | `ON` | `third_party/openvdb` bulunursa `.vdb` hacimleri (duman, bulut, ateş) ve USD hacimleri (bir kez: `scripts/build_openvdb.ps1` / `build_openvdb.sh`, oneTBB için önce `build_usd`) |
+| `PHOTON_ENABLE_CAD` | `ON` | `third_party/occt` bulunursa STEP/IGES CAD içe aktarma; Open CASCADE LGPL olduğundan yalnız paylaşılan kitaplık olarak bağlanır (bir kez: `scripts/build_occt.ps1` / `build_occt.sh`) |
+| `PHOTON_ENABLE_RHINO` | `ON` | Rhino `.3dm` içe aktarma (openNURBS v9.1, ilk yapılandırmada indirilip statik derlenir); NURBS yeniden üçgenleme için `PHOTON_ENABLE_CAD` da gerekir, yoksa dosyadaki render meshleri kullanılır |
 | `PHOTON_ENABLE_ASAN` | `OFF` | AddressSanitizer |
 
 ---
 
 ## Kullanım
 
-1. Modeli (FBX / USD / Alembic / OBJ / glTF / GLB) ya da hacmi (VDB) pencereye sürükleyin; içe aktarma penceresinde birimi ve
+1. Modeli (FBX / USD / STEP / IGES / Rhino 3DM / Alembic / OBJ / glTF / GLB) ya da hacmi (VDB) pencereye sürükleyin; içe aktarma penceresinde birimi ve
    yukarı ekseni onaylayın. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
@@ -343,7 +366,7 @@ src/
 ├── integrators/   yol izleyici (ortamlar, heterojen hacimler, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
 ├── volumes/       OpenVDB okuma/yazma (NanoVDB'ye), majorant ızgarası + DDA, delta/oran izleme, kara cisim
 ├── hydra/         hdPhoton: OpenUSD Hydra render delegesi (eklenti) ve başsız sürücü (photon_render --hydra)
-├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
+├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD, CAD (STEP/IGES, Open CASCADE; Rhino 3DM, openNURBS; ortak B-rep üçgenleyici brep_mesher) yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
 ├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, proje dosyası, geri al
 ├── ui/            tema + fontlar, ortak widget'lar, orbit kamera, dosya diyaloğu

@@ -164,6 +164,7 @@ struct AppState {
         bool dontAsk = false;    ///< pencereyi gösterme, bu ayarlarla aktar
         bool importLights = true;  ///< FBX: dosyadaki ışıkları sahneye ekle
         bool importCameras = true; ///< FBX: kameraları kayıtlı kamera / animasyon olarak ekle
+        int cadQuality = 1;        ///< STEP/IGES üçgenleme: 0 taslak, 1 normal, 2 ince, 3 çok ince
     } importPrefs;
     bool liveLinkEnabled = true; ///< 3ds Max / Maya / Blender'dan gönderme (yalnız bu bilgisayardan)
     std::vector<std::string> importQueue;  ///< pencerede onay bekleyen dosyalar

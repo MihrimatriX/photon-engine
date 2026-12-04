@@ -163,7 +163,7 @@ derlemede `buildLights()` / `buildEnvironment()` ile değişmez render nesneleri
 
 ### 3a. İçe aktarma (io/, scene/model_import)
 
-FBX, glTF, Alembic ve USD yükleyicileri ortak `ImportedModel`'i doldurur (io/imported_model.h): düğüm
+FBX, glTF, Alembic, USD ve CAD yükleyicileri ortak `ImportedModel`'i doldurur (io/imported_model.h): düğüm
 ağacı yerel dönüşümlerle, mesh'ler düğümün yerel uzayında, aynı kaynağı kullanan düğümler aynı
 `TriangleMesh`'i paylaşır. `importModelFile` bunu `SceneGraph` grubuna çevirir; `meshes[i]`'nin sırası
 `sourceIndex` olur ve proje dosyası parçaları bu sırayla eşler.
@@ -187,6 +187,49 @@ fotometrik birim yazmıştır (Blender W × 683) ve 683'e bölünür.
 Hiyerarşiden önce kaydedilmiş projelerde glTF parçaları dünya uzayına gömülü düz bir liste olarak
 eşleniyordu: bu projelerin kaynak grubunda `"layout": 2` yoktur, `ModelImportOptions::legacyFlatGltf`
 ile aynı düz biçimde açılır ve `SceneNode::legacyFlatImport` yeniden kayıtta korunur.
+
+**CAD (io/cad_loader.cpp, Open CASCADE 8.0.2).** STEP ve IGES XCAF belgesine okunur (adlar, renkler,
+katmanlar, görüntü malzemeleri). Belgenin uzunluk birimi okumadan önce milimetreye sabitlenir: dosya
+hangi birimde olursa olsun geometri mm gelir (CAD toleransları bu ölçeğe göredir), kök düğüm 0.001 ile
+metreye çevirir. Tüm serbest şekiller tek bileşikte, paralel `BRepMesh_IncrementalMesh` ile üçgenlenir;
+kiriş sapması model köşegenine göre, açı sapması mutlak (`cadTessellation`). Örnekler aynı `TShape`'i
+paylaştığından her parça bir kez üçgenlenir. Normaller UV düğümlerinde gerçek yüzeyden
+(`BRepLib_ToolTriangulatedShape::ComputeNormals`); yüz `REVERSED` ise ya da konum aynalıysa sarma
+çevrilir.
+
+Ağaç XCAF etiketlerinden kurulur: başvuru (örnek) → konumuyla düğüm, montaj → çocuklar, basit şekil →
+parça. Parça geometrisi etiket girdisiyle önbelleğe alınır (`PartGeom`: gövdeler × görünüm grupları);
+her örnek kendi `ImportedMesh` girdilerini alır, çünkü proje dosyası parçaları `sourceIndex` ile eşler ve
+bu benzersiz olmalıdır. Görünüm önceliği: yüz/gövde alt şekli > örnek > parça > üst montaj; aynı görünüm
+aynı malzeme nesnesidir. Montajsız, 64'ten çok serbest şekil (yüzey modelli IGES) katman × renk başına tek
+mesh'e birleşir. OCCT okuyucularının ayarları süreç genelidir: yüklemeler bir mutex ile sıralanır.
+Kalite `SceneNode::cadQuality` → proje dosyasında `"tessellation"`; yeniden açılış aynı kaliteyle
+üçgenler (parça sırası kaliteden bağımsız). OCCT yalnız paylaşılan kitaplık olarak, değiştirilmeden
+kullanılır (LGPL-2.1 + OCCT istisnası).
+
+**Rhino (io/rhino_loader.cpp, openNURBS v9.1; io/brep_mesher.cpp).** `.3dm` `ONX_Model`'e okunur
+(kısmi okumada uyarı). openNURBS statik bağlanır ve kendi `OPENNURBS_EXPORTS`'u yüzünden `ON::Begin()`
+sınıf kimliklerini bağlamaya zorlamaz: `linkClassIds()` gereken her sınıfın `Cast`'ini çağırır, yoksa
+okuyucu nesneleri tanımaz. Birim dosyadan (`None` → içe aktarma birimi); kök düğüm Z-yukarıyı Y-yukarıya
+döndürür ve metreye ölçekler, bu yüzden `options.zUp` .3dm'ye uygulanmaz.
+
+Geometri: B-rep, ekstrüzyon (`BrepForm`) ve tek başına yüzey openNURBS'ten bağımsız bir veri yapısına
+(`io/brep_data.h`: NURBS eğri/yüzey, kenar, kırpma, döngü) çevrilir; `BrepMesher` bunu Open CASCADE'de
+`BRep_Builder` ile paylaşılan kenarlı, dikişli, tekil kırpmalı bir kabuğa kurar, `BRepLib::SameParameter`
+sonrası tüm modeli tek paralel `BRepMesh_IncrementalMesh` ile STEP ile aynı kaliteden üçgenler. Yüzeyin
+NURBS biçimi farklı parametreli ise (dönel yüzey, `GetNurbForm` = 2) kırpma eğrileri örneklenip yeni
+parametreye eşlenir. Her yüzün alanı dosyadaki render meshiyle karşılaştırılır (0.9–1.25 dışı → dosyanın
+meshi; özel doku eşlemesi varsa her zaman dosyanın meshi, UV'si doğru olduğu için). OCCT'siz derlemede
+yalnız render meshleri kullanılır. SubD'ler kaliteye göre 2–5 kez Catmull-Clark bölünür (en çok 4M
+dörtgen), noktalar ve normaller limit yüzeyinden; doku koordinatları Rhino'nun paketli SubD UV'sinden
+(yüzün paket dikdörtgeni, n-gende parça dikdörtgeni) bölmeler boyunca taşınır: openNURBS her yüzün alt
+dörtgenlerini sırayla ve [kenar(i−1) ortası, köşe i, kenar(i) ortası, merkez] düzeninde ekler.
+
+Malzeme kaynağı nesne / katman / blok ebeveyni; Rhino PBR doğrudan, klasik malzeme parlaklıktan
+(Phong → GGX), yansıtıcılıktan (Fresnel'li → kaplama, değilse metal), saydamlık ve IOR'dan çevrilir;
+renkler sRGB'den doğrusala. Blok örnekleri (16 düzeye kadar iç içe) geometriyi paylaşır, katman ağacı
+yalnız içerikli katmanlardan kurulur. Işıklar, gömülü dokular ve kesit düzlemleri henüz okunmaz
+(uyarı verilir).
 
 ### 3b. Hydra render delegesi (hydra/)
 

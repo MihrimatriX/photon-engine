@@ -1,5 +1,5 @@
 # src/io/CMakeLists.txt — photon_io: model dosyası yükleyicileri (OBJ, glTF, FBX, Alembic, USD,
-# MaterialX).
+# MaterialX, CAD: STEP/IGES; Rhino .3dm ayrı hedefte: rhino/).
 # Dış dosya biçimlerini motorun TriangleMesh + Material türlerine çevirir. tinyobjloader ve
 # cgltf tek başlıklı (single-header) kütüphanelerdir; uygulamaları yalnız bu hedefte derlenir.
 add_library(photon_io STATIC
@@ -59,4 +59,22 @@ if(PHOTON_USD_FOUND)
         # TfHashSet eski <ext/hash_set> başlığını içerir (GCC "#warning" verir).
         set_source_files_properties(usd_loader.cpp PROPERTIES COMPILE_OPTIONS "-Wno-deprecated")
     endif()
+endif()
+
+# CAD (STEP/IGES): Open CASCADE paylaşılan kitaplıklarına dinamik bağlanır (LGPL). OCCT başlıkları
+# imported hedeften SYSTEM olarak gelir; MSVC'de /W4 uyarıları dosya düzeyinde kapatılır.
+if(PHOTON_OCCT_FOUND)
+    target_sources(photon_io PRIVATE cad_loader.cpp brep_mesher.cpp)
+    target_link_libraries(photon_io PRIVATE TKDESTEP TKDEIGES TKXCAF TKMesh TKXSBase TKDE TKLCAF TKCAF TKCDF
+                                            TKTopAlgo TKBRep TKGeomBase TKG3d TKMath TKernel)
+    target_compile_definitions(photon_io PUBLIC PHOTON_HAS_OCCT=1)
+    if(MSVC)
+        set_source_files_properties(cad_loader.cpp brep_mesher.cpp PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4267;/wd4100;/wd4127;/wd4458")
+    endif()
+endif()
+
+# Rhino .3dm (openNURBS): ayrı statik hedef. openNURBS başlıkları Windows'ta WIN64/UNICODE ister ve
+# WIN32 tanımını reddeder; bu tanımlar yalnız o hedefin klasöründe değişir.
+if(PHOTON_OPENNURBS_FOUND)
+    add_subdirectory(rhino)
 endif()

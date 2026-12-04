@@ -1,5 +1,5 @@
-// model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic ve OpenUSD
-// yükleyicilerini sahne ağacına bağlar.
+// model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic, OpenUSD ve CAD
+// (STEP/IGES, Open CASCADE) yükleyicilerini sahne ağacına bağlar.
 #include "scene/model_import.h"
 #include "volumes/vdb_file.h"
 #include "scene/dcc_convert.h"
@@ -7,6 +7,7 @@
 #include "io/fbx_loader.h"
 #include "io/gltf_loader.h"
 #include "io/obj_loader.h"
+#include "io/rhino_loader.h"
 #include "io/usd_loader.h"
 #include "materials/disney.h"
 #include "core/math/constants.h"
@@ -37,6 +38,22 @@ bool alembicAvailable() {
 
 bool usdAvailable() {
 #ifdef PHOTON_HAS_USD
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool cadAvailable() {
+#ifdef PHOTON_HAS_OCCT
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool rhinoAvailable() {
+#ifdef PHOTON_HAS_OPENNURBS
     return true;
 #else
     return false;
@@ -94,12 +111,19 @@ std::unique_ptr<SceneNode> toSceneNode(const ImportedNode& in, const ImportedMod
         node->localTransform = local;
         return node;
     };
-    if (in.meshes.size() == 1 && in.children.empty() && in.volumes.empty())
-        return meshNode(in.meshes[0], model.meshes[static_cast<size_t>(in.meshes[0])].name, in.local);
-    if (in.volumes.size() == 1 && in.children.empty() && in.meshes.empty())
-        return volumeNode(model.volumes[static_cast<size_t>(in.volumes[0])], in.local, warnings);
+    if (in.meshes.size() == 1 && in.children.empty() && in.volumes.empty()) {
+        auto node = meshNode(in.meshes[0], model.meshes[static_cast<size_t>(in.meshes[0])].name, in.local);
+        node->visible = in.visible;
+        return node;
+    }
+    if (in.volumes.size() == 1 && in.children.empty() && in.meshes.empty()) {
+        auto node = volumeNode(model.volumes[static_cast<size_t>(in.volumes[0])], in.local, warnings);
+        if (node) node->visible = in.visible;
+        return node;
+    }
     auto group = std::make_unique<SceneNode>(in.name, SceneNodeType::Group);
     group->localTransform = in.local;
+    group->visible = in.visible;
     for (int k : in.meshes) group->addChild(meshNode(k, model.meshes[static_cast<size_t>(k)].name, Transform()));
     for (int k : in.volumes)
         if (auto v = volumeNode(model.volumes[static_cast<size_t>(k)], Transform(), warnings)) group->addChild(std::move(v));
@@ -113,7 +137,9 @@ std::unique_ptr<SceneNode> toSceneNode(const ImportedNode& in, const ImportedMod
 bool isSupportedModelFile(const std::string& path) {
     const std::string e = lowerExtension(path);
     return e == ".obj" || e == ".gltf" || e == ".glb" || e == ".fbx" || (e == ".abc" && alembicAvailable()) ||
-           (isUsdExtension(e) && usdAvailable()) || isDccNativeFile(path) || isSupportedVolumeFile(path);
+           (isUsdExtension(e) && usdAvailable()) || (CadLoader::isCadExtension(e) && cadAvailable()) ||
+           (RhinoLoader::isRhinoExtension(e) && rhinoAvailable()) ||
+           isDccNativeFile(path) || isSupportedVolumeFile(path);
 }
 
 bool isSupportedVolumeFile(const std::string& path) { return vdbSupported() && lowerExtension(path) == ".vdb"; }
@@ -158,6 +184,8 @@ std::string supportedModelPatterns() {
     std::string p = "*.fbx;*.obj;*.gltf;*.glb";
     if (usdAvailable()) p += ";*.usd;*.usda;*.usdc;*.usdz";
     if (alembicAvailable()) p += ";*.abc";
+    if (cadAvailable()) p += ";*.stp;*.step;*.igs;*.iges";
+    if (rhinoAvailable()) p += ";*.3dm";
     if (vdbSupported()) p += ";*.vdb";
     return p + ";*.max;*.ma;*.mb;*.blend";
 }
@@ -342,7 +370,9 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
 
     std::unique_ptr<SceneNode> group;
     const bool gltf = ext == ".gltf" || ext == ".glb";
-    if (ext == ".fbx" || ext == ".abc" || isUsdExtension(ext) || (gltf && !options.legacyFlatGltf)) {
+    const bool cad = CadLoader::isCadExtension(ext);
+    const bool rhino = RhinoLoader::isRhinoExtension(ext);
+    if (ext == ".fbx" || ext == ".abc" || isUsdExtension(ext) || cad || rhino || (gltf && !options.legacyFlatGltf)) {
         ImportedModel model;
         std::string err;
         if (ext == ".fbx") {
@@ -354,6 +384,18 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
             model = UsdLoader::load(path, &err, options.unitMeters);
 #else
             err = "Bu sürüm OpenUSD desteği olmadan derlendi (" + ext + ").";
+#endif
+        } else if (cad) {
+#ifdef PHOTON_HAS_OCCT
+            model = CadLoader::load(path, &err, options.cadQuality);
+#else
+            err = "Bu sürüm CAD (STEP/IGES) desteği olmadan derlendi (" + ext + ").";
+#endif
+        } else if (rhino) {
+#ifdef PHOTON_HAS_OPENNURBS
+            model = RhinoLoader::load(path, &err, options.cadQuality, options.unitMeters);
+#else
+            err = "Bu sürüm Rhino (.3dm) desteği olmadan derlendi.";
 #endif
         } else {
 #ifdef PHOTON_HAS_ALEMBIC
@@ -371,6 +413,7 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
         // Kök her zaman grup: proje dosyası sourcePath'i ondan okur.
         group = std::make_unique<SceneNode>(pathToUtf8(p.stem()), SceneNodeType::Group);
         group->localTransform = model.root.local;
+        if (cad || rhino) group->cadQuality = static_cast<int>(options.cadQuality);
         for (int k : model.root.meshes)
             group->addChild(toSceneNode(ImportedNode{model.meshes[static_cast<size_t>(k)].name, Transform(), {k}, {}, {}},
                                         model, defaultMat, warnings));
@@ -412,7 +455,8 @@ std::unique_ptr<SceneNode> importModelFile(const std::string& path, std::string*
     }
     group->sourcePath = path;
     Transform fix;
-    if (options.zUp) fix = Transform::rotateX(-0.5f * PI);
+    // Rhino her zaman Z yukarıdır ve yükleyici bunu kök dönüşümünde çevirir: ayar ikinci kez döndürmesin.
+    if (options.zUp && !rhino) fix = Transform::rotateX(-0.5f * PI);
     float s = options.scale > 0.0f ? options.scale : 1.0f;
     if (ext == ".obj" && options.unitMeters > 0.0f) s *= options.unitMeters;
     if (s != 1.0f) fix = Transform::scale(Vec3f(s)) * fix;

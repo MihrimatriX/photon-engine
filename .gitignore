@@ -75,6 +75,7 @@ third_party/materialx
 third_party/opensubdiv
 third_party/ocio
 third_party/openvdb
+third_party/occt
 
 # Paket çıktısı (scripts/package.ps1)
 dist/

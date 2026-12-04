@@ -114,6 +114,22 @@ if(PHOTON_ALEMBIC_FOUND)
         target_link_libraries(photon_tests PRIVATE Alembic)
     endif()
 endif()
+if(PHOTON_OCCT_FOUND)
+    # CAD testleri STEP/IGES dosyalarını OCCT'nin XCAF yazıcısıyla kendileri üretir.
+    target_sources(photon_tests PRIVATE test_cad_import.cpp)
+    target_link_libraries(photon_tests PRIVATE TKDESTEP TKDEIGES TKXCAF TKXSBase TKDE TKLCAF TKCAF TKCDF TKPrim
+                                               TKTopAlgo TKBRep TKGeomBase TKG3d TKMath TKernel)
+    if(MSVC)
+        set_source_files_properties(test_cad_import.cpp PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4267;/wd4100;/wd4127;/wd4458")
+    endif()
+endif()
+if(TARGET photon_rhino)
+    # Rhino testleri: .3dm dosyalarını yazan yardımcı ayrı hedefte (openNURBS tanımları ona kapalı),
+    # openNURBS deposundaki gerçek Rhino 7/8 örnekleri de okunur.
+    target_sources(photon_tests PRIVATE test_rhino_import.cpp)
+    target_link_libraries(photon_tests PRIVATE photon_rhino photon_rhino_testkit)
+    target_compile_definitions(photon_tests PRIVATE PHOTON_TEST_RHINO_EXAMPLES="${opennurbs_SOURCE_DIR}/example_files")
+endif()
 target_compile_definitions(photon_tests PRIVATE PHOTON_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
                                                PHOTON_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
 
@@ -127,6 +143,7 @@ endif()
 photon_copy_usd_runtime(photon_tests)
 photon_copy_ocio_runtime(photon_tests)
 photon_copy_openvdb_runtime(photon_tests)
+photon_copy_occt_runtime(photon_tests)
 photon_copy_oidn_dlls(photon_tests)
 
 add_test(NAME photon_tests COMMAND photon_tests)
