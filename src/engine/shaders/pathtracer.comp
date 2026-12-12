@@ -1,3 +1,7 @@
+// pathtracer.comp — Vulkan megakernel yol izleyici (hesaplama shader'ı): bir çağrıda piksel başına
+// tam bir yol (kamera ışını → sekmeler → NEE → birikim). Fizik pathtracer_common.glsl'den gelir;
+// PHOTON_USE_RAY_QUERY tanımlıysa kesişim donanım ışın izlemeyle (VK_KHR_ray_query), değilse
+// hesaplama BVH2'siyle yapılır. scripts/compile_shaders.sh ile SPIR-V başlıklarına derlenir.
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #ifdef PHOTON_USE_RAY_QUERY

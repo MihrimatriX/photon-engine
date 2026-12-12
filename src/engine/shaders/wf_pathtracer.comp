@@ -1,3 +1,7 @@
+// wf_pathtracer.comp — Vulkan wavefront yol izleyici (hesaplama shader'ı): yol, ışın kuyrukları
+// üzerinde çalışan dört aşamaya bölünür (üretim, kesişim, gölgelendirme, gölge); WF_STAGE ile
+// her aşama ayrı bir SPIR-V modülüne derlenir (scripts/compile_shaders.sh). Megakernel'e göre
+// GPU'da daha tutarlı iş yükü verir; fizik pathtracer_common.glsl'de ortaktır.
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #ifdef PHOTON_USE_RAY_QUERY
