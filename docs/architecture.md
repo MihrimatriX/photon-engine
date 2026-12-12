@@ -443,7 +443,26 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
 - **Delta yüzeyler** (`Material::isDelta()`): ayna ve pürüzsüz camda NEE yapılmaz.
 - **Rus ruleti:** throughput'un en büyük bileşenine göre. **Parlama sınırı** (isteğe bağlı) yalnız
   ikinci ve sonraki delta-olmayan köşeden bulunan ışığa uygulanır.
-- Örnekleyici: Owen karıştırmalı Sobol (samplers/sobol_sampler.*).
+- **Örnekleyici** (`samplers/`): Owen karıştırmalı Sobol (Burley 2020), Sobol'ün ilk iki boyutu her
+  boyut çiftinde yeniden kullanılır (dolgu). İki örnekleme deseni (`RenderSettings::samplingPattern`):
+  - `Sobol` (`sobol_sampler.*`): tohum = karma(piksel, boyut). Pikseller bağımsızdır, hata beyaz gürültüdür.
+  - `BlueNoise` (`blue_noise_sampler.*`, varsayılan; Ahmed & Wonka 2020, pbrt-v4 ZSobol ve Cycles
+    "Blue-Noise" ile aynı fikir): bütün görüntü tek diziyi paylaşır, indeks = `Morton(x, y) << k | örnek`,
+    tohum pikselden bağımsızdır. İndeks boyut başına Owen karıştırılır (her bit üstündeki bitlere göre
+    çevrilir): hizalı bloklar hizalı kalır, yani tek pikselin 2^k örneği de 2×2, 4×4, ... piksel
+    blokları da birlikte ağdır. Komşu piksellerin hataları birbirini götürür, hata yüksek frekanslara
+    gider. Maliyeti `Sobol` ile aynıdır (aynı üç karma).
+  - Dizi uzatılamadığı için bütçe (2^k) mod politikasıdır (`RenderSession::begin`): örnek sayısı belli
+    son render'da hedef kadar; etkileşimli modda 1 (ilk örnek mavi gürültülü, sonrası piksel başına
+    Owen-Sobol); süre sınırlı ve uyarlamalı son render'da `Sobol`. GPU çekirdekleri kendi
+    örnekleyicisini kullanır.
+  - Ölçüm (`bench/scenes/showcase.photon`, 640×360, 2048 örnek referans, firefly'lar %99.5'te
+    kırpılmış): piksel başına hata aynı (oran 0.99–1.03); 5×5 kutuyla süzülmüş (düşük frekanslı)
+    relMSE 1 / 4 / 16 örnekte 0.83 / 0.89 / 0.92; OIDN sonrası relMSE 0.87 / 1.04 / 0.99. Tek boyutlu
+    integrandda (test) düşük frekans enerjisi 0.27–0.46. Kazanç en çok 1 örnekte (viewport) ve az
+    boyutlu ışık taşımada; çok sekmeli yollarda boyut arttıkça azalır.
+  - Tohumlar karodan ve iş parçacığından bağımsızdır: görüntü iş parçacığı sayısına ve karo boyutuna
+    göre bit bit aynıdır (`RenderDeterminism.ImageIsIndependentOfThreadCountAndTileSize`).
 
 ## 5b. Malzeme modeli (materials/)
 

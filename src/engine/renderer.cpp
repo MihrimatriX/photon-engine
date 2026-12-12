@@ -2,6 +2,7 @@
 #include "engine/renderer.h"
 #include "engine/denoiser.h"
 #include "core/threading/parallel.h"
+#include "samplers/blue_noise_sampler.h"
 #include "samplers/sobol_sampler.h"
 #include "integrators/path_tracer.h"
 #include "integrators/path_guiding.h"
@@ -330,8 +331,29 @@ std::unique_ptr<Sampler> createRenderSampler(int samplesPerPixel, uint64_t seed)
     return createSobolSampler(seed);
 }
 
-Image Renderer::render(const Scene& scene, const Camera& camera, const RenderSettings& settings,
+std::unique_ptr<Sampler> createRenderSampler(const RenderSettings& settings, int width, int height, uint64_t seed) {
+    if (settings.samplingPattern == SamplingPattern::BlueNoise)
+        return std::make_unique<BlueNoiseSampler>(std::max(1, settings.blueNoiseBudget), width, height, seed);
+    return createSobolSampler(seed);
+}
+
+namespace {
+
+/// Örnek sayısı baştan belli olan tek seferlik render'da (render / renderProgressive) mavi
+/// gürültü bütçesi hedef örnek sayısıdır. Uyarlamalı örneklemede pikseller farklı sayıda örnek
+/// aldığı için bütçe 1'de kalır (ilk örnek mavi gürültülü, gerisi piksel başına Owen-Sobol).
+RenderSettings withBlueNoiseBudget(const RenderSettings& settings) {
+    RenderSettings s = settings;
+    if (s.samplingPattern == SamplingPattern::BlueNoise && s.blueNoiseBudget <= 0 && !s.adaptiveSampling)
+        s.blueNoiseBudget = std::max(1, s.samplesPerPixel);
+    return s;
+}
+
+} // namespace
+
+Image Renderer::render(const Scene& scene, const Camera& camera, const RenderSettings& userSettings,
                        const std::atomic<bool>* cancel, RenderPassFilms* passes, AovFilms* aovsOut) {
+    const RenderSettings settings = withBlueNoiseBudget(userSettings);
     Film film(settings.width, settings.height);
     AovFilms localAovs;
     AovFilms* aovs = aovsOut ? aovsOut : (settings.denoiseEnabled ? &localAovs : nullptr);
@@ -358,9 +380,10 @@ Image Renderer::render(const Scene& scene, const Camera& camera, const RenderSet
     return out;
 }
 
-Image Renderer::renderProgressive(const Scene& scene, const Camera& camera, const RenderSettings& settings,
+Image Renderer::renderProgressive(const Scene& scene, const Camera& camera, const RenderSettings& userSettings,
                                   const std::function<bool(const Film&, int)>& onPass,
                                   AovFilms* aovsOut, RenderPassFilms* passes) {
+    const RenderSettings settings = withBlueNoiseBudget(userSettings);
     Film film(settings.width, settings.height);
     AovFilms localAovs;
     AovFilms* aovs = aovsOut ? aovsOut : (settings.denoiseEnabled ? &localAovs : nullptr);
@@ -428,7 +451,7 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
         m_guidingIter = 0;
     }
 
-    std::unique_ptr<Sampler> baseSampler = createRenderSampler(settings.samplesPerPixel, 12345);
+    std::unique_ptr<Sampler> baseSampler = createRenderSampler(settings, w, h, 12345);
     PathTracer integrator(settings.maxBounces, 3, settings.aoStrength, settings.shadowQuality);
     integrator.setClampIndirect(settings.clampIndirect);
     const PixelFilterSampler filter(settings.filter);
@@ -487,6 +510,8 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
         const bool completed = parallelFor2D(w, h, [&](int xBegin, int xEnd, int yBegin, int yEnd) {
             // Sobol karıştırması partiler boyunca SABİT kalmalı; yoksa ardışık örnekler
             // aynı dizinin devamı olmaz ve tabakalanma kaybolur. Piksel ayrışması içeride.
+            // Tohum karodan ve iş parçacığından bağımsız: görüntü iş parçacığı sayısına göre
+            // bit bit aynıdır (F2.9) ve mavi gürültülü dizi karo sınırlarında kesilmez.
             const uint64_t tileSeed = 12345; // karo boyutundan bağımsız, deterministik
             std::unique_ptr<Sampler> tileSampler = baseSampler->clone(tileSeed);
             uint64_t local = 0;

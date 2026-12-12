@@ -131,7 +131,7 @@ Nasıl okunur:
 - [x] **F2.6** (2026-10-29: `test_bsdf_verification` FurnaceNeverGainsEnergy + kayıpsız malzemeler ≈ 1) `test_furnace`: her malzeme × pürüzlülük. Bugünkü clearcoat ve pürüzlü cam hatalarını yakalamalı. `[materials-14]` `[lighting-16]` `[build-10]` **[SEN]** tahminci Σ f·|cos|/pdf.
 - [x] **F2.7** (2026-10-29: Bonferroni düzeltmeli, `Chi2SamplingMatchesPdf`) `test_chi2`: `sample()` ile `pdf()` 2D histogramda tutarlı.
 - [x] **F2.8** (2026-11-27: referans bağımsız motordan, Mitsuba 3; `tests/test_golden_reference.cpp`, `tests/data/golden/`, üreten `bench/reference/make_golden.py`) 64×64 golden görüntüler ve relMSE eşiği.
-- [ ] **F2.9** Determinizm: 1, 4 ve 8 thread ile bit bit aynı görüntü; tohumlar karo boyutuna bağlı olmaz. `[core-12]` `[engine-16]`
+- [x] **F2.9** (2026-12-12: `RenderDeterminism.ImageIsIndependentOfThreadCountAndTileSize`; örnekleyici tohumu karodan ve iş parçacığından bağımsız. Path guiding açıkken eğitim sırası iş parçacıklarına bağlı olduğundan kapsam dışı.) Determinizm: 1, 4 ve 8 thread ile bit bit aynı görüntü; tohumlar karo boyutuna bağlı olmaz. `[core-12]` `[engine-16]`
 - [ ] **F2.10** BVH testi: rastgele sahnede kaba kuvvetle karşılaştırma, `intersectAny`, ölçek durumları. `[geometry-15]`
 - [ ] **F2.11** Renk testleri: transfer fonksiyonları, ton eşlemede orta gri, export parlaklığı. `[color-14]`
 - [ ] **F2.12** Tracy profil bölgeleri: `renderSamplePass`, `BVH::intersect`, Disney sample/eval, denoise.
@@ -272,6 +272,8 @@ Nasıl okunur:
 - [x] **F5.9** (2026-10-29: PBRT-v4 pError + izotropik γ(32) terimi, `geometry/ray_spawn.h`) Wächter–Binder ışın ofseti geometrik normal boyunca, tMin = 0. İsabet noktası barycentric'ten; ön/arka yüz geometrik normalden. `[core-8]` `[geometry-4]` `[geometry-5]` `[lighting-6]`
 - [x] **F5.10** (2026-10-29: yalnız gölge ışınlarında, Cycles kesme harmanı) Gölge terminatörü düzeltmesi (Hanika 2021).
 - [x] **F5.11** (2026-10-24: piksel başına göreli standart hata `Film::relativeError`, 3×3 komşuluk; iki yarım tampon yerine parlaklık² toplamı) Adaptif örnekleme: karo başına göreli hata, iki yarım tamponla. `[engine-14]`
+- [x] **F5.15** (2026-12-12) Mavi gürültülü örnekleme deseni (Ahmed & Wonka 2020): `samplers/blue_noise_sampler.*`, `RenderSettings::samplingPattern` (varsayılan), bütçe `RenderSession::begin`'de mod politikası. CLI `--sampler`, proje `render.sampler`, Render penceresinde "Mavi gürültü". Ölçüm `docs/architecture.md` §5 "Örnekleyici". Kanıt: `tests/test_blue_noise_sampler.cpp`.
+- [ ] **F5.16** Mavi gürültüde kalanlar: GPU çekirdeklerinde (GLSL) aynı desen; animasyon/turntable'da kare başına tohum (şimdi desen kareler arasında sabit, gürültü giderme kapalıyken "kirli cam" etkisi); süre sınırlı/uyarlamalı son render için ilerlemeli bir mavi gürültü (Heitz 2019 tabloları ya da kare başına yeniden sıralama); ölçümü birkaç sahne ve tohumla tekrarlamak (şimdi tek sahne, tek gerçekleşme).
 - [ ] **F5.12** Albedoya göre lob seçimi (Faz 7'deki VNDF ile birlikte).
 - [x] **F5.13** (2026-10-29: `Robustness.ImageIsScaleInvariant`) Ölçek testi: aynı sahne 0.01× ve 100× ölçekte aynı görüntüyü verir.
 - [x] **F5.14** İsteğe bağlı firefly kelepçesi, varsayılan kapalı.

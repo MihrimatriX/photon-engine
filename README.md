@@ -3,7 +3,13 @@
 [![Windows](https://github.com/MihrimatriX/photon-engine/actions/workflows/windows.yml/badge.svg)](https://github.com/MihrimatriX/photon-engine/actions/workflows/windows.yml)
 [![Son sürüm](https://img.shields.io/github/v/release/MihrimatriX/photon-engine?label=s%C3%BCr%C3%BCm)](https://github.com/MihrimatriX/photon-engine/releases/latest)
 
-**Ürün görselleştirme için fiziksel tabanlı render motoru ve masaüstü stüdyo.**
+**Ultra gerçekçi ve hızlı: ürün görselleştirme için fiziksel tabanlı, yansız render motoru ve masaüstü stüdyo.**
+
+Gerçekçilik iddiası ölçümle desteklenir: aynı sahnede araştırma dünyasının referans renderer'ı
+Mitsuba 3 ile görüntü ortalaması %0.01 içinde; Blender Cycles'a (CPU) göre eşit sürede 1.2–2.2× daha
+temiz görüntü ([`bench/reference/REPORT.md`](bench/reference/REPORT.md)). V-Ray, Octane, Corona, Arnold
+ve RenderMan ile henüz yan yana ölçüm yok (kapalı kaynaklar, lisans gerekir); onlarla kıyas
+[`docs/EKSIK_ANALIZI.md`](docs/EKSIK_ANALIZI.md)'deki özellik listesi üzerinden yürür.
 
 **İndir (Windows 10/11 x64):** [son sürüm](https://github.com/MihrimatriX/photon-engine/releases/latest) →
 `PhotonEngine-<sürüm>-win64.zip`. Bir klasöre açıp `photon_app.exe`'yi çalıştırın; kurulum gerekmez.
@@ -50,7 +56,13 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   seçer (önem örneklemeli, beyaza normalize CIE ağırlıkları). Elmas "ateşi", prizma gökkuşağı.
 - **İnce duvarlı cam:** pencere, ampul, sabun köpüğü; gölgeler renkli ve kostik gürültüsüz geçer, MIS tutarlı.
 - **Uyarlamalı örnekleme** (piksel başına göreli standart hata eşiği) ve isteğe bağlı **dolaylı parlama sınırı**.
-- Owen karıştırmalı Sobol örnekleme (Burley 2020), Intel Embree 4, Intel Open Image Denoise 2.5.
+- **Mavi gürültülü örnekleme** (Ahmed & Wonka 2020; pbrt-v4 ve Cycles'taki yöntem): Owen karıştırmalı
+  Sobol dizisi (Burley 2020) pikseller arasında Morton sırasıyla paylaştırılır, gürültü ince taneli
+  olur. Piksel başına hata ve hız aynı kalır; düşük frekanslı hata vitrin sahnesinde 1 örnekte %17,
+  16 örnekte %8 düşer, 1 örnek + gürültü giderme (viewport'ta hareket) %13 daha doğru.
+- **Tekrarlanabilir:** aynı sahne, iş parçacığı sayısından ve karo boyutundan bağımsız olarak bit bit
+  aynı görüntüyü verir.
+- Intel Embree 4, Intel Open Image Denoise 2.5.
 
 **Malzemeler**
 - Disney Principled + üretim eklemeleri: **enerji korunan katmanlama** (Kulla–Conty albedo ölçekleme:
@@ -295,7 +307,8 @@ build\release\photon_render.exe --hydra sahne.usda --camera /Kamera --spp 256 --
 `--min-spp N`, `--clamp 10` (dolaylı parlama sınırı), `--time 60` (süre sınırı),
 `--tonemap aces2|agx|pbr-neutral|aces1|filmic|reinhard|linear|ocio` (projedekinin yerine),
 `--ocio-config yol.ocio --ocio-display "sRGB - Display" --ocio-view ... --ocio-look ...` (OCIO görünümü),
-`--filter blackman-harris --filter-width 1.5` (piksel filtresi), `--passes` (çıktı `.exr` ise tüm
+`--filter blackman-harris --filter-width 1.5` (piksel filtresi), `--sampler blue-noise|sobol` (örnekleme
+deseni; varsayılan mavi gürültü), `--passes` (çıktı `.exr` ise tüm
 render geçişleri tek dosyada), `--device auto|cpu|cuda:0` ve `--list-devices` (render cihazları). Model olarak `.obj`, `.gltf`, `.glb`, `.fbx`, `.abc`, `.usd`/`.usda`/`.usdc`/`.usdz` verilebilir.
 Projedeki görüntüleyici ayarları PNG/JPEG çıktısına uygulanır.
 
@@ -380,7 +393,7 @@ src/
 ├── lights/        nokta, yönlü, spot + IES, alan (küresel dikdörtgen), disk/küre/tüp, üçgen ışığı, HDRI + güneş (MIS telafili),
 │                  fiziksel gök, ışık sınırları + ışık BVH'si
 ├── camera/        perspektif, ince mercek (alan derinliği), ortografik
-├── samplers/      bağımsız, tabakalı, Owen-Sobol
+├── samplers/      bağımsız, tabakalı, Owen-Sobol, mavi gürültülü (Morton sıralı) Sobol
 ├── integrators/   yol izleyici (ortamlar, heterojen hacimler, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
 ├── volumes/       OpenVDB okuma/yazma (NanoVDB'ye), majorant ızgarası + DDA, delta/oran izleme, kara cisim
 ├── hydra/         hdPhoton: OpenUSD Hydra render delegesi (eklenti) ve başsız sürücü (photon_render --hydra)

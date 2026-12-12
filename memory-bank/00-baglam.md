@@ -237,3 +237,11 @@ Her çalışma oturumunun sonunda iki şey güncellenir: aşağıdaki "Kaldığ�
 | stüdyo pipeline'ı | [VFX Reference Platform](https://vfxplatform.com/) | ücretsiz |
 
 Kaynak bağlantılarının çoğu 2026-10-02'de yeniden doğrulanmadı; ilk kullanımda kontrol et.
+- **2026-12-12 (oturum 21, bulut, "motorun derinliği: görüntü oluşumu", dal `claude/clever-hopper-ayn03x`):**
+  - Kullanıcı isteği: malzemeden çok motorun çekirdeğine ve görüntü oluşumuna inmek; tanıtım dili "ultra gerçekçi ve hızlı"; her dosyanın başında açıklama. Başlıklar zaten vardı; eksik kalan `.clang-format` ve iki `.comp` shader'ına eklendi (JSON dosyaları yorum taşıyamaz), `docs/file-reference.md` yeniden üretildi.
+  - F5.15 mavi gürültülü örnekleme (`samplers/blue_noise_sampler.*`, ortak bit işlemleri `sobol_bits.h`). Varsayılan desen; eski projeler de bununla açılır (beklenen görüntü aynı, yalnız gürültünün dağılımı değişir).
+  - Tasarım kararları: (1) pbrt-v4'ün 4 tabanlı basamak permütasyonu yerine indeksin ikili Owen karıştırması: ilk sürüm (basamak başına 64 bit karma) render'ı %7–15 yavaşlatıyordu, ikili sürüm Sobol ile aynı hızda ve aynı mavi gürültü kalitesinde (test oranı 0.27–0.46). (2) Dizi uzatılamadığı için bütçe mod politikası: son render'da hedef örnek, etkileşimde 1, süre sınırlı/uyarlamalıda Sobol (Cycles'ın "Pure" / "First" ayrımı). (3) 32 bite sığmayan üst Morton bitleri tohuma katılır.
+  - Ölçüm dürüst sonucu: gerçek sahnede kazanç mütevazı (düşük frekanslı hata −%8…−%17, 1 örnek + OIDN −%13, 4 ve 16 örnekte OIDN sonrası nötr). Ham relMSE birkaç firefly pikseliyle 2 kat oynuyor; karşılaştırmada hata %99.5'te kırpıldı. README'de bu sayılar var, "rakiplerden iyi" gibi ölçülmemiş bir iddia yok.
+  - F2.9 determinizm testi (iş parçacığı ve karo boyutu). `LightSampler.ManyEmitters...` eşiği düzgün seçim için 0.05 → 0.08 (8 örnekte gürültü; bulgu `[lighting-2026-12-12]`).
+  - Bu bulut makinesinde: Embree + OIDN var; USD/OCIO/OpenVDB/OCCT yok. 332 test geçiyor (`--gtest_filter=-RhinoImport*`), Rhino testleri OCCT'siz kırık (bulgu `[build-2026-12-12]`).
+  - Sıradaki görüntü oluşumu adayları: F2.16 Rus ruleti politikası (kostikli Cornell), fiziksel pozlama (enstantane, ISO), F5.16.

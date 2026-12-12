@@ -1211,6 +1211,7 @@ ProjectData Application::currentProjectData() const {
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
                 {"pixelFilter", pixelFilterName(m_s.settings.filter.type)}, {"filterWidth", m_s.settings.filter.width},
+                {"sampler", samplingPatternName(m_s.settings.samplingPattern)},
                 {"output", {{"width", m_s.output.width}, {"height", m_s.output.height},
                             {"spp", m_s.output.spp}, {"format", m_s.output.format}, {"passes", m_s.output.passes}}}};
     {
@@ -1354,6 +1355,13 @@ bool Application::openProject(const std::string& path, bool recovery) {
         const std::string name = d.render.value("pixelFilter", std::string("box"));
         if (parsePixelFilter(name.c_str(), pf.type)) pf.width = d.render.value("filterWidth", pf.type == PixelFilterType::Box ? 1.0f : 1.5f);
         m_s.settings.filter = pf;
+    }
+    // Örnekleme deseni yalnız gürültünün dağılımını değiştirir (beklenen görüntü aynı); alanı
+    // olmayan eski projeler de varsayılan mavi gürültüyle açılır.
+    {
+        SamplingPattern sp = SamplingPattern::BlueNoise;
+        parseSamplingPattern(d.render.value("sampler", std::string("blue-noise")).c_str(), sp);
+        m_s.settings.samplingPattern = sp;
     }
     m_s.denoise = d.render.value("denoise", m_s.denoise);
     if (auto o = d.render.find("output"); o != d.render.end() && o->is_object()) {

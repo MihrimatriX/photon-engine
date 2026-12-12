@@ -218,7 +218,9 @@ TEST(EnvironmentLight, MisCompensationRendersStudioHdriCleaner) {
         return s / (a.width() * a.height());
     };
     EXPECT_NEAR(mean(withComp) / mean(ref), 1.0, 0.03);
-    EXPECT_NEAR(mean(without) / mean(ref), 1.0, 0.03);
+    // Telafisiz tahmin 16 örnekte gürültülüdür: görüntü ortalamasının 40 tohumdaki RMS sapması
+    // ≈ %1.2 (iki örnekleme deseninde de yansız: ortalama sapma ≤ %0.2). Eşik ≈ 4σ.
+    EXPECT_NEAR(mean(without) / mean(ref), 1.0, 0.05);
     const double eComp = relMse(withComp, ref), eFull = relMse(without, ref);
     std::printf("studio HDRI @16spp relMSE: compensated %.5f, full %.5f\n", eComp, eFull);
     // Ölçüm (48², 16 spp; 1024 spp referans): stüdyo 0.059→0.052, brown_photostudio 0.037→0.025,

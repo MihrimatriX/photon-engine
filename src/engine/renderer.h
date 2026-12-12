@@ -33,8 +33,12 @@ namespace photon {
 class Sampler;
 class GuidingField;
 
-/// Üretim örnekleyicisi. Testler IndependentSampler kullanmaya devam eder.
+/// Üretim örnekleyicisi (piksel başına Owen-Sobol). Testler IndependentSampler kullanmaya devam eder.
 std::unique_ptr<Sampler> createRenderSampler(int samplesPerPixel, uint64_t seed = 12345);
+/// Ayarlardaki örnekleme desenine göre örnekleyici: Sobol ya da @p width × @p height filmde hatayı
+/// mavi gürültü olarak dağıtan BlueNoiseSampler (bütçe: settings.blueNoiseBudget, 0 → 1).
+std::unique_ptr<Sampler> createRenderSampler(const RenderSettings& settings, int width, int height,
+                                             uint64_t seed = 12345);
 
 /// Gürültü gidericinin (OIDN) yardımcı kanalları. Her biri beauty ile aynı
 /// alt-piksel (jitter) konumundan, ilk kesişimde toplanır; böylece kenarlar

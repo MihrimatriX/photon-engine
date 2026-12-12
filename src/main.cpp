@@ -8,6 +8,7 @@
 //   --noise 0.02 (uyarlamalı örnekleme: göreli hata hedefi), --min-spp N,
 //   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
 //   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
+//   --sampler blue-noise|sobol (örnekleme deseni; varsayılan mavi gürültü),
 //   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
 //   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
 //   photon_render --hydra sahne.usda [--camera /Kamera] [...]
@@ -69,6 +70,7 @@ struct Options {
     float clamp = -1.0f;  ///< < 0 → projedeki değer
     float timeLimit = 0.0f;
     bool passes = false;       ///< çok katmanlı EXR (yalnız .exr çıktı)
+    std::string sampler;       ///< "sobol" | "blue-noise"; boş → projedeki değer (yoksa blue-noise)
     std::string filter;        ///< boş → projedeki değer
     float filterWidth = 0.0f;  ///< ≤ 0 → projedeki / filtrenin varsayılanı
     std::string device = "auto";
@@ -89,6 +91,7 @@ void usage() {
                  "              [--res GxY] [--threads N] [--bounces N] [--no-denoise] [--stats stats.json]\n"
                  "              [--noise 0.02] [--min-spp N] [--clamp X] [--time saniye]\n"
                  "              [--filter box|triangle|gaussian|blackman-harris] [--filter-width piksel]\n"
+                 "              [--sampler blue-noise|sobol]  (örnekleme deseni; varsayılan mavi gürültü)\n"
                  "              [--passes]  (çıktı .exr: render geçişleri, LG_*, Cryptomatte tek dosyada)\n"
                  "              [--motion-blur] [--shutter 180] [--guiding]\n"
                  "              [--device auto|cpu|vulkan:0|hybrid] [--gpu-mode auto|megakernel|wavefront|rt] [--list-devices]\n"
@@ -275,6 +278,7 @@ int main(int argc, char** argv) {
         else if (a == "--clamp") o.clamp = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--time") o.timeLimit = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--filter") o.filter = next();
+        else if (a == "--sampler") o.sampler = next();
         else if (a == "--passes") o.passes = true;
         else if (a == "--filter-width") o.filterWidth = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--device") o.device = next();
@@ -398,6 +402,13 @@ int main(int argc, char** argv) {
     rs.shutterAngle = std::clamp(o.shutterAngle >= 0.0f ? o.shutterAngle : data.render.value("shutterAngle", 180.0f),
                                  0.0f, 360.0f);
     rs.pathGuiding = o.guiding || data.render.value("pathGuiding", false);
+    {
+        const std::string sp = !o.sampler.empty() ? o.sampler : data.render.value("sampler", std::string("blue-noise"));
+        if (!parseSamplingPattern(sp.c_str(), rs.samplingPattern)) {
+            std::cerr << "Bilinmeyen örnekleme deseni: " << sp << " (sobol | blue-noise)" << std::endl;
+            return 1;
+        }
+    }
     {
         const std::string gm = !o.gpuMode.empty() ? o.gpuMode : data.render.value("gpuMode", std::string("auto"));
         if (gm == "megakernel") rs.gpuMode = GpuMode::Megakernel;
