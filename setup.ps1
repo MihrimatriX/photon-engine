@@ -68,8 +68,10 @@ function Get-PortableTool($name, $url, $exeRelative) {
 }
 $cmakeOk = $false
 if (Get-Command cmake -ErrorAction SilentlyContinue) {
-    $v = [version]((cmake --version | Select-Object -First 1) -replace '[^0-9.]', '')
-    $cmakeOk = $v -ge [version]'3.21'
+    # "cmake version 3.31.6-msvc6" gibi son ekler olabilir: yalnız baştaki sayı üçlüsü alınır.
+    if ((cmake --version | Select-Object -First 1) -match '(\d+\.\d+(\.\d+)?)') {
+        $cmakeOk = [version]$Matches[1] -ge [version]'3.21'
+    }
 }
 if (-not $cmakeOk) {
     Get-PortableTool 'cmake' 'https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-windows-x86_64.zip' 'cmake-3.31.6-windows-x86_64\bin\cmake.exe'
@@ -115,7 +117,9 @@ if ($Full) {
 Step 'Yapılandırılıyor (diğer bağımlılıklar sabit sürümlerle build\ altına iner)'
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'build') | Out-Null
 $cfgLog = Join-Path $root 'build\setup-configure.log'
-cmake --preset fetch-release *> $cfgLog
+# Çıktı cmd üzerinden dosyaya yönlendirilir: Windows PowerShell 5.1, yerel bir programın stderr'ini
+# kendisi yönlendirince (ErrorActionPreference = Stop iken) CMake'in sıradan bir uyarısını hata sayar.
+cmd /c "cmake --preset fetch-release > `"$cfgLog`" 2>&1"
 if ($LASTEXITCODE -ne 0) {
     Get-Content $cfgLog -Tail 30
     Fail 'yapılandırma başarısız (ayrıntı: build\setup-configure.log)'
