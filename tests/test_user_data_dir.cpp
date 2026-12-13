@@ -13,9 +13,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
-void setEnv(const char* name, const std::string& value) {
+// Windows'ta ortam değişkeni geniş karakterle yazılır: uygulama _wgetenv ile okur ve dar
+// _putenv_s UTF-8 baytlarını ANSI kod sayfası sanıp Türkçe harfleri bozardı.
+void setEnv(const char* name, const fs::path& value) {
 #ifdef _WIN32
-    _putenv_s(name, value.c_str());
+    const std::wstring wname(name, name + std::char_traits<char>::length(name));
+    _wputenv_s(wname.c_str(), value.wstring().c_str()); // boş değer değişkeni siler
 #else
     if (value.empty()) unsetenv(name);
     else setenv(name, value.c_str(), 1);
@@ -28,9 +31,9 @@ TEST(UserDataDir, EnvironmentOverrideWinsAndIsCreated) {
     const fs::path dir = fs::temp_directory_path() / "photon_user_dir_test" / "iç klasör";
     std::error_code ec;
     fs::remove_all(dir.parent_path(), ec);
-    setEnv("PHOTON_USER_DIR", pathToUtf8(dir));
+    setEnv("PHOTON_USER_DIR", dir);
     const fs::path got = userDataDir();
-    setEnv("PHOTON_USER_DIR", "");
+    setEnv("PHOTON_USER_DIR", fs::path());
     EXPECT_TRUE(fs::equivalent(got, dir, ec)) << pathToUtf8(got);
     EXPECT_TRUE(fs::is_directory(dir, ec));
     fs::remove_all(dir.parent_path(), ec);
@@ -60,7 +63,7 @@ TEST(UserDataDir, PortableFolderIsFoundUpwardsFromExecutable) {
 
 // Ortam değişkeni yokken userDataDir, bulunan taşınabilir klasörle (varsa) aynıdır.
 TEST(UserDataDir, UsesPortableFolderWhenPresent) {
-    setEnv("PHOTON_USER_DIR", "");
+    setEnv("PHOTON_USER_DIR", fs::path());
     std::error_code ec;
     const fs::path portable = portableDataDir();
     const fs::path got = userDataDir();
