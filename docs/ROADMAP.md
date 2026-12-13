@@ -1,43 +1,172 @@
 # PhotonEngine yol haritası
 
-Bu belge yalnız özet. Tek doğruluk kaynağı:
+Tarih: 2026-12-13.
 
-- **Plan ve gerekçeler:** [`plan.md`](../plan.md)
-- **Görev listesi (kutucuklar):** [`memory-bank/01-gorevler.md`](../memory-bank/01-gorevler.md)
-- **Bulgular (dosya:satır, düzeltme önerisi):** [`memory-bank/02-bulgular.md`](../memory-bank/02-bulgular.md)
-- **Bağlam ve kaldığımız yer:** [`memory-bank/00-baglam.md`](../memory-bank/00-baglam.md)
+Rakiplerle (V-Ray, Octane, Corona, Arnold, RenderMan) aradaki en büyük fark özellik sayısı değil, hız ve kanıttır: bu yüzden sıra 1 → 2 → 3, diğer aşamalar araya serpiştirilir.
 
-Önceki, KeyShot'u geçmeyi hedefleyen 297 maddelik yol haritası artık repoda yok. Ticari maddeleri aşağıdaki "Ürünleşme" ekine taşındı.
+Görev listesinde 57 açık ve 7 yarım madde var; bu belge onları hedefe göre yedi aşamaya dizer. Madde kimlikleri (F9.11 gibi) [`memory-bank/01-gorevler.md`](../memory-bank/01-gorevler.md) dosyasına gider; her maddenin ayrıntısı ve kanıtı oradadır. Efor sütunu tahmindir, ölçülmedi: K birkaç gün, O 1–2 hafta, B 3 hafta ve üstü.
 
-## Hedef
+```mermaid
+flowchart TB
+    subgraph ANA["Ana sıra: her aşama kendi bitiş ölçütüyle kapanır"]
+        direction LR
+        H["<b>1. Hız</b><br/>GPU'da tüm malzemeler,<br/>CPU'nun vektörleştirilmesi<br/><i>Bitiş: GPU, CPU'nun 10 katı</i>"]
+        G["<b>2. Gerçekçilik</b><br/>Kostikler, normal haritası,<br/>dokulu emisyon<br/><i>Bitiş: her maddeye referans</i>"]
+        K["<b>3. Kanıt</b><br/>Cycles ve ticari rakiplerle<br/>yan yana ölçüm<br/><i>Bitiş: her iddianın bir sayısı</i>"]
+        H --> G --> K
+    end
+    subgraph ARA["Ana aşamaların arasına alınır: küçük ve birbirinden bağımsız işler"]
+        direction LR
+        P["<b>4. Diğer programlar</b><br/>USD dışa aktarma, Hydra 2.0"]
+        U["<b>5. Kullanım kolaylığı</b><br/>Etiketler, varyasyon tablosu"]
+        S["<b>6. Sağlamlık</b><br/>Sessiz hatalar, teknik borç"]
+        P ~~~ U ~~~ S
+    end
+    R["<b>7. Ürünleşme</b><br/>Kurulum paketi, lisans, Linux paketi, ağda render:<br/>ticari karar verilince"]
+    ANA --- ARA
+    ARA --> R
+    style R stroke-dasharray: 6 4
+```
 
-1. **Ürün:** kullanımı kolay, son derece hızlı ve fiziksel olarak gerçekçi bir render motoru, şık bir arayüzle.
-2. **Öğrenme:** bu proje üzerinden bilgisayar grafiği ve CGI pipeline'ının tamamı.
+Üç ana aşama sırayla yürür ve her biri kendi bitiş ölçütüyle kapanır; 4–6. aşamaların maddeleri aralara alınır, 7. aşama ticari kararı bekler.
 
-Sıra: önce doğruluk ve kararlılık, sonra ölçüm, sonra hız.
+## Bugünkü durum
 
-## Fazlar
+| Alan | Durum |
+| --- | --- |
+| Doğruluk | Mitsuba 3 ile görüntü ortalaması %0.01 içinde; USD sahnelerinde beklenen 1.0112'ye karşı 1.0105 |
+| Hız (CPU) | Blender Cycles'a göre eşit sürede 1.2–2.2 kat temiz; Mitsuba örnek başına ~2.5 kat hızlı |
+| Hız (GPU) | Vulkan yolu çalışıyor, CPU ile eşleşiyor; gerçek ekran kartında hiç ölçülmedi |
+| Ticari rakipler | V-Ray, Octane, Corona, Arnold, RenderMan ile yan yana ölçüm yok |
+| Testler | 401 test (USD ve GPU dahil); Windows CI yeşil |
 
-| Faz | Konu | Efor | Kanıt |
-|---|---|---|---|
-| 0 | Zemin: derleme, belgeler, örnek varlıklar | 2–3 gün | `ctest` yeşil, belgeler kodla uyumlu |
-| 1 | Çökme yok, görüntü doğru: sahiplik, Film, sRGB, cam | 2–3 hafta | `test_export_roundtrip`, `test_snell`, `test_texture_colorspace`, ASan senaryosu |
-| 2 | Ölçüm: CLI + `stats.json`, fırın/chi-kare/golden testler, bench | 1–2 hafta | `bench/BASELINE.md` ilk satırı |
-| 3 | Anında tepki: UI/render ayrımı, iptal, GPU ton eşleme, OIDN | 2–3 hafta | orbit ≥ 60 fps, ilk kare < 50 ms |
-| 4 | Kolay ve şık: ilk açılış, gizmo, tipografi, tema | 3 hafta | görev süresi < 2 dk |
-| 5 | Örnekleme ve ışık taşıma: Sobol, BSDFSample, alias tablosu | 3 hafta | eşit sürede varyans düşüşü |
-| 6 | Hızlandırma: yalın BVH, BLAS/TLAS, Embree 4 | 3 hafta | Mrays/s artışı |
-| 7 | Malzeme ve renk: VNDF, Kulla–Conty, OpenPBR, glTF uzantıları | 4–5 hafta | fırın ≈ 1, Mitsuba relMSE < %1 |
-| 8 | Rasterizasyon izi: split-sum IBL, gölge haritası | 2–3 hafta | raster/path-trace fark haritası |
-| 9 | GPU: GTX 1080'de CUDA 12.x | 6–10 hafta | CPU–GPU eşleşme testi |
-| 10 | İleri konular (seçmeli) | — | — |
+## 1. Hız
 
-## Şu anki durum
+En büyük açık buradadır: bitiş ölçütü, aynı sahnede GPU'nun CPU'dan en az 10 kat hızlı olması ve her malzemenin GPU'da CPU ile %1 içinde eşleşmesidir.
 
-Güncel durum `memory-bank/00-baglam.md` → "Kaldığımız yer" bölümünde tutulur; burada tekrarlanmaz. Rakiplere göre öncelikli eksikler: [`EKSIK_ANALIZI.md`](EKSIK_ANALIZI.md).
+| Madde | Yapılacak | Efor |
+| --- | --- | --- |
+| F9.8 | Gerçek ekran kartında ölçüm ve CPU–GPU karşılaştırma tablosu | K |
+| F9.11 | GPU'da eksik malzeme özellikleri: anizotropi, normal haritası, ince film, metalik pullar, yüzey altı saçılma | B |
+| F7.22 | Hacimler (duman, bulut, ateş) GPU'da | O |
+| F4.25 | Etiketler GPU'da ve gerçek zamanlı modda | O |
+| F5.16 | Mavi gürültülü örnekleme GPU'da; animasyonda kare başına tohum | K |
+| F9.9 | GPU'da gürültü giderme (OIDN GPU cihazı), isteğe bağlı OptiX arka ucu | O |
+| F2.18 | CPU yolunun vektörleştirilmesi (SIMD wavefront) | B |
+| F3.8 | Malzeme, ortam ya da ışık değişince sahnenin baştan kurulmaması | O |
+| F3.12, F3.3 | Uyarlamalı örnekleme maskesi ve iş parçacığı havuzu iyileştirmeleri | K |
 
-## Ürünleşme eki (karar bekliyor)
+F9.8, F9.11'in bir kısmı ve F9.9 gerçek bir ekran kartı ister; bulut geliştirme ortamında GPU testleri yalnız yazılım Vulkan sürücüsünde (SwiftShader) koşuyor.
 
-EULA ve gizlilik metni, lisans anahtarı, kod imzalama, kurulum paketi, Linux CI ve paketleme, ağ render, STEP/IGES/USD içe aktarma (FBX ve Alembic yapıldı), Python ve eklenti API'si, KeyShot/Cycles karşılaştırması, patent incelemesi, telemetri.
+## 2. Gerçekçilik
 
-Şimdiden geçerli tek kural: GPL bağımlılık yok; LGPL yalnız dinamik bağlanır; her bağımlılık [`THIRD_PARTY.md`](THIRD_PARTY.md)'ye yazılır.
+Bitiş ölçütü, her madde için bir referans karşılaştırması ya da fırın testidir.
+
+| Madde | Yapılacak | Efor |
+| --- | --- | --- |
+| Faz 10 | Kostikler: yol kılavuzluğunu varsayılan yapmak ya da cam arkası için MNEE | O |
+| Yeni bulgu | Pürüzlü camda sıyırma açısında %12 enerji kaybı (çoklu saçılma telafisi yok) | O |
+| F5.3 | Normal haritasında siyah lekeler (gölgelendirme normali tutarlılığı) | K |
+| F7.7 | Normal haritası dikişleri (MikkTSpace teğetleri) | K |
+| F7.20 | Dokulu emisyon (ekran, LED panel); şimdi dokunun ortalaması alınıyor | O |
+| Faz 10 | Cam içindeki bulanık sıvıda doğrudan ışık örneklemesi | O |
+| Faz 10 | Deformasyon hareket bulanıklığı | O |
+| F5.2, F5.12 | BSDF arayüzünün sadeleşmesi, albedoya göre lob seçimi | O |
+| F6.3 | Su geçirmez üçgen kesişimi (ince kenarlarda ışık sızıntısı) | K |
+
+### Görev listesinde olmayan üç büyük özellik
+
+V-Ray, Arnold ve RenderMan'de standart olan üç özellik görev listesinde hiç yok; üçü de B eforundadır.
+
+- Yer değiştirme haritası (displacement): ürün görselleştirmede kumaş, deri ve döküm yüzeyler için önemli.
+- Saç ve kürk (eğri geometrisi ve saç BSDF'i).
+- Tam spektral render; bugün yalnız dispersiyonlu camda yol başına tek dalga boyu var.
+
+## 3. Kanıt
+
+Bitiş ölçütü, "hızlı" ve "gerçekçi" iddialarının her birinin README'de bir ölçümle durmasıdır.
+
+| Madde | Yapılacak | Efor |
+| --- | --- | --- |
+| F2.16 | Kostikli sahneyi Cycles ile yeniden ölçmek (Rus ruleti düzeltmesinden sonra) | K |
+| F5.16 | Mavi gürültü ölçümünü birkaç sahne ve tohumla tekrarlamak; şimdi tek sahne, tek tohum | K |
+| F2.13 | Ölçüm tablosunu (`bench/BASELINE.md`) yeni donanım ve GPU ile yenilemek | K |
+| Ek | V-Ray, Arnold, Octane ile yan yana ölçüm; deneme lisansı gerekir | O |
+| F2.10–F2.12 | Kesişim ve renk testleri, profil bölgeleri | K |
+
+## 4. Diğer programlarla çalışma
+
+İçe aktarma geniş, dışa aktarma ve animasyon eksik: bu aşama motoru Houdini, Maya ve Blender iş akışlarına iki yönlü bağlar.
+
+| Madde | Yapılacak | Efor |
+| --- | --- | --- |
+| F7.15 | USD dışa aktarma; iskelet animasyonu ve zaman örnekli geometri | B |
+| F7.24 | Hydra 2.0, ek geçişler (derinlik, normal, Cryptomatte), Houdini ve Maya'nın kendi USD'sine karşı derleme | B |
+| F7.17 | MaterialX'te konuma bağlı düğümler (CAD modellerinde UV yok), UDIM, `.mtlx` dışa aktarma | B |
+| F7.20 | glTF: KTX2 dokular, animasyon, ikinci UV kümesi, malzeme varyantları | O |
+| F7.19 | HDR çıktı (PQ), geniş gamut render uzayı (ACEScg), OCIO yapılandırmasının projeye paketlenmesi | O |
+| F4.20 | CAD: Rhino ışıkları, gömülü dokular, kesit düzlemleri, parçayı başka kalitede yeniden üçgenleme | O |
+| Ek | Python API: sahne yükle, malzeme ata, render al | O |
+
+## 5. Kullanım kolaylığı
+
+Maddeler küçük ve birbirinden bağımsızdır; büyük aşamaların arasına tek tek alınabilir.
+
+| Madde | Yapılacak | Efor |
+| --- | --- | --- |
+| F4.34 | Yüzeye otururken nesnenin eğime göre dönmesi; dosya değişince otomatik yenileme | K |
+| F4.25 | Etiketi şişeye saran izdüşüm (silindirik, küresel); viewport'ta sürükleyerek yerleştirme | O |
+| F4.23 | Varyasyon tablosu (renk × model seti), küçük resimler, varyasyon başına render ayarı | O |
+| F4.29 | Patlatılmış görünümde açılım çizgileri, adım sırası, video (MP4) çıktısı | O |
+| F4.31 | Dokulu hazır malzemeler ve daha çok HDRI; indirme için ağ izni gerekiyor | K |
+| F4.27 | Malzeme şablonlarında renk toleransı; sahnedeki atamalardan şablon üretme | K |
+| F4.17 | OBJ malzemelerinin (MTL) eşlenmesi | K |
+
+## 6. Sağlamlık ve teknik borç
+
+Kullanıcının güvenini doğrudan etkileyen küçük hatalar buradadır; çoğu K eforundadır.
+
+| Madde | Yapılacak | Efor |
+| --- | --- | --- |
+| F1.40 | Sahte başarı mesajları ve sessiz hatalar | K |
+| F1.3 | Doku değiştirirken arayüzün donması; dokunun yanlış parçaya uygulanması | K |
+| F1.41 | Sıfır ölçekli nesnelerde sessiz bozulma | K |
+| F8.5, F8.6 | Küçük resimlerde GPU bellek sızıntısı; görünüm modu geçişindeki sıçrama | K |
+| F3.5 | Ton eşlemenin GPU'ya alınması (pozlama kaydırıcısı anında tepki verir) | K |
+| F2.3 | Modüller arası bağımlılıkların temizlenmesi | O |
+| Yeni bulgu | Aynı düzlemde üst üste binen ışıklar enerji kaybettirir; içe aktarmada uyarı | K |
+
+Kendi yazılan BVH'ye ait maddeler (F6.1–F6.5) öğrenme amaçlıdır: üretimde Embree kullanıldığı için ürünü etkilemez.
+
+## 7. Ürünleşme
+
+Bu aşamadaki işlerin hangisinin gerektiği ticari modele bağlıdır; karar verilmeden başlanmaz.
+
+- Kurulum paketi ve kod imzalama
+- Lisans anahtarı, sözleşme ve gizlilik metni
+- Linux paketi ve Linux CI
+- Ağ üzerinde render (birden çok makine)
+- Çökme raporu ve telemetri
+- Patent incelemesi
+
+Bugün geçerli tek kural: GPL bağımlılık yok, LGPL yalnız dinamik bağlanır; her bağımlılık [`THIRD_PARTY.md`](THIRD_PARTY.md)'ye yazılır.
+
+## Karar bekleyenler
+
+Üç karar sırayı değiştirir.
+
+| Karar | Seçenekler | Neyi değiştirir |
+| --- | --- | --- |
+| GPU donanımı | Yeni ekran kartı geldi / gelmedi | Geldiyse 1. aşamadan, gelmediyse 2. aşamadan başlanır |
+| Listede olmayan üç özellik | Displacement, saç, spektral: hangisi alınacak | 2. aşamanın boyunu; ürün görselleştirme için displacement öne çıkar |
+| Ticari hedef | Ücretli ürün / açık kaynak / yalnız öğrenme | 7. aşamanın kapsamını |
+
+## Kaynaklar
+
+- Görev listesi (kutucuklar, her maddenin kanıtı): [`memory-bank/01-gorevler.md`](../memory-bank/01-gorevler.md)
+- Bulgular: [`memory-bank/02-bulgular.md`](../memory-bank/02-bulgular.md)
+- Bağlam ve kaldığımız yer: [`memory-bank/00-baglam.md`](../memory-bank/00-baglam.md)
+- Plan ve gerekçeler: [`plan.md`](../plan.md)
+- Referans karşılaştırması (Mitsuba 3, Cycles): [`bench/reference/REPORT.md`](../bench/reference/REPORT.md)
+- Rakiplere göre eksik analizi (2026-10-29): [`EKSIK_ANALIZI.md`](EKSIK_ANALIZI.md)
+- Mimari: [`architecture.md`](architecture.md)
