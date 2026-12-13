@@ -245,3 +245,8 @@ Kaynak bağlantılarının çoğu 2026-10-02'de yeniden doğrulanmadı; ilk kull
   - F2.9 determinizm testi (iş parçacığı ve karo boyutu). `LightSampler.ManyEmitters...` eşiği düzgün seçim için 0.05 → 0.08 (8 örnekte gürültü; bulgu `[lighting-2026-12-12]`).
   - Bu bulut makinesinde: Embree + OIDN var; USD/OCIO/OpenVDB/OCCT yok. 332 test geçiyor (`--gtest_filter=-RhinoImport*`), Rhino testleri OCCT'siz kırık (bulgu `[build-2026-12-12]`).
   - Sıradaki görüntü oluşumu adayları: F2.16 Rus ruleti politikası (kostikli Cornell), fiziksel pozlama (enstantane, ISO), F5.16.
+- **2026-12-13 (oturum 22, bulut, aynı dal):**
+  - F2.16 Rus ruleti: `russianRoulette(..., etaScale)`; `Material::refractiveIndex`. Kök neden: F1.20'nin radyans ölçeklemesi (1/η²) ruletin baktığı throughput'u cam içinde 0.44'e indiriyordu. Fırın testi `Media.RouletteDoesNotKillPathsInsideGlass`: beyaz fırındaki cam kürede tek tek örnekler de 1.
+  - Fiziksel pozlama: `PhotoExposure`, `RenderSettings::displayEV()`; tüm tüketiciler (viewport, son render, turntable, animasyon, patlatma, CLI) buna geçti. Tasarım kararı: mutlak kalibrasyon yok (ışık birimleri göreli; EV100 = 13 sahneleri 8000 kat karartırdı), referans ayar 0 EV.
+  - F4.32 model ekleme/ayarlama. Karar: birim sezgisi yalnız ÖNERİR, kendiliğinden ölçeklemez (150 birim hem mm hem cm olabilir); boş sahnede hedef 30 cm (ürün ölçeği).
+  - Ekran görüntüsü durumu `--ui photo`. 343 test geçiyor (`-RhinoImport*`).

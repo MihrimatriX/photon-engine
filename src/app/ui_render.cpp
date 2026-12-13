@@ -78,7 +78,7 @@ void Application::drawRenderDialog() {
                 job.previewNew = false;
             }
         }
-        if (prev) uploadPreview(*prev, m_s.settings.tmo, m_s.settings.exposure);
+        if (prev) uploadPreview(*prev, m_s.settings.tmo, m_s.settings.displayEV());
     }
     if (!m_s.showRenderDialog) return;
 

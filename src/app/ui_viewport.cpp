@@ -717,7 +717,7 @@ void Application::prepareRealtime(const AABB& box) {
         m_rtLutOp = static_cast<int>(m_s.settings.tmo);
         m_rtLutGen = lutGen;
     }
-    rt.exposure = std::exp2(m_s.settings.exposure);
+    rt.exposure = std::exp2(m_s.settings.displayEV());
     whiteBalanceMatrix(m_s.imager.whiteBalanceK, m_s.imager.tint, rt.whiteBalance);
     rt.imager = m_s.imager;
     rt.background = static_cast<int>(e.background.mode);

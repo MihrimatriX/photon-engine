@@ -261,7 +261,7 @@ void Application::startAnimationRender() {
     const bool denoise = m_s.output.denoise;
     const std::string deviceId = m_s.output.device;
     const ToneMapOperator tmo = m_s.settings.tmo;
-    const float ev = m_s.settings.exposure;
+    const float ev = m_s.settings.displayEV();
     const ImagerSettings imager = m_s.imager;
     const OrbitCamera baseCam = m_s.camera;
     const int frames = track.frameCount();
@@ -299,8 +299,12 @@ void Application::startAnimationRender() {
                 const float t = static_cast<float>(i) / std::max(1.0f, track.fps);
                 const OrbitCamera cam = orbitFromKey(track.evaluate(t), baseCam);
                 auto frameCam = makeCamera(cameraParamsFor(cam), aspect);
-                if (rs.motionBlur && rs.shutterAngle > 0.0f) {
-                    const float shutterDt = (rs.shutterAngle / 360.0f) / std::max(1.0f, track.fps);
+                // Fotoğrafik pozlama açıksa bulanıklığın uzunluğu enstantane süresinden gelir
+                // (kare süresini aşamaz); değilse enstantane açısından.
+                const float shutterFrac = rs.photo.enabled ? rs.photo.shutterFraction(std::max(1.0f, track.fps))
+                                                           : rs.shutterAngle / 360.0f;
+                if (rs.motionBlur && shutterFrac > 0.0f) {
+                    const float shutterDt = shutterFrac / std::max(1.0f, track.fps);
                     const OrbitCamera camEnd = orbitFromKey(track.evaluate(t + shutterDt), baseCam);
                     auto endCam = makeCamera(cameraParamsFor(camEnd), aspect);
                     if (frameCam && endCam) frameCam->setShutterEnd(endCam->describeGpu());

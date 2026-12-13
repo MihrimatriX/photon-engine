@@ -3,6 +3,7 @@
 // proje kaydetme/açma ve viewport görüntüsünü dışa aktarma.
 #include "app/application.h"
 #include "app/camera_keys.h"
+#include "scene/placement.h"
 #include "scene/package.h"
 #include "scene/model_import.h"
 #include "scene/project_io.h"
@@ -328,6 +329,7 @@ void Application::newScene() {
     clearSelection();
     m_s.camera = OrbitCamera{};
     m_s.settings.exposure = 0.0f;
+    m_s.settings.photo = PhotoExposure{};
     markDocumentChanged();
     m_s.documentDirty = false;
 }
@@ -569,17 +571,33 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
     const bool wasEmpty = m_s.graph.empty();
     // Zemine oturt: modelin en alt noktası y = 0 olsun; boş sahnede merkeze al. Viewport'a
     // bırakıldıysa tabanının ortası bırakılan noktaya gelir (yüzeyin üstüne konur).
+    // Bırakma noktası yoksa içe aktarma ayarındaki yerleşim: zemine, var olan içeriğin yanına
+    // ya da dosyadaki özgün konum (scene/placement.h).
     const AABB box = SceneGraph::nodeWorldBounds(*node);
+    const float sceneTypicalSize = typicalObjectSize(m_s.graph);
     if (box.pMin.x <= box.pMax.x) {
-        Vec3f shift(0.0f, -box.pMin.y, 0.0f);
+        Vec3f shift;
         const Vec3f c = box.centroid();
         if (placeAt && !wasEmpty) {
             shift = Vec3f(placeAt->x - c.x, placeAt->y - box.pMin.y, placeAt->z - c.z);
-        } else if (wasEmpty) {
-            shift.x = -c.x;
-            shift.z = -c.z;
+        } else {
+            const AABB sceneBox = wasEmpty ? AABB::empty() : m_s.graph.worldBounds();
+            shift = placementShift(static_cast<ImportPlacement>(std::clamp(m_s.importPrefs.placement, 0, 2)), box, sceneBox);
         }
         node->localTransform = Transform::translate(shift) * node->localTransform;
+    }
+    // Birim hatası sezgisi: model sahnedeki nesnelere (boş sahnede ürün ölçeğine) göre aşırı
+    // büyük ya da küçükse öneri saklanır; Nesne → Boyut'ta tek tıkla uygulanır.
+    m_s.unitHint = AppState::UnitHint{};
+    std::string unitNote;
+    if (box.pMin.x <= box.pMax.x) {
+        const Vec3f d = box.diagonal();
+        const UnitSuggestion fix = suggestUnitFix(std::max({d.x, d.y, d.z}), sceneTypicalSize);
+        if (fix.valid()) {
+            m_s.unitHint = AppState::UnitHint{node->uid, fix.factor, fix.description};
+            unitNote = "Model sahneye göre çok " + std::string(fix.factor < 1.0f ? "büyük" : "küçük") +
+                       ": birim farklı olabilir (Nesne → Boyut: " + fix.description + ")";
+        }
     }
     const uint64_t uid = node->uid;
     size_t parts = 0;
@@ -655,7 +673,8 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
     if (dccTracks) msg += ", " + std::to_string(dccTracks) + " kamera animasyonu";
     msg += ")";
     for (const auto& w : warnings) msg += "  ·  " + w;
-    setStatus(msg, !warnings.empty());
+    if (!unitNote.empty()) msg += "  ·  " + unitNote;
+    setStatus(msg, !warnings.empty() || !unitNote.empty());
 }
 
 // ── Malzeme / ortam / stüdyo ─────────────────────────────────────────────
@@ -1207,6 +1226,8 @@ ProjectData Application::currentProjectData() const {
     d.camera = cameraJson(m_s.camera);
     d.render = {{"toneMap", static_cast<int>(m_s.settings.tmo)}, {"ocio", ocioViewToJson(m_s.settings.ocio)},
                 {"exposure", m_s.settings.exposure},
+                {"photoExposure", {{"enabled", m_s.settings.photo.enabled}, {"fNumber", m_s.settings.photo.fNumber},
+                                   {"shutter", m_s.settings.photo.shutterSeconds}, {"iso", m_s.settings.photo.iso}}},
                 {"maxBounces", m_s.settings.maxBounces}, {"denoise", m_s.denoise},
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
@@ -1344,6 +1365,14 @@ bool Application::openProject(const std::string& path, bool recovery) {
         std::clamp(d.render.value("toneMap", static_cast<int>(m_s.settings.tmo)), 0, kToneMapOperatorMax));
     m_s.settings.ocio = ocioViewFromJson(d.render.value("ocio", json::object()));
     m_s.settings.exposure = d.render.value("exposure", m_s.settings.exposure);
+    m_s.settings.photo = PhotoExposure{};
+    if (auto pe = d.render.find("photoExposure"); pe != d.render.end() && pe->is_object()) {
+        PhotoExposure& ph = m_s.settings.photo;
+        ph.enabled = pe->value("enabled", false);
+        ph.fNumber = std::clamp(pe->value("fNumber", ph.fNumber), 0.5f, 64.0f);
+        ph.shutterSeconds = std::clamp(pe->value("shutter", ph.shutterSeconds), 1e-5f, 60.0f);
+        ph.iso = std::clamp(pe->value("iso", ph.iso), 25.0f, 409600.0f);
+    }
     m_s.settings.maxBounces = d.render.value("maxBounces", m_s.settings.maxBounces);
     m_s.imager = imagerFromJson(d.render.value("imager", json::object()));
     m_s.settings.clampIndirect = d.render.value("clampIndirect", 0.0f);
@@ -1433,12 +1462,12 @@ void Application::exportViewport() {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     bool ok = false;
     Image shown = *hdr;
-    applyImager(shown, m_s.imager, m_s.settings.exposure);
+    applyImager(shown, m_s.imager, m_s.settings.displayEV());
     if (ext == ".exr") ok = saveImageEXR(*hdr, path);
-    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(shown, path, m_s.settings.tmo, m_s.settings.exposure);
+    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(shown, path, m_s.settings.tmo, m_s.settings.displayEV());
     else if (m_s.environment.background.mode == Background::Mode::Transparent && alpha)
-        ok = saveImagePNGAlpha(shown, *alpha, path, m_s.settings.tmo, m_s.settings.exposure);
-    else ok = saveImagePNG(shown, path, m_s.settings.tmo, m_s.settings.exposure);
+        ok = saveImagePNGAlpha(shown, *alpha, path, m_s.settings.tmo, m_s.settings.displayEV());
+    else ok = saveImagePNG(shown, path, m_s.settings.tmo, m_s.settings.displayEV());
     setStatus(ok ? "Kaydedildi: " + path : "Kaydedilemedi: " + path, !ok);
 }
 

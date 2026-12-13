@@ -237,7 +237,7 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
     const bool denoise = m_s.output.denoise;
     const std::string deviceId = m_s.output.device;
     const ToneMapOperator tmo = m_s.settings.tmo;
-    const float ev = m_s.settings.exposure;
+    const float ev = m_s.settings.displayEV();
     const ImagerSettings imager = m_s.imager;
     const OrbitCamera baseCam = m_s.camera;
 

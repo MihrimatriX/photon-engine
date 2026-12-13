@@ -140,6 +140,32 @@ TEST(Media, DispersiveGlassStaysWhiteInFurnace) {
     EXPECT_NEAR(L.b, 1.0f, 0.04f);
 }
 
+// Rus ruleti camın içindeki yolu, radyans ölçeklemesi (1/η²) yüzünden throughput'u küçük
+// göründüğü için öldürmemeli (F2.16): beyaz fırındaki soğurmasız cam kürede her yol enerjisinin
+// tamamını taşır, yani üretimdeki rulet derinliğiyle (3) TEK TEK örnekler de 1 olmalıdır.
+// Düzeltmeden önce örnekler 0 ya da 2.25'in kuvvetleriydi (ortalama doğru, varyans büyük).
+TEST(Media, RouletteDoesNotKillPathsInsideGlass) {
+    Scene scene;
+    auto glass = std::make_shared<Dielectric>(1.5f, Color3f(1.0f));
+    scene.addShape(std::make_shared<Sphere>(Vec3f(0.0f), 1.0f, glass.get()));
+    scene.setEnvironment(whiteFurnace());
+    scene.buildAccelerator();
+
+    PathTracer pt(64, 3);
+    IndependentSampler sampler(7);
+    for (const Vec3f& o : {Vec3f(0.35f, 0.2f, 10.0f), Vec3f(0.9f, 0.1f, 10.0f), Vec3f(0.0f, 0.97f, 10.0f)}) {
+        const Ray ray(o, Vec3f(0, 0, -1));
+        float lo = 1e9f, hi = -1e9f;
+        for (int i = 0; i < 4000; ++i) {
+            const Color3f L = pt.Li(ray, scene, sampler);
+            lo = std::min({lo, L.r, L.g, L.b});
+            hi = std::max({hi, L.r, L.g, L.b});
+        }
+        EXPECT_GT(lo, 0.999f) << "x = " << o.x << ", y = " << o.y;
+        EXPECT_LT(hi, 1.001f) << "x = " << o.x << ", y = " << o.y;
+    }
+}
+
 TEST(Spectral, WavelengthWeightsAverageToWhite) {
     Color3f sum(0.0f);
     const int n = 100000;

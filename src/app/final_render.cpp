@@ -95,7 +95,7 @@ void Application::startFinalRender() {
     rs.numThreads = 0;
     const bool transparent = m_s.environment.background.mode == Background::Mode::Transparent;
     const ToneMapOperator tmo = m_s.settings.tmo;
-    const float ev = m_s.settings.exposure;
+    const float ev = m_s.settings.displayEV();
     const ImagerSettings imager = m_s.imager;
 
     job.cancel = false;
@@ -220,7 +220,7 @@ void Application::startTurntable() {
     const std::string deviceId = m_s.output.device;
     const int frames = std::max(4, m_s.output.turntableFrames);
     const ToneMapOperator tmo = m_s.settings.tmo;
-    const float ev = m_s.settings.exposure;
+    const float ev = m_s.settings.displayEV();
     const ImagerSettings imager = m_s.imager;
     const CameraParams base = cameraParams();
 

@@ -330,6 +330,8 @@ private:
     void drawEnvironmentProps();
     void drawLightProps();
     void drawVolumeProps(SceneNode& node);
+    void drawPhotoExposureProps(); ///< Görüntü sekmesi: diyafram, enstantane, ISO
+    void drawSizeSection(SceneNode& node); ///< Nesne sekmesi: gerçek boyut, birim düzeltme, 90° döndürme
     void drawCameraProps();
     void drawImageProps();
     void drawRenderDialog();

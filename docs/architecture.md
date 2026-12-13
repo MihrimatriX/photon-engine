@@ -440,8 +440,17 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   (`geometry/disk.*`, `sphere.*`, `cylinder.*`) tek yüzlü yayıcı olarak eklenir; NEE ve BSDF
   isabeti aynı yüzeyi gördüğü için MIS tutarlıdır. GPU'da aynı şekiller ikincil BVH'dedir.
 - **Ortam ışığı:** luminance × sin θ dağılımından 2B CDF + isteğe bağlı güneş konisi (karışım pdf'i).
+- **Pozlama:** `RenderSettings::displayEV()` = EV telafisi + `PhotoExposure::ev()` (`core/image/exposure.h`:
+  EV100 = log2(N²/t) − log2(ISO/100); referans f/8, 1/125 sn, ISO 100 → 0). Ton eşleme, görüntüleyici ve
+  dosya kaydı yalnız bunu okur; birikim sıfırlanmaz. Animasyonda hareket bulanıklığı süresi
+  `shutterFraction(fps)`'ten gelir.
 - **Delta yüzeyler** (`Material::isDelta()`): ayna ve pürüzsüz camda NEE yapılmaz.
-- **Rus ruleti:** throughput'un en büyük bileşenine göre. **Parlama sınırı** (isteğe bağlı) yalnız
+- **Rus ruleti:** 3. sekmeden sonra, throughput'un en büyük bileşeni × yolun geçtiği kırılmaların η²
+  çarpımına göre (`Material::refractiveIndex`; PBRT-v4 `etaScale`). Radyans ölçeklemesi (1/η²) camdan
+  çıkınca geri geldiği için yolun gerçek katkısını göstermez; çarpansız rulette cam içi yollar (kostikler)
+  gereksiz ölüyordu. Denenip alınmayanlar (kostikli Cornell, verim = 1/(relMSE·süre), taban 4.2): yalnız η²
+  6.5 (seçilen), + %95 üst sınır 6.0, başlangıç 1. sekme 6.6 / 5. sekme 6.2 / 8. sekme 7.3 (kazanç sahneye
+  bağlı ve sığ sahnelerde süre kaybı; 3 kaldı). GPU çekirdeklerinde henüz yok. **Parlama sınırı** (isteğe bağlı) yalnız
   ikinci ve sonraki delta-olmayan köşeden bulunan ışığa uygulanır.
 - **Örnekleyici** (`samplers/`): Owen karıştırmalı Sobol (Burley 2020), Sobol'ün ilk iki boyutu her
   boyut çiftinde yeniden kullanılır (dolgu). İki örnekleme deseni (`RenderSettings::samplingPattern`):

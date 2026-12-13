@@ -110,6 +110,7 @@ void Application::loadPrefs() {
             p.importCameras = ip->value("cameras", p.importCameras);
             p.cadQuality = std::clamp(ip->value("cadQuality", p.cadQuality), 0, 3);
             p.materialTemplate = ip->value("materialTemplate", p.materialTemplate);
+            p.placement = std::clamp(ip->value("placement", p.placement), 0, 2);
         }
         for (const auto& r : j.value("recent", nlohmann::json::array()))
             if (r.is_string()) m_s.recentFiles.push_back(r.get<std::string>());
@@ -127,7 +128,7 @@ void Application::savePrefs() {
     nlohmann::json j;
     j["import"] = {{"unit", p.unit}, {"zUp", p.zUp}, {"alembicFps", p.alembicFps}, {"dontAsk", p.dontAsk},
                    {"lights", p.importLights}, {"cameras", p.importCameras}, {"cadQuality", p.cadQuality},
-                   {"materialTemplate", p.materialTemplate}};
+                   {"materialTemplate", p.materialTemplate}, {"placement", p.placement}};
     j["recent"] = m_s.recentFiles;
     j["favoriteMaterials"] = m_s.favoriteMaterials;
     j["renderDevice"] = m_s.output.device; // makineye özgü: projeye değil tercihlere
@@ -511,7 +512,7 @@ void Application::frame(float dt) {
     // Kamera ve ekran ayarlarını render thread'ine ilet (değişmediyse etkisiz).
     m_s.viewport.setCamera(cameraParams(), true);
     if (m_s.settings.tmo == ToneMapOperator::Ocio) setOcioView(m_s.settings.ocio); // değişmediyse etkisiz
-    m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.exposure);
+    m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.displayEV());
     m_s.viewport.setImager(m_s.imager);
     m_s.viewport.setSettings(m_s.settings);
     m_s.viewport.setDenoise(m_s.denoise);
@@ -681,6 +682,11 @@ int Application::run() {
         m_s.compositionGuide = 3;
     }
     else if (ui == "image") m_s.rightTab = 5;
+    else if (ui == "photo") { // fotoğrafik pozlama: f/8, 1/125 sn, ISO 400 → +2 EV
+        m_s.rightTab = 5;
+        m_s.settings.photo.enabled = true;
+        m_s.settings.photo.iso = 400.0f;
+    }
     else if (ui == "ocio") { m_s.rightTab = 5; m_s.settings.tmo = ToneMapOperator::Ocio; } // OCIO görünüm paneli
     else if (ui.rfind("import:", 0) == 0) {
         // İçe aktarma penceresi, bir modelin viewport'a bırakılmış hâli (imleç ortada).

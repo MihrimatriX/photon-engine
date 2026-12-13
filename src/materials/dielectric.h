@@ -66,6 +66,7 @@ public:
     float scatterAnisotropy() const { return m_scatterAniso; }
 
     bool isVolumeBoundary() const override { return !m_thinWalled; }
+    float refractiveIndex(const SurfaceInteraction& si) const override { return m_thinWalled ? 0.0f : iorAt(si); }
     const Medium* interiorMedium() const override {
         return (m_thinWalled || m_medium.empty()) ? nullptr : &m_medium;
     }

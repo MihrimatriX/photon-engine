@@ -9,6 +9,7 @@
 //   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
 //   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
 //   --sampler blue-noise|sobol (örnekleme deseni; varsayılan mavi gürültü),
+//   --fnumber 8 --shutter-speed 1/125 --iso 100 (fotoğrafik pozlama; bu üçlü 0 EV'dir),
 //   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
 //   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
 //   photon_render --hydra sahne.usda [--camera /Kamera] [...]
@@ -70,6 +71,9 @@ struct Options {
     float clamp = -1.0f;  ///< < 0 → projedeki değer
     float timeLimit = 0.0f;
     bool passes = false;       ///< çok katmanlı EXR (yalnız .exr çıktı)
+    float fNumber = 0.0f;      ///< > 0 → fotoğrafik pozlama: diyafram (f/N)
+    float iso = 0.0f;          ///< > 0 → fotoğrafik pozlama: ISO
+    std::string shutterSpeed;  ///< "1/125" ya da saniye → fotoğrafik pozlama: enstantane
     std::string sampler;       ///< "sobol" | "blue-noise"; boş → projedeki değer (yoksa blue-noise)
     std::string filter;        ///< boş → projedeki değer
     float filterWidth = 0.0f;  ///< ≤ 0 → projedeki / filtrenin varsayılanı
@@ -92,6 +96,7 @@ void usage() {
                  "              [--noise 0.02] [--min-spp N] [--clamp X] [--time saniye]\n"
                  "              [--filter box|triangle|gaussian|blackman-harris] [--filter-width piksel]\n"
                  "              [--sampler blue-noise|sobol]  (örnekleme deseni; varsayılan mavi gürültü)\n"
+                 "              [--fnumber 8] [--shutter-speed 1/125] [--iso 100]  (fotoğrafik pozlama; f/8, 1/125, ISO 100 = 0 EV)\n"
                  "              [--passes]  (çıktı .exr: render geçişleri, LG_*, Cryptomatte tek dosyada)\n"
                  "              [--motion-blur] [--shutter 180] [--guiding]\n"
                  "              [--device auto|cpu|vulkan:0|hybrid] [--gpu-mode auto|megakernel|wavefront|rt] [--list-devices]\n"
@@ -279,6 +284,9 @@ int main(int argc, char** argv) {
         else if (a == "--time") o.timeLimit = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--filter") o.filter = next();
         else if (a == "--sampler") o.sampler = next();
+        else if (a == "--fnumber") o.fNumber = static_cast<float>(std::atof(next().c_str()));
+        else if (a == "--iso") o.iso = static_cast<float>(std::atof(next().c_str()));
+        else if (a == "--shutter-speed") o.shutterSpeed = next();
         else if (a == "--passes") o.passes = true;
         else if (a == "--filter-width") o.filterWidth = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--device") o.device = next();
@@ -394,6 +402,24 @@ int main(int argc, char** argv) {
     if (isOcioToneMap(rs.tmo) && !colorManagementAvailable())
         std::cerr << "Uyarı: bu derlemede OpenColorIO yok, ACES 1 eğrisi kullanılıyor\n";
     rs.exposure = data.render.value("exposure", 0.0f);
+    if (auto pe = data.render.find("photoExposure"); pe != data.render.end() && pe->is_object()) {
+        rs.photo.enabled = pe->value("enabled", false);
+        rs.photo.fNumber = std::clamp(pe->value("fNumber", rs.photo.fNumber), 0.5f, 64.0f);
+        rs.photo.shutterSeconds = std::clamp(pe->value("shutter", rs.photo.shutterSeconds), 1e-5f, 60.0f);
+        rs.photo.iso = std::clamp(pe->value("iso", rs.photo.iso), 25.0f, 409600.0f);
+    }
+    // Komut satırındaki herhangi bir fotoğrafik ayar kipi açar; verilmeyenler projeden / referanstan.
+    if (o.fNumber > 0.0f || o.iso > 0.0f || !o.shutterSpeed.empty()) {
+        rs.photo.enabled = true;
+        if (o.fNumber > 0.0f) rs.photo.fNumber = std::clamp(o.fNumber, 0.5f, 64.0f);
+        if (o.iso > 0.0f) rs.photo.iso = std::clamp(o.iso, 25.0f, 409600.0f);
+        if (!o.shutterSpeed.empty() && !parseShutterSeconds(o.shutterSpeed, rs.photo.shutterSeconds)) {
+            std::cerr << "Geçersiz enstantane: " << o.shutterSpeed << " (ör. 1/125 ya da 0.5)" << std::endl;
+            return 1;
+        }
+        std::cout << "Fotoğrafik pozlama: f/" << rs.photo.fNumber << ", " << formatShutterSeconds(rs.photo.shutterSeconds)
+                  << " sn, ISO " << rs.photo.iso << " → " << (rs.photo.ev() >= 0.0f ? "+" : "") << rs.photo.ev() << " EV\n";
+    }
     rs.adaptiveSampling = o.noise > 0.0f;
     if (o.noise > 0.0f) rs.noiseThreshold = o.noise;
     rs.minAdaptiveSamples = o.minSpp;
@@ -473,7 +499,7 @@ int main(int argc, char** argv) {
                   << (session.converged() ? ", tüm pikseller eşiğin altında" : "") << "\n";
 
     // Görüntüleyici (bloom, glare, beyaz dengesi...) ekran çıktılarına uygulanır; EXR ham kalır.
-    if (ext != ".exr") applyImager(img, imager, rs.exposure);
+    if (ext != ".exr") applyImager(img, imager, rs.displayEV());
     bool ok;
     if (ext == ".exr" && o.passes) {
         std::vector<Image> storage;
@@ -483,8 +509,8 @@ int main(int argc, char** argv) {
         const Image alpha = session.resolveAlpha();
         ok = saveMultiLayerEXR(o.out, img, &alpha, layers, cryptoMeta);
     } else if (ext == ".exr") ok = saveImageEXR(img, o.out);
-    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(img, o.out, rs.tmo, rs.exposure);
-    else ok = saveImagePNG(img, o.out, rs.tmo, rs.exposure);
+    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(img, o.out, rs.tmo, rs.displayEV());
+    else ok = saveImagePNG(img, o.out, rs.tmo, rs.displayEV());
 
     const double loadS = std::chrono::duration<double>(tLoad - t0).count();
     const double renderS = std::chrono::duration<double>(tDone - tRender).count();

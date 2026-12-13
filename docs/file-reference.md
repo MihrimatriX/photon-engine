@@ -411,6 +411,24 @@ cryptomatte.h — Psyop Cryptomatte 1.2.0: MurmurHash3-32 → IEEE-754 float32 k
 piksel başına kapsama sıralı (ID, coverage) birikimi ve OpenEXR manifest üstverisi.
 Nuke, Blender, Fusion ve After Effects ile birebir uyumlu nesne/malzeme maskeleri üretir.
 
+### `src/core/image/exposure.h`
+
+exposure.h — Fotoğrafik (fiziksel) pozlama: diyafram (f-sayısı), enstantane süresi ve ISO'dan
+pozlama değeri (EV). Gerçek kameradaki pozlama üçgeninin karşılığıdır.
+
+Sensöre düşen ışık miktarı H ∝ L · t / N² (L sahne parlaklığı, t enstantane, N f-sayısı), ISO
+ise sensörün kazancıdır. Fotoğrafçılar bunu tek sayıda toplar:
+    EV100 = log2(N² / t) − log2(ISO / 100)
+EV100 bir büyürse görüntü bir durak (yarı yarıya) kararır. Motorun ışık birimleri görelidir
+(ışık "gücü" cd/m² değil), bu yüzden mutlak bir kalibrasyon yerine bir referans ayar seçilir:
+f/8, 1/125 sn, ISO 100 (EV100 ≈ 13) görüntüyü DEĞİŞTİRMEZ. Diğer ayarlar bu referansa göre
+durak olarak parlatır ya da karartır: ISO 200 → +1 EV, 1/250 sn → −1 EV, f/5.6 → +1 EV.
+
+Bu yalnız bir parlaklık çarpanı değildir; aynı üç sayı görüntünün başka özelliklerini de
+belirler ve uygulama bunları birlikte sürer: f-sayısı alan derinliğini (mercek açıklığı =
+odak uzaklığı / 2N), enstantane süresi hareket bulanıklığının uzunluğunu (shutterFraction).
+Pozlama ton eşlemeden önce uygulanan bir çarpandır: render birikimini sıfırlamaz.
+
 ### `src/core/image/film.cpp`
 
 film.cpp — Film uygulaması: örnek ekleme (geçersizleri reddederek) ve ortalama çözümleme.
@@ -1480,6 +1498,7 @@ Ek seçenekler: --threads N, --no-denoise, --bounces N, --stats stats.json,
   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
   --sampler blue-noise|sobol (örnekleme deseni; varsayılan mavi gürültü),
+  --fnumber 8 --shutter-speed 1/125 --iso 100 (fotoğrafik pozlama; bu üçlü 0 EV'dir),
   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
   photon_render --hydra sahne.usda [--camera /Kamera] [...]
@@ -1898,6 +1917,20 @@ render ayarları proje JSON'undadır.
 Açma: paket kullanıcı veri klasöründeki önbelleğe (packages/<karma>) çıkarılır ve oradan
 yüklenir; aynı paket ikinci kez açılınca yeniden çıkarılmaz. Okuma güvenilmeyen dosyaya
 karşı denetlidir (zip.h: güvensiz yol, CRC, boyut sınırları).
+
+### `src/scene/placement.cpp`
+
+placement.cpp — Yerleştirme ve boyutlandırma yardımcılarının uygulaması. Dönüşümler dünya
+uzayında kurulur ve düğümün ebeveynine göre yerel dönüşüme çevrilir; böylece grup içindeki
+(dönmüş / ölçeklenmiş ebeveynli) düğümlerde de sonuç dünya eksenlerine göredir.
+
+### `src/scene/placement.h`
+
+placement.h — İçe aktarılan modeli sahneye yerleştirme ve boyutlandırma yardımcıları:
+zemine oturtma, var olan içeriğin yanına koyma, birim hatası tahmini (mm ↔ m, inç ...),
+tabanı sabit tutarak ölçekleme ve gerçek boyuta (ör. yükseklik = 120 mm) getirme.
+Hepsi SceneGraph düğümleri ve sınır kutuları üzerinde çalışan saf işlevlerdir (arayüz yok);
+uygulama bunları içe aktarma sonrasında ve Özellikler → Nesne → Boyut bölümünde kullanır.
 
 ### `src/scene/primitives.cpp`
 

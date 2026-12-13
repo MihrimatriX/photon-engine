@@ -6,6 +6,7 @@
 /// @brief Global render configuration structure for PhotonEngine.
 
 #include "core/color/color_management.h"
+#include "core/image/exposure.h"
 #include "core/image/pixel_filter.h"
 #include "core/image/tone_mapping.h"
 
@@ -37,7 +38,11 @@ struct RenderSettings {
     int numThreads = 0;                ///< 0 = hardware_concurrency (full-render dialog override)
 
     ToneMapOperator tmo = ToneMapOperator::PBRNeutral; ///< Ton eşleme operatörü
-    float exposure = 0.0f;             ///< Exposure value (EV stops)
+    float exposure = 0.0f;             ///< Pozlama telafisi (EV, durak): fotoğrafik pozlamanın üstüne eklenir
+    PhotoExposure photo;               ///< Fotoğrafik pozlama: diyafram, enstantane, ISO (core/image/exposure.h)
+    /// Görüntüye uygulanan toplam pozlama (EV): telafi + fotoğrafik pozlama. Ton eşleme,
+    /// görüntüleyici ve dosyaya kayıt bunu kullanır.
+    float displayEV() const { return exposure + photo.ev(); }
     OcioView ocio;                     ///< tmo == Ocio iken yapılandırma/ekran/görünüm/look
 
     bool adaptiveSampling = false;     ///< Temizlenen pikseller erken durur (gürültü eşiği)

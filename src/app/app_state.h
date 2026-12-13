@@ -185,7 +185,15 @@ struct AppState {
         bool importCameras = true; ///< FBX: kameraları kayıtlı kamera / animasyon olarak ekle
         int cadQuality = 1;        ///< STEP/IGES üçgenleme: 0 taslak, 1 normal, 2 ince, 3 çok ince
         std::string materialTemplate; ///< içe aktarınca uygulanan malzeme şablonu (id; boş = yok)
+        int placement = 0;         ///< ImportPlacement: 0 zemine oturt, 1 sahnenin yanına, 2 özgün konum
     } importPrefs;
+    /// Son içe aktarılan modelde sezilen birim hatası (scene/placement.h suggestUnitFix):
+    /// Özellikler → Nesne → Boyut'ta tek tıkla düzeltme olarak sunulur. uid 0 = öneri yok.
+    struct UnitHint {
+        uint64_t uid = 0;
+        float factor = 1.0f;
+        std::string description;
+    } unitHint;
     /// Malzeme şablonları: önce uygulamayla gelenler (assets/material_templates), sonra kullanıcınınkiler.
     std::vector<MaterialTemplate> templates;
     struct TemplatesUi {

@@ -74,6 +74,7 @@ public:
     void setSheenColor(const Color3f& c) { m_sheenColor = c.clamp(0.0f, 1.0f); m_hasSheenColor = true; }
     void clearCustomSheenColor() { m_sheenColor = Color3f(1.0f); m_hasSheenColor = false; }
     bool isVolumeBoundary() const override { return m_specularTransmission > 0.0f; }
+    float refractiveIndex(const SurfaceInteraction&) const override { return m_specularTransmission > 0.0f ? m_ior : 0.0f; }
     void setAnisotropy(float v) { m_anisotropy = std::clamp(v, 0.0f, 1.0f); }
     void setSheen(float v) { m_sheen = std::clamp(v, 0.0f, 1.0f); }
     /// Kumaş parlamasının (Charlie sheen) lif dağınıklığı: küçük → ince, keskin kenar parlaması

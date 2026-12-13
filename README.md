@@ -60,6 +60,10 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   Sobol dizisi (Burley 2020) pikseller arasında Morton sırasıyla paylaştırılır, gürültü ince taneli
   olur. Piksel başına hata ve hız aynı kalır; düşük frekanslı hata vitrin sahnesinde 1 örnekte %17,
   16 örnekte %8 düşer, 1 örnek + gürültü giderme (viewport'ta hareket) %13 daha doğru.
+- **Cam içinde Rus ruleti düzeltmesi** (PBRT-v4 / Mitsuba'daki η² ölçeği): kırılan yolun radyans
+  ölçeklemesi (1/η²) rulette yok sayılır; önceden camın içindeki her yol enerjisi azalmadığı hâlde
+  %56 olasılıkla öldürülüyordu. Kostikli Cornell kutusunda eşit örnekte relMSE 0.0213 → 0.0131
+  (%39 az), verim 1.56×; camsız sahnede görüntü değişmez.
 - **Tekrarlanabilir:** aynı sahne, iş parçacığı sayısından ve karo boyutundan bağımsız olarak bit bit
   aynı görüntüyü verir.
 - Intel Embree 4, Intel Open Image Denoise 2.5.
@@ -96,6 +100,9 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   halkalanma yok). Kenarlarda merdivenlenme ve moiré azalır.
 - **Görüntüleyici (imager):** bloom, yıldız parlaması (glare), beyaz dengesi (K + ton), kontrast,
   doygunluk, vinyet, renk sapması; viewport ve son render'da (EXR ham kalır).
+- **Fotoğrafik pozlama:** diyafram (f-sayısı), enstantane süresi ve ISO; her durak bir EV. f/8, 1/125 sn,
+  ISO 100 görüntüyü değiştirmez (ışık birimleri göreli olduğu için referans ayar). Diyafram alan
+  derinliğiyle, enstantane kamera animasyonundaki hareket bulanıklığıyla aynı sayıdır. EV telafisi üstüne eklenir.
 - Ton eşleme: **Khronos PBR Nötr** (ürün renkleri için), AgX, **ACES 2.0**, ACES 1, Hable; EV pozlama; sRGB + titreşimli 8-bit.
 - **Renk yönetimi (OpenColorIO 2.6):** ACES 2.0 görünüm dönüşümü OCIO'nun yerleşik ACES 2.1
   yapılandırmasıyla birebir (dosyaya kayıt OCIO'nun kendisiyle, viewport 97³ LUT ile); **OCIO görünümü**
@@ -183,7 +190,8 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   (`EXT_texture_webp`). Henüz yok: KTX2/BasisU dokular, emisyon dokusu (ortalaması alınır), animasyon,
   malzeme varyantı seçimi (varsayılanlar alınır); her biri içe aktarma uyarısıyla bildirilir.
 - OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi, CAD üçgenleme kalitesi; VDB için de birim ve eksen;
-  "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
+  **yerleşim**: zemine oturt / sahnedeki nesnelerin yanına koy (çakışmaz) / dosyadaki özgün konum (aynı
+  montajın ayrı dosyalardaki parçaları için); "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
   bırakma, **son dosyalar** menüsü.
 
 **3ds Max, Maya ve Blender**
@@ -221,6 +229,10 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - UI'ı asla bekletmeyen render thread'i; sürüklerken düşük çözünürlük + anlık OIDN (çözünürlük merdiveni).
 - Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.
 - Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable kare dizisi.
+- **Boyut** (Özellikler → Nesne): modelin gerçek ölçüleri mm / cm / m olarak görünür; bir ölçüyü yazınca
+  model oranları korunarak o boyuta gelir, tabanı zeminde kalır. **Birim düzeltme** (mm ↔ m, cm, inç) ve
+  yatık gelen model için **90° döndürme** tek tıkla. İçe aktarılan model sahneye göre aşırı büyük ya da
+  küçükse (ör. milimetre çizilmiş, metre sanılmış) uygulama bunu sezer ve düzeltmeyi önerir.
 - **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
 - **Etiketler** (logo, ürün etiketi, çıkartma): saydam PNG parçanın yüzeyine düzlemsel izdüşümle yapışır ve parçayla birlikte hareket eder. Her malzemenin üstüne konabilir (cam şişe, krom, boya); etiketin kendi pürüzlülüğü ve metaliği vardır (kâğıt, parlak baskı, metal folyo). Yumuşak alfa kenarları ve yarı saydam etiketler yansız karışır, üst üste etiketlerde son eklenen üsttedir. Malzemeyle kaydedilir, varyasyonlara girer, malzeme değiştirilince parçada kalır. Şimdilik CPU'da render edilir.
 - **Malzeme şablonları** (CAD montajları için): yüzlerce parçayı adlarına, üst grup adlarına ve kaynak dosyadaki malzeme adına göre tek adımda gerçek malzemelere çevirir ("Vida M3" → paslanmaz çelik, "Ön Cam" → cam, "Conta" → kauçuk). Türkçe ve İngilizce adları tanır ("CIVATA" = "cıvata" = "civata", "Camlar", "vidaları"), bütün kelime eşleştirir ("cam" "Camera"yı yakalamaz). Rengi koru seçeneği CAD renklerini saklar; aynı kurala düşen parçalar tek malzemeyi paylaşır. Hazır şablon 23 kural içerir; kendi şablonunuzu canlı eşleşme önizlemesiyle düzenleyebilir, içe aktarırken otomatik uygulatabilirsiniz.
@@ -308,7 +320,7 @@ build\release\photon_render.exe --hydra sahne.usda --camera /Kamera --spp 256 --
 `--tonemap aces2|agx|pbr-neutral|aces1|filmic|reinhard|linear|ocio` (projedekinin yerine),
 `--ocio-config yol.ocio --ocio-display "sRGB - Display" --ocio-view ... --ocio-look ...` (OCIO görünümü),
 `--filter blackman-harris --filter-width 1.5` (piksel filtresi), `--sampler blue-noise|sobol` (örnekleme
-deseni; varsayılan mavi gürültü), `--passes` (çıktı `.exr` ise tüm
+deseni; varsayılan mavi gürültü), `--fnumber 8 --shutter-speed 1/125 --iso 100` (fotoğrafik pozlama; herhangi biri kipi açar), `--passes` (çıktı `.exr` ise tüm
 render geçişleri tek dosyada), `--device auto|cpu|cuda:0` ve `--list-devices` (render cihazları). Model olarak `.obj`, `.gltf`, `.glb`, `.fbx`, `.abc`, `.usd`/`.usda`/`.usdc`/`.usdz` verilebilir.
 Projedeki görüntüleyici ayarları PNG/JPEG çıktısına uygulanır.
 
@@ -352,7 +364,8 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 ## Kullanım
 
 1. Modeli (FBX / USD / STEP / IGES / Rhino 3DM / Alembic / OBJ / glTF / GLB) ya da hacmi (VDB) pencereye sürükleyin; içe aktarma penceresinde birimi ve
-   yukarı ekseni onaylayın. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
+   yukarı ekseni onaylayın. Dolu sahneye yeni model eklerken **Yerleşim**'i seçin (zemine / yanına / özgün konum); boyutu
+   tutmadıysa **Özellikler → Nesne → Boyut**'ta ölçüyü yazın ya da birimi düzeltin. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
    MaterialX (`.mtlx`) dosyası bırakılırsa malzemeleri kütüphaneye eklenir, seçili parçaya ilki uygulanır.
