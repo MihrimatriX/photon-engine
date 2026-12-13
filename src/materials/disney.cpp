@@ -225,6 +225,24 @@ float pdfSpecTransmission(const Vec3f& woLocal, const Vec3f& wiLocal, const Disn
     return visible * std::abs(wiDotH) / (s * s);
 }
 
+/// Cam arayüzünün kesin (polarize olmayan) Fresnel yansıtması; içeriden bakışta tam iç yansıma 1 verir.
+float glassFresnel(const DisneyMaterial::ShadingParams& p, float woDotH) {
+    return fresnelDielectric(p.frontFace ? woDotH : -woDotH, 1.0f, p.ior);
+}
+
+/// Cam bütçesinin kırılma kolunun pdf'i: h izotrop VNDF'ten, (1 − F(wo·h)) olasılıkla kırılma.
+float pdfGlassTransmission(const Vec3f& woLocal, const Vec3f& wiLocal, const DisneyMaterial::ShadingParams& p) {
+    if (woLocal.z <= 0.0f || wiLocal.z >= 0.0f) return 0.0f;
+    const float etap = p.frontFace ? p.ior : (1.0f / p.ior);
+    Vec3f wm = wiLocal * etap + woLocal;
+    if (wm.lengthSquared() <= 1e-12f) return 0.0f;
+    wm = wm.normalized();
+    if (wm.z < 0.0f) wm = -wm;
+    const float woDotH = woLocal.dot(wm);
+    if (woDotH <= 0.0f) return 0.0f;
+    return (1.0f - glassFresnel(p, woDotH)) * pdfSpecTransmission(woLocal, wiLocal, p);
+}
+
 /// Tüm lobların toplamı f(wo, wi), yerel çerçevede.
 Color3f evalLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::ShadingParams& p,
                   LobeSplit* split = nullptr) {
@@ -328,12 +346,25 @@ void lobeWeights(const DisneyMaterial::ShadingParams& p, float& pCoat, float& pS
     }
     const float rem = 1.0f - pCoat;
     const float st = std::clamp(p.specularTransmission, 0.0f, 1.0f) * (1.0f - p.metallic);
-    // Yalıtkan speküler payı lobun ağırlığıyla (specular < 0.5) küçülür. Geçirgen yüzeyde (cam) içeriden
-    // toplam iç yansıma speküler lobdan örneklendiği için pay korunur.
-    pSpec = rem * lerp(0.5f * (st > 0.0f ? 1.0f : dielectricWeight(p)), 1.0f, p.metallic);
-    float pRest = rem - pSpec;
-    const float pSt = pRest * st;
-    pRest -= pSt;
+    float pRest, pSt;
+    if (st > 0.0f) {
+        // Geçirgen (cam) pay: yansıma + kırılma TEK bütçedir (pSt); ikisi arasındaki seçim sabit
+        // değil, örneklenen mikro-yüzeyin Fresnel'ine göre yapılır (sampleGlassLobe). Sabit %50/%50
+        // seçimde kırılan yolun ağırlığı ≈ 2(1 − F), tam iç yansımada (F = 1) yansıyan yolun ağırlığı
+        // 2 oluyordu: camın içinde art arda k iç yansıma 2^k ağırlık demekti (nadir ama devasa
+        // örnekler; görüntü ortalaması binlerce örnekte bile yüzde birkaç oynuyordu).
+        // A: yalıtkanın eski düzendeki yarım payı. Opak kısım (1 − st) A'yı speküler ve difüz arasında
+        // böler; geçirgen kısım 2A·st'nin tamamını cama verir.
+        const float A = 0.5f * rem * (1.0f - p.metallic);
+        pSpec = rem * p.metallic + A * (1.0f - st);
+        pSt = 2.0f * A * st;
+        pRest = A * (1.0f - st);
+    } else {
+        // Yalıtkan speküler payı lobun ağırlığıyla (specular < 0.5) küçülür.
+        pSpec = rem * lerp(0.5f * dielectricWeight(p), 1.0f, p.metallic);
+        pRest = rem - pSpec;
+        pSt = 0.0f;
+    }
     const float dTrans = std::clamp(p.diffuseTransmission, 0.0f, 1.0f);
     pTrans = pRest * dTrans;
     pDiffRefl = pRest - pTrans;
@@ -356,7 +387,7 @@ float pdfLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::ShadingPa
     if (wiLocal.z <= 0.0f) {
         float pdf = 0.0f;
         if (pTrans > 0.0f) pdf += pTrans * cosineHemispherePdf(-wiLocal.z);
-        if (pSpecTrans > 0.0f) pdf += pSpecTrans * pdfSpecTransmission(woLocal, wiLocal, p);
+        if (pSpecTrans > 0.0f) pdf += pSpecTrans * pdfGlassTransmission(woLocal, wiLocal, p);
         return pdf;
     }
 
@@ -380,7 +411,14 @@ float pdfLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::ShadingPa
         pdfCoat = ggxVisiblePdf(woLocal, hLocal, alphaC, alphaC) / (4.0f * cosThetaD);
     }
 
-    return pDiffRefl * pdfDiffuse + pSpec * pdfSpecular + pCoat * pdfCoat;
+    // Camın yansıma kolu: izotrop VNDF'ten h, F(wo·h) olasılıkla yansıma (sampleGlassLobe).
+    float pdfGlass = 0.0f;
+    if (pSpecTrans > 0.0f) {
+        const float alpha = ggxClampAlpha(p.roughness * p.roughness);
+        pdfGlass = glassFresnel(p, cosThetaD) * ggxVisiblePdf(woLocal, hLocal, alpha, alpha) / (4.0f * cosThetaD);
+    }
+
+    return pDiffRefl * pdfDiffuse + pSpec * pdfSpecular + pCoat * pdfCoat + pSpecTrans * pdfGlass;
 }
 
 /// Taban speküler lobundan (ya da pul lobundan) VNDF ile yön; sonuç makro yerel çerçevede.
@@ -401,10 +439,20 @@ bool sampleSpecularLobe(const DisneyMaterial::ShadingParams& p, const Frame& fra
     return wiLocal.z > 0.0f;
 }
 
-bool sampleSpecTransLobe(const DisneyMaterial::ShadingParams& p, const Vec3f& woLocal,
-                         float u1, float u2, Vec3f& wiLocal) {
+/// Cam bütçesinden yön (PBRT-v4 DielectricBxDF gibi): mikro-yüzey normali h izotrop VNDF'ten
+/// örneklenir, sonra O mikro-yüzeyin Fresnel'i F(wo·h) olasılıkla yansıma, 1 − F ile kırılma
+/// seçilir (@p ug ∈ [0,1)). Seçim f ile orantılı olduğundan iki kolun ağırlığı da ≈ 1'dir;
+/// tam iç yansımada F = 1 ve yol hep yansır.
+bool sampleGlassLobe(const DisneyMaterial::ShadingParams& p, const Vec3f& woLocal, float ug, float u1, float u2,
+                     Vec3f& wiLocal) {
     const float alpha = ggxClampAlpha(p.roughness * p.roughness);
     const Vec3f wm = ggxSampleVisibleNormal(woLocal, alpha, alpha, u1, u2);
+    const float woDotH = woLocal.dot(wm);
+    if (woDotH <= 0.0f) return false;
+    if (ug < glassFresnel(p, woDotH)) {
+        wiLocal = reflectVec(woLocal, wm);
+        return wiLocal.z > 0.0f;
+    }
     const float eta = p.frontFace ? (1.0f / p.ior) : p.ior;
     if (!refractVec(woLocal, wm, eta, wiLocal)) return false;
     return wiLocal.z < 0.0f;
@@ -678,7 +726,9 @@ bool DisneyMaterial::sample(const Vec3f& wo, const SurfaceInteraction& si, const
         if (!sampleSpecularLobe(p, frame, wo, woLocal, scaledX, sample.y, wiLocal)) return false;
     } else if (xi < pCoat + pSpec + pSpecTrans) {
         float scaledX = std::min((xi - pCoat - pSpec) / std::max(pSpecTrans, 1e-6f), 0.99999994f);
-        if (!sampleSpecTransLobe(p, woLocal, scaledX, sample.y, wiLocal)) return false;
+        // İki sayılı eski arayüz: yansıma/kırılma kararı için üçüncü sayı u1'in alt bitlerinden alınır.
+        const float ug = scaledX * 4096.0f - std::floor(scaledX * 4096.0f);
+        if (!sampleGlassLobe(p, woLocal, ug, scaledX, sample.y, wiLocal)) return false;
     } else if (xi < pCoat + pSpec + pSpecTrans + pDiffRefl) {
         float scaledX = std::min((xi - pCoat - pSpec - pSpecTrans) / std::max(pDiffRefl, 1e-6f), 0.99999994f);
         wiLocal = cosineSampleHemisphere(Vec2f(scaledX, sample.y));
@@ -747,7 +797,8 @@ bool DisneyMaterial::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, f
     } else if (uc < pCoat + pSpec) {
         if (!sampleSpecularLobe(p, frame, wo, woLocal, u.x, u.y, wiLocal)) return false;
     } else if (uc < pCoat + pSpec + pSpecTrans) {
-        if (!sampleSpecTransLobe(p, woLocal, u.x, u.y, wiLocal)) return false;
+        const float ug = std::min((uc - pCoat - pSpec) / pSpecTrans, 0.99999994f); // lob içinde yeniden düzgün
+        if (!sampleGlassLobe(p, woLocal, ug, u.x, u.y, wiLocal)) return false;
     } else if (uc < pCoat + pSpec + pSpecTrans + pDiffRefl) {
         wiLocal = cosineSampleHemisphere(u);
     } else if (uc < pCoat + pSpec + pSpecTrans + pDiffRefl + pSss) {

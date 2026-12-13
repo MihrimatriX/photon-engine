@@ -166,6 +166,43 @@ TEST(Media, RouletteDoesNotKillPathsInsideGlass) {
     }
 }
 
+// Principled cam (Disney, speküler geçirgenlik = 1; USD / glTF / MaterialX camları buna eşlenir):
+// yansıma ve kırılma, örneklenen mikro-yüzeyin Fresnel'ine orantılı seçilir. Sabit %50/%50 seçimde
+// camın içindeki her tam iç yansıma yolun ağırlığını 2'ye katlıyordu (k sekmede 2^k): ortalama doğru,
+// ama tek tek örnekler devasa. Beyaz fırında soğurmasız cam küre ≈ 1 döndürmeli ve HİÇBİR örnek
+// birkaç katından büyük olmamalı.
+TEST(Media, PrincipledGlassHasBoundedSampleWeights) {
+    for (float roughness : {0.0f, 0.3f}) {
+        Scene scene;
+        auto glass = std::make_shared<DisneyMaterial>(Color3f(1.0f), 0.0f, roughness, 0.5f);
+        glass->setSpecularTransmission(1.0f);
+        glass->setIor(1.5f);
+        scene.addShape(std::make_shared<Sphere>(Vec3f(0.0f), 1.0f, glass.get()));
+        scene.setEnvironment(whiteFurnace());
+        scene.buildAccelerator();
+
+        PathTracer pt(64, 3);
+        IndependentSampler sampler(11);
+        for (const Vec3f& o : {Vec3f(0.35f, 0.2f, 10.0f), Vec3f(0.93f, 0.1f, 10.0f)}) {
+            const Ray ray(o, Vec3f(0, 0, -1));
+            double sum = 0.0;
+            float hi = 0.0f;
+            const int n = 40000;
+            for (int i = 0; i < n; ++i) {
+                const Color3f L = pt.Li(ray, scene, sampler);
+                sum += L.g;
+                hi = std::max({hi, L.r, L.g, L.b});
+            }
+            // Ölçüm: merkezde 0.9995 (pürüzsüz) ve 0.984 (r = 0.3); sıyırma ışınında pürüzlü cam
+            // 0.87 (tek saçılmalı GGX'in bilinen kaybı; ayrı cam malzemesi de 0.88 verir). En büyük
+            // tek örnek 1.4–2.7; düzeltmeden önce sınırsızdı.
+            if (o.x < 0.5f) EXPECT_NEAR(sum / n, 1.0, 0.03) << "pürüzlülük " << roughness;
+            EXPECT_LT(sum / n, 1.02) << "pürüzlülük " << roughness << ", x = " << o.x; // enerji kazancı yok
+            EXPECT_LT(hi, 4.0f) << "pürüzlülük " << roughness << ", x = " << o.x;
+        }
+    }
+}
+
 TEST(Spectral, WavelengthWeightsAverageToWhite) {
     Color3f sum(0.0f);
     const int n = 100000;
