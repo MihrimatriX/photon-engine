@@ -252,4 +252,9 @@ Kaynak bağlantılarının çoğu 2026-10-02'de yeniden doğrulanmadı; ilk kull
   - Ekran görüntüsü durumu `--ui photo`. 343 test geçiyor (`-RhinoImport*`).
   - F4.33 (aynı oturum, PR'dan önce): yüzeye oturarak taşıma, pivot, kaynaktan yenile/değiştir. Tasarım kararları: (1) yüzey kipi açıkken taşıma tutamacı gizlenir, nesnenin kendisi sürüklenir (tutamacın ortası nesnenin üstünde durduğu için ikisi çakışıyordu); (2) sürüklenen nesnenin kendi yüzeyleri ışın sürdürülerek atlanır, yüzey yoksa y = 0; (3) kutu yüzeye "destek uzaklığı" kadar oturur (duvarda da gömülmez); (4) özel pivot düğümün yerel uzayında saklanır; (5) ekransız ortamda etkileşim `smokeInput` ile ImGui'ye gerçek fare olayları verilerek doğrulanır. Tutamaçta eksen başına ölçek zaten vardı (ImGuizmo SCALE).
   - 347 test geçiyor (`-RhinoImport*`).
+- **2026-12-13 (oturum 23, bulut, PR #23 birleştikten sonra aynı dal adı, yeni PR):**
+  - PR #23 birleşti ama Windows CI kırmızıydı: (1) `application.cpp` MSVC C4701; (2) `GoldenReference.HdriMaterialsUsd` ve `Hydra.HdriMaterials` oran 1.0019 (beklenen 1.0112 ± 0.006). **Ders: PR açmadan önce CI sonucuna bakılmadı; bulut makinesinde USD olmadığı için USD testleri hiç koşmamıştı.**
+  - (2)'nin kök nedeni örnekleyici değil: USD camı principled cama eşleniyor ve orada yansıma/kırılma sabit %50/%50 seçiliyordu (tam iç yansımada ağırlık 2^k). USD'siz yeniden üretim: `.photon` sahnesinde cam → `disney` + `specularTransmission: 1`; 96×48'de Sobol 4096 örnekte 1.066, mavi gürültü 1024'te 1.0018 (CI'daki sayı). Düzeltme: `sampleGlassLobe` (h → F(wo·h) ile seçim). İki desen de yansız: 16 tohumda 1.0112 ± 0.0012 / 1.0109 ± 0.0015.
+  - F0.11 tek klasörden kurulum. Tuzak: derleme `assets/`'i exe'nin yanına kopyalar, taşınabilir klasör bu yüzden assets köküne göre değil exe'den yukarı doğru aranır.
+  - 355 test, filtresiz geçiyor (Rhino'nun OCCT isteyen 6 testi atlanır).
 

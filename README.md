@@ -248,6 +248,38 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 
 ---
 
+## Hızlı kurulum: tek klasör, tek komut
+
+Depoyu klonlayın ve kökteki kurulum betiğini çalıştırın. Bağımlılıklar `third_party/` altına, derleme
+`build/` altına, uygulamanın ayarları ve önbellekleri `photon-data/` altına gider; betik sistem geneline
+hiçbir şey kurmaz ve vcpkg gerektirmez. Kaldırmak için klasörü silmek yeterlidir.
+
+```powershell
+# Windows (Visual Studio 2022+ "C++ ile masaüstü geliştirme" ve Git kurulu olmalı)
+.\setup.cmd            # Embree + OIDN, derle, test et
+.\setup.cmd -Full      # + OpenUSD/MaterialX/Hydra, OpenColorIO, OpenVDB, Open CASCADE (uzun, bir kez)
+.\run.cmd              # masaüstü uygulaması
+.\run.cmd --cli bench\scenes\showcase.photon --res 1280x720 --spp 64 --out render.png
+```
+
+```bash
+# Linux (derleyici, CMake ≥ 3.21, Ninja, Git ve X11/OpenGL başlıkları; eksikse betik apt satırını yazar)
+./setup.sh              # ~15 dk (4 çekirdek);  --full: tüm isteğe bağlı kitaplıklar
+./run.sh                # masaüstü uygulaması;   ./run.sh --cli ... : photon_render
+```
+
+Seçenekler: `--no-tests` / `-NoTests`, `--clean` / `-Clean` (yalnız `build/`), `--clean-all` / `-CleanAll`
+(`third_party/` da), `--jobs N` / `-Jobs N`, `--system-data` / `-SystemData` (kullanıcı verisi işletim
+sisteminin kullanıcı klasöründe kalsın). CMake ve Ninja Windows'ta Visual Studio ile gelir; bulunamazsa
+taşınabilir sürümleri `third_party\tools` altına iner.
+
+**Taşınabilir kullanıcı verisi.** Uygulama, exe'nin klasöründen yukarı doğru ilk `photon-data` klasörünü
+bulursa ayarları, küçük resimleri, doku önbelleğini ve otomatik kaydı oraya yazar (kaynak ağacında kökte,
+dağıtılan pakette exe'nin yanında: klasörü oluşturmanız yeterli). Yoksa `%APPDATA%\PhotonEngine` ya da
+`~/.photon-engine` kullanılır. `PHOTON_USER_DIR` ortam değişkeni her ikisinin önündedir.
+
+Aşağıdaki bölümler aynı adımları elle yapmak isteyenler içindir.
+
 ## Derleme (Windows, MSVC)
 
 Gerekenler: Visual Studio 2022/2026 (C++ masaüstü), CMake ≥ 3.21, Ninja (VS ile gelir).
