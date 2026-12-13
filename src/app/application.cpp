@@ -547,7 +547,7 @@ void Application::smokeInput() {
         if (!ball || !cube) { m_smokeStep = 100; return; }
         if (m_smokeStep == 0) {
             if (m_smokeFrames < 10 || !m_s.compiled || !m_jobs.empty() || m_vpSize.x <= 0) return;
-            float u0, v0, u1, v1;
+            float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
             if (!screenCentroid(ownUids(*ball), false, u0, v0) || !screenCentroid(ownUids(*cube), true, u1, v1)) {
                 std::printf("SMOKE surfacedrag FAIL: küre ya da küpün üst yüzü ekranda bulunamadı\n");
                 m_smokeStep = 100;
@@ -588,7 +588,7 @@ void Application::smokeInput() {
         if (!cube) { m_smokeStep = 100; return; }
         if (m_smokeStep == 0) {
             if (m_smokeFrames < 10 || !m_s.compiled || !m_jobs.empty() || m_vpSize.x <= 0) return;
-            float u, v;
+            float u = 0.0f, v = 0.0f;
             if (!screenCentroid(ownUids(*cube), true, u, v)) { std::printf("SMOKE pivot FAIL: küp bulunamadı\n"); m_smokeStep = 100; return; }
             selectNode(cube->uid);
             m_s.gizmoOp = 2;
