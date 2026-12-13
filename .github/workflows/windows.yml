@@ -219,6 +219,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # Tek komutluk kurulum (setup.cmd → setup.ps1) Windows'ta çalışıyor mu? Derleme ve bağımlılıklar
+      # bu noktada hazır olduğundan betik yalnız araç denetimi, bağımlılık adımı (zaten var), yapılandırma
+      # ve artımlı derleme (yapacak iş yok) koşar; ardından run.cmd ile komut satırı denenir. Windows
+      # PowerShell 5.1 ile çalışır (kullanıcının çift tıkladığı yol). MSVC ortamı önceki adımdan geldiği
+      # için betiğin Visual Studio'yu kendi bulduğu dal burada sınanmaz.
+      - name: Kurulum betiği duman testi (setup.cmd, run.cmd)
+        shell: cmd
+        run: |
+          call setup.cmd -NoTests
+          if errorlevel 1 exit /b 1
+          if not exist photon-data\ (echo photon-data olusmadi & exit /b 1)
+          call run.cmd --cli bench\scenes\showcase.photon --res 160x90 --spp 2 --out "%RUNNER_TEMP%\duman_setup.png"
+          if errorlevel 1 exit /b 1
+          if not exist "%RUNNER_TEMP%\duman_setup.png" (echo render yazilmadi & exit /b 1)
+
   release:
     name: GitHub Release
     needs: build

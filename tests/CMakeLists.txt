@@ -26,6 +26,7 @@ add_executable(photon_tests
     test_blue_noise_sampler.cpp
     test_exposure.cpp
     test_placement.cpp
+    test_user_data_dir.cpp
     test_integrator.cpp
     test_scene_edit.cpp
     test_primitives.cpp
@@ -125,6 +126,7 @@ endif()
 if(PHOTON_OCCT_FOUND)
     # CAD testleri STEP/IGES dosyalarını OCCT'nin XCAF yazıcısıyla kendileri üretir.
     target_sources(photon_tests PRIVATE test_cad_import.cpp)
+    target_compile_definitions(photon_tests PRIVATE PHOTON_TEST_OCCT=1) # Rhino NURBS testleri (test_rhino_import.cpp)
     target_link_libraries(photon_tests PRIVATE TKDESTEP TKDEIGES TKXCAF TKXSBase TKDE TKLCAF TKCAF TKCDF TKPrim
                                                TKTopAlgo TKBRep TKGeomBase TKG3d TKMath TKernel)
     if(MSVC)

@@ -35,7 +35,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - Çok sekmeli yol izleme: ışık örneklemesi (NEE) + BSDF örneklemesi, MIS (güç sezgiseli), Rus ruleti.
 - **Işık BVH'si (çok ışıklı sahneler):** her yayıcı üçgen ayrı ışıktır; güç + yön konisi sınırlarıyla
   kurulan ağaçta noktaya göre önemle inilir (PBRT-v4 / Conty–Kulla). 2000 üçgenli LED şeritte
-  eşit örnekte gürültü düzgün seçime göre **2.9× düşük**. Az ışıkta (≤ 33) tam tarama.
+  eşit örnekte gürültü düzgün seçime göre **2.8× düşük**. Az ışıkta (≤ 33) tam tarama.
   Softbox'lar **küresel dikdörtgen** olarak katı açıda düzgün örneklenir (Ureña 2013).
 - **HDRI'da MIS telafisi** (Karlík 2019): ışık örnekleri haritanın ortalamanın üstündeki kısmına
   gider; HDRI içinde güneş olan gökte gürültü **6.8×**, stüdyo HDRI'larında %12–33 düşer.
@@ -247,6 +247,38 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Patlatılmış görünüm** (montaj açılımı): montajın parçaları bir kaydırıcıyla merkezden ya da X / Y / Z ekseni boyunca ayrılır, render anında güncellenir. Alt montajlar birlikte, tüm parçalar ayrı ya da kademeli (alt montajlar kendi içinde de açılır); gövde yerinde kalır, montajın tabanı zeminde kalır. Ayarlar ve açıklık projeyle kaydedilir, geri alınabilir, birleştirmek parçaları birebir eski yerine koyar; patlatılmış parçayı elle taşımak da korunur. Açılış / kapanış animasyonu kare dizisi olarak render edilir (isteğe bağlı kamera animasyonuyla birlikte).
 
 ---
+
+## Hızlı kurulum: tek klasör, tek komut
+
+Depoyu klonlayın ve kökteki kurulum betiğini çalıştırın. Bağımlılıklar `third_party/` altına, derleme
+`build/` altına, uygulamanın ayarları ve önbellekleri `photon-data/` altına gider; betik sistem geneline
+hiçbir şey kurmaz ve vcpkg gerektirmez. Kaldırmak için klasörü silmek yeterlidir.
+
+```powershell
+# Windows (Visual Studio 2022+ "C++ ile masaüstü geliştirme" ve Git kurulu olmalı)
+.\setup.cmd            # Embree + OIDN, derle, test et
+.\setup.cmd -Full      # + OpenUSD/MaterialX/Hydra, OpenColorIO, OpenVDB, Open CASCADE (uzun, bir kez)
+.\run.cmd              # masaüstü uygulaması
+.\run.cmd --cli bench\scenes\showcase.photon --res 1280x720 --spp 64 --out render.png
+```
+
+```bash
+# Linux (derleyici, CMake ≥ 3.21, Ninja, Git ve X11/OpenGL başlıkları; eksikse betik apt satırını yazar)
+./setup.sh              # ~15 dk (4 çekirdek);  --full: tüm isteğe bağlı kitaplıklar
+./run.sh                # masaüstü uygulaması;   ./run.sh --cli ... : photon_render
+```
+
+Seçenekler: `--no-tests` / `-NoTests`, `--clean` / `-Clean` (yalnız `build/`), `--clean-all` / `-CleanAll`
+(`third_party/` da), `--jobs N` / `-Jobs N`, `--system-data` / `-SystemData` (kullanıcı verisi işletim
+sisteminin kullanıcı klasöründe kalsın). CMake ve Ninja Windows'ta Visual Studio ile gelir; bulunamazsa
+taşınabilir sürümleri `third_party\tools` altına iner.
+
+**Taşınabilir kullanıcı verisi.** Uygulama, exe'nin klasöründen yukarı doğru ilk `photon-data` klasörünü
+bulursa ayarları, küçük resimleri, doku önbelleğini ve otomatik kaydı oraya yazar (kaynak ağacında kökte,
+dağıtılan pakette exe'nin yanında: klasörü oluşturmanız yeterli). Yoksa `%APPDATA%\PhotonEngine` ya da
+`~/.photon-engine` kullanılır. `PHOTON_USER_DIR` ortam değişkeni her ikisinin önündedir.
+
+Aşağıdaki bölümler aynı adımları elle yapmak isteyenler içindir.
 
 ## Derleme (Windows, MSVC)
 

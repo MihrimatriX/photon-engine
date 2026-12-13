@@ -641,7 +641,8 @@ allocate/deallocate O(1); yapıcı/yıkıcı çağrılmaz (yalnızca ham bellek 
 
 ### `src/core/platform/path.cpp`
 
-path.cpp — Çalışan exe'nin klasörü ve assets/ kökünün bulunması (uygulama ve CLI ortak).
+path.cpp — Çalışan exe'nin klasörü, assets/ kökü ve kullanıcı verisi klasörünün (taşınabilir kip dahil)
+bulunması (uygulama ve CLI ortak).
 
 ### `src/core/platform/path.h`
 

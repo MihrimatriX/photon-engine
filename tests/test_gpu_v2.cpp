@@ -581,3 +581,70 @@ TEST(VulkanV2, DisneyLobesMatchCpu) {
         EXPECT_LT(sq / sr, c.maxRelMse);
     }
 }
+
+// Principled cam GPU çekirdeklerinde de mikro-yüzey Fresnel'ine orantılı örneklenir ve Rus ruleti
+// camın içindeki yolu radyans ölçeklemesi (1/η²) yüzünden öldürmez (CPU: disney.cpp sampleGlassLobe,
+// path_tracer.cpp russianRoulette). Beyaz fırında soğurmasız cam küre: her piksel ≈ 1 olmalı.
+// Sabit %50/%50 lob seçiminde tam iç yansıma zincirleri 2^k ağırlık üretir; az örnekte pikseller
+// 1'in çok üstüne sıçrar ve görüntü CPU'dan belirgin biçimde gürültülü olur.
+TEST(VulkanV2, PrincipledGlassFurnaceIsBoundedLikeCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+
+    PerspectiveCamera cam(Vec3f(0.0f, 0.0f, 3.2f), Vec3f(0.0f, 0.0f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 30.0f, 1.0f);
+    RenderSettings rs;
+    rs.width = 24;
+    rs.height = 24;
+    rs.samplesPerPixel = 32;
+    rs.maxBounces = 32;
+    rs.denoiseEnabled = false;
+    rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
+
+    std::string err;
+    auto gpu = createDevice("vulkan:0", &err);
+    ASSERT_NE(gpu, nullptr) << err;
+    auto cpu = createDevice("cpu");
+    ASSERT_NE(cpu, nullptr);
+
+    for (float roughness : {0.05f, 0.3f}) {
+        SCOPED_TRACE(roughness);
+        auto scene = std::make_shared<Scene>();
+        auto mat = std::make_shared<DisneyMaterial>(Color3f(1.0f), 0.0f, roughness, 0.5f);
+        mat->setSpecularTransmission(1.0f);
+        mat->setIor(1.5f);
+        scene->retainMaterial(mat);
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f), 1.0f, mat.get()));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 1.0f));
+        scene->buildAccelerator();
+
+        auto stats = [](const Image& img, double& mean, double& maxPix, double& var) {
+            double s = 0.0, s2 = 0.0;
+            maxPix = 0.0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x) {
+                    const double v = img.getPixel(x, y).g;
+                    s += v;
+                    s2 += v * v;
+                    maxPix = std::max(maxPix, v);
+                }
+            const double n = static_cast<double>(img.width()) * img.height();
+            mean = s / n;
+            var = s2 / n - mean * mean;
+        };
+        cpu->setScene(scene);
+        double cMean, cMax, cVar;
+        stats(renderOn(*cpu, cam, rs), cMean, cMax, cVar);
+        gpu->setScene(scene);
+        for (GpuMode mode : {GpuMode::Megakernel, GpuMode::Wavefront}) {
+            rs.gpuMode = mode;
+            double gMean, gMax, gVar;
+            stats(renderOn(*gpu, cam, rs), gMean, gMax, gVar);
+            std::printf("  cam fırını r=%.2f %s: GPU ortalama %.4f en büyük %.3f varyans %.5f | CPU %.4f %.3f %.5f\n", roughness,
+                        mode == GpuMode::Megakernel ? "megakernel" : "wavefront", gMean, gMax, gVar, cMean, cMax, cVar);
+            // Düzeltmeden önce: GPU varyansı 0.016–0.019 (CPU 0.00002–0.0007), en büyük piksel
+            // CPU'nun 1.7–2.3 katı, pürüzlü camda ortalama %2.5 düşük.
+            EXPECT_NEAR(gMean, cMean, 0.02 * cMean);
+            EXPECT_LT(gMax, 1.3 * cMax);
+            EXPECT_LT(gVar, 3.0 * cVar + 2e-4);
+        }
+    }
+}

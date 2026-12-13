@@ -87,3 +87,6 @@ __pycache__/
 # Referans karşılaştırma çıktıları (bench/reference/compare.py, efficiency.py)
 bench/reference/out/
 __pycache__/
+
+# Taşınabilir kullanıcı verisi (setup betikleri oluşturur; ayarlar, önbellekler, otomatik kayıt)
+photon-data/

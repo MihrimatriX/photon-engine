@@ -24,7 +24,7 @@ struct GpuPathState {
     vec4 firstLobe0;
     vec4 firstLobe1;
     vec4 firstLobe2;
-    vec4 pad;
+    vec4 pad; // x: Rus ruleti için geçilen kırılmaların η² çarpımı; yzw boş
 };
 
 struct GpuRayWork {
@@ -85,7 +85,7 @@ void main() {
     st.firstLobe0 = vec4(1.0, 1.0, 1.0, uintBitsToFloat(idx));
     st.firstLobe1 = vec4(0.0, 0.0, 0.0, uintBitsToFloat(pc.sampleIdx));
     st.firstLobe2 = vec4(0.0, 0.0, 0.0, 0.0);
-    st.pad = vec4(0.0);
+    st.pad = vec4(1.0, 0.0, 0.0, 0.0); // x: Rus ruleti η² çarpımı (rrEta)
     wfPaths[idx] = st;
 
     GpuRayWork rw;
@@ -344,6 +344,7 @@ void main() {
         float cosT = abs(dot(bs.wi, sh.n));
         throughput *= bs.f * (cosT / bs.pdf);
         if (!isFiniteVec3(throughput)) return;
+        st.pad.x *= bs.etaScale;
         lastBsdfPdf = bs.pdf;
         lastPoint = sh.p;
         lastNormal = sh.n;
@@ -354,7 +355,7 @@ void main() {
     }
 
     if (pc.bounce >= 3u) {
-        float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.99);
+        float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)) * st.pad.x, 0.05, 0.99);
         if (rand1(rng) >= pRR) return;
         throughput /= pRR;
     }

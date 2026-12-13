@@ -1,4 +1,5 @@
-// path.cpp — Çalışan exe'nin klasörü ve assets/ kökünün bulunması (uygulama ve CLI ortak).
+// path.cpp — Çalışan exe'nin klasörü, assets/ kökü ve kullanıcı verisi klasörünün (taşınabilir kip dahil)
+// bulunması (uygulama ve CLI ortak).
 #include "core/platform/path.h"
 
 #include <cstdlib>
@@ -40,12 +41,39 @@ std::string findAssetsRoot() {
     return "assets";
 }
 
+// @p start'tan yukarı doğru (en çok 6 seviye) "photon-data" adlı ilk klasör. Dağıtılan pakette
+// exe'nin yanındadır; kaynak ağacında exe build/<preset>/src/app altındadır, klasör repo kökünde
+// (setup betikleri oluşturur). assets/ köküne bakılmaz: derleme assets'i exe'nin yanına kopyalar.
+fs::path findPortableDataDir(const fs::path& start) {
+    std::error_code ec;
+    fs::path cur = fs::absolute(start, ec);
+    for (int i = 0; i < 6 && !cur.empty(); ++i) {
+        const fs::path dir = cur / "photon-data";
+        if (fs::is_directory(dir, ec)) return dir;
+        if (!cur.has_parent_path() || cur.parent_path() == cur) break;
+        cur = cur.parent_path();
+    }
+    return {};
+}
+
+fs::path portableDataDir() { return findPortableDataDir(executableDir()); }
+
+// Öncelik: PHOTON_USER_DIR ortam değişkeni → taşınabilir klasör (photon-data) → işletim sisteminin
+// kullanıcı klasörü. Taşınabilir kipte uygulama kendi kökünün dışına hiçbir şey yazmaz.
 fs::path userDataDir() {
     fs::path base;
 #ifdef _WIN32
-    if (const wchar_t* appdata = _wgetenv(L"APPDATA")) base = fs::path(appdata) / "PhotonEngine";
+    if (const wchar_t* over = _wgetenv(L"PHOTON_USER_DIR"); over && *over) base = fs::path(over);
 #else
-    if (const char* home = std::getenv("HOME")) base = fs::path(home) / ".photon-engine";
+    if (const char* over = std::getenv("PHOTON_USER_DIR"); over && *over) base = fs::path(over);
+#endif
+    if (base.empty()) base = portableDataDir();
+#ifdef _WIN32
+    if (base.empty())
+        if (const wchar_t* appdata = _wgetenv(L"APPDATA")) base = fs::path(appdata) / "PhotonEngine";
+#else
+    if (base.empty())
+        if (const char* home = std::getenv("HOME")) base = fs::path(home) / ".photon-engine";
 #endif
     if (base.empty()) base = fs::current_path() / "photon-user";
     std::error_code ec;

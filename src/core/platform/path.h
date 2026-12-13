@@ -32,8 +32,17 @@ std::filesystem::path executableDir();
 /// assets/ klasörü (UTF-8): exe'nin yanında, yoksa üst klasörlerde aranır.
 std::string findAssetsRoot();
 
-/// Kullanıcı verisi klasörü (oluşturulur): %APPDATA%/PhotonEngine (Windows) ya da
-/// ~/.photon-engine. Ayarlar, kullanıcı malzemeleri, küçük resimler, gömülü doku önbelleği.
+/// Taşınabilir kullanıcı verisi klasörü: exe'nin klasöründen yukarı doğru (en çok 6 seviye) ilk
+/// "photon-data" klasörü. Dağıtılan pakette exe'nin yanı, kaynak ağacında repo kökü (setup betikleri
+/// oluşturur). Yoksa boş yol.
+std::filesystem::path portableDataDir();
+/// Aynı arama, verilen klasörden başlayarak (test edilebilir biçim).
+std::filesystem::path findPortableDataDir(const std::filesystem::path& start);
+
+/// Kullanıcı verisi klasörü (oluşturulur). Ayarlar, kullanıcı malzemeleri, küçük resimler, gömülü
+/// doku önbelleği, otomatik kayıt. Sırayla: PHOTON_USER_DIR ortam değişkeni; taşınabilir klasör
+/// (portableDataDir: uygulama kökünün dışına hiçbir şey yazılmaz); %APPDATA%/PhotonEngine (Windows)
+/// ya da ~/.photon-engine.
 std::filesystem::path userDataDir();
 
 } // namespace photon

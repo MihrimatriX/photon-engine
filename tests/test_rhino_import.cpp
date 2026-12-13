@@ -120,6 +120,15 @@ float srgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 
 
 } // namespace
 
+// Testlerin yazdığı .3dm dosyalarındaki NURBS / B-rep / SubD nesneleri Open CASCADE ile üçgenlenir.
+// OCCT'siz derlemede (isteğe bağlı bağımlılık; scripts/build_occt) bu nesnelerin geometrisi yoktur:
+// onlara bakan testler başarısız olmak yerine atlanır. Katman, birim, hata ve proje testleri çalışır.
+#ifdef PHOTON_TEST_OCCT
+#define PHOTON_REQUIRE_OCCT() (void)0
+#else
+#define PHOTON_REQUIRE_OCCT() GTEST_SKIP() << "Open CASCADE yok: NURBS yeniden üçgenleme sınanamaz (scripts/build_occt)"
+#endif
+
 TEST(RhinoImport, AvailableAndExtension) {
     EXPECT_TRUE(RhinoLoader::available());
     EXPECT_TRUE(isSupportedModelFile("model.3dm"));
@@ -128,6 +137,7 @@ TEST(RhinoImport, AvailableAndExtension) {
 }
 
 TEST(RhinoImport, LayerTreeBlocksAndAxis) {
+    PHOTON_REQUIRE_OCCT();
     const ImportedModel m = loadOrFail(sceneFile());
     ASSERT_FALSE(m.empty());
     // Rhino Z yukarı, milimetre → motor Y yukarı, metre.
@@ -169,6 +179,7 @@ TEST(RhinoImport, LayerTreeBlocksAndAxis) {
 }
 
 TEST(RhinoImport, MaterialsFromLayerObjectColorAndParent) {
+    PHOTON_REQUIRE_OCCT();
     const ImportedModel m = loadOrFail(sceneFile());
     // Katman malzemesi (PBR): sRGB taban doğrusala çevrilir.
     auto box = disney(m, *findNode(m.root, "Kutu"));
@@ -199,6 +210,7 @@ TEST(RhinoImport, MaterialsFromLayerObjectColorAndParent) {
 }
 
 TEST(RhinoImport, NurbsAreRetessellatedAccuratelyAndClosed) {
+    PHOTON_REQUIRE_OCCT();
     const ImportedModel m = loadOrFail(sceneFile(), CadQuality::Fine);
     for (const std::string& w : m.warnings) ADD_FAILURE() << "uyarı: " << w;
     // closed: kenarları kaynaklanmış 2-manifold. Kürede kutuplar tekil noktadır; Open CASCADE'in kendi
@@ -239,6 +251,7 @@ TEST(RhinoImport, NurbsAreRetessellatedAccuratelyAndClosed) {
 }
 
 TEST(RhinoImport, SubDIsSmoothClosedAndFollowsQuality) {
+    PHOTON_REQUIRE_OCCT();
     const ImportedModel draft = loadOrFail(sceneFile(), CadQuality::Draft);
     const ImportedModel normal = loadOrFail(sceneFile(), CadQuality::Normal);
     const ImportedNode* d = findNode(draft.root, "Yastık");
@@ -294,6 +307,7 @@ TEST(RhinoImport, InchesScaleRoot) {
 }
 
 TEST(RhinoImport, MismatchedRetessellationFallsBackToRenderMesh) {
+    PHOTON_REQUIRE_OCCT();
     const fs::path p = rhinoDir() / "rendermesh.3dm";
     ASSERT_TRUE(rhino_test::writeMismatchedRenderMesh(pathToUtf8(p)));
     const ImportedModel m = loadOrFail(p);
@@ -362,6 +376,7 @@ TEST(RhinoImport, SceneGroupIgnoresZUpAndKeepsQualityAcrossReload) {
 // openNURBS deposundaki gerçek Rhino 7/8 dosyaları: NURBS (render meshli), SubD, karışık sahne ve
 // openNURBS örnekleriyle yazılmış meshsiz B-rep ve kırpılmış yüzey.
 TEST(RhinoImport, RealRhinoFiles) {
+    PHOTON_REQUIRE_OCCT();
     const fs::path base = pathFromUtf8(PHOTON_TEST_RHINO_EXAMPLES);
     for (const char* f : {"V7/v7_rhino_logo_nurbs.3dm", "V7/v7_rhino_logo_subd.3dm", "V8/v8_selective_clipping.3dm",
                           "V7/v7_my_brep.3dm", "V7/v7_my_trimmed_surface.3dm", "V7/v7_my_mesh_with_material.3dm"}) {
