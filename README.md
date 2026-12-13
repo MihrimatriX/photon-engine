@@ -35,7 +35,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - Çok sekmeli yol izleme: ışık örneklemesi (NEE) + BSDF örneklemesi, MIS (güç sezgiseli), Rus ruleti.
 - **Işık BVH'si (çok ışıklı sahneler):** her yayıcı üçgen ayrı ışıktır; güç + yön konisi sınırlarıyla
   kurulan ağaçta noktaya göre önemle inilir (PBRT-v4 / Conty–Kulla). 2000 üçgenli LED şeritte
-  eşit örnekte gürültü düzgün seçime göre **2.9× düşük**. Az ışıkta (≤ 33) tam tarama.
+  eşit örnekte gürültü düzgün seçime göre **2.8× düşük**. Az ışıkta (≤ 33) tam tarama.
   Softbox'lar **küresel dikdörtgen** olarak katı açıda düzgün örneklenir (Ureña 2013).
 - **HDRI'da MIS telafisi** (Karlík 2019): ışık örnekleri haritanın ortalamanın üstündeki kısmına
   gider; HDRI içinde güneş olan gökte gürültü **6.8×**, stüdyo HDRI'larında %12–33 düşer.
