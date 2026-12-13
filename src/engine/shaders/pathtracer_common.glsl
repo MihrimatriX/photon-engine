@@ -1017,7 +1017,9 @@ float disneyPdfSpecTrans(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
     float a = max(disneyAlpha(rm), 1e-4);
     float s = wiDotH + woDotH / etap;
     if (s * s <= 1e-12) return 0.0;
-    return ggxVisiblePdfL(wo, wm, a) * abs(wiDotH) / (s * s);
+    // Cam bütçesinin kırılma kolu: h izotrop VNDF'ten, (1 − F(wo·h)) olasılıkla kırılma.
+    float F = fresnelDielectricExact(frontFace ? woDotH : -woDotH, 1.0, rm.ior);
+    return (1.0 - F) * ggxVisiblePdfL(wo, wm, a) * abs(wiDotH) / (s * s);
 }
 
 // Lob seçim olasılıkları (disney.cpp lobeWeights; GPU'da yüzey altı payı difüzdedir).
@@ -1026,10 +1028,20 @@ void disneyLobeWeights(ResolvedMat rm, out float pCoat, out float pSpec, out flo
     pCoat = 0.25 * rm.coat;
     float rem = 1.0 - pCoat;
     float st = clamp(rm.specTrans, 0.0, 1.0) * (1.0 - rm.metallic);
-    pSpec = rem * mix(0.5 * (st > 0.0 ? 1.0 : disneyDielectricWeight(rm)), 1.0, rm.metallic);
-    float pRest = rem - pSpec;
-    pSpecTrans = pRest * st;
-    pRest -= pSpecTrans;
+    float pRest;
+    if (st > 0.0) {
+        // Geçirgen (cam) pay tek bütçedir (pSpecTrans): yansıma / kırılma seçimi örneklenen
+        // mikro-yüzeyin Fresnel'ine göre yapılır (disneySampleDir). Sabit %50/%50 seçimde tam iç
+        // yansıma zincirleri 2^k ağırlık üretiyordu (disney.cpp lobeWeights ile aynı).
+        float A = 0.5 * rem * (1.0 - rm.metallic);
+        pSpec = rem * rm.metallic + A * (1.0 - st);
+        pSpecTrans = 2.0 * A * st;
+        pRest = A * (1.0 - st);
+    } else {
+        pSpec = rem * mix(0.5 * disneyDielectricWeight(rm), 1.0, rm.metallic);
+        pRest = rem - pSpec;
+        pSpecTrans = 0.0;
+    }
     pTrans = pRest * clamp(rm.diffuseTransmission, 0.0, 1.0);
     pDiffRefl = pRest - pTrans;
 }
@@ -1109,12 +1121,19 @@ float disneyPdf(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
     if (cosD <= 0.0) return 0.0;
     float pdf = pDiffRefl * (wi.z * INV_PI) + pSpec * ggxVisiblePdfL(wo, h, disneyAlpha(rm)) / (4.0 * cosD);
     if (pCoat > 0.0) pdf += pCoat * ggxVisiblePdfL(wo, h, rm.coatRough * rm.coatRough) / (4.0 * cosD);
+    if (pSpecTrans > 0.0) {
+        // Cam bütçesinin yansıma kolu: F(wo·h) olasılıkla yansıma.
+        float F = fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior);
+        pdf += pSpecTrans * F * ggxVisiblePdfL(wo, h, max(disneyAlpha(rm), 1e-4)) / (4.0 * cosD);
+    }
     return pdf;
 }
 
 // Lob seçimi + yön (disney.cpp sampleFull); false → örnek yok.
-bool disneySampleDir(ResolvedMat rm, vec3 wo, bool frontFace, float uc, vec2 u, out vec3 wi, out bool refracted) {
+bool disneySampleDir(ResolvedMat rm, vec3 wo, bool frontFace, float uc, vec2 u, out vec3 wi, out bool refracted,
+                     out bool glassRefracted) {
     refracted = false;
+    glassRefracted = false;
     wi = vec3(0.0, 0.0, 1.0);
     float pCoat, pSpec, pSpecTrans, pDiffRefl, pTrans;
     disneyLobeWeights(rm, pCoat, pSpec, pSpecTrans, pDiffRefl, pTrans);
@@ -1129,13 +1148,22 @@ bool disneySampleDir(ResolvedMat rm, vec3 wo, bool frontFace, float uc, vec2 u, 
         return wi.z > 0.0;
     }
     if (uc < pCoat + pSpec + pSpecTrans) {
+        // Cam: h izotrop VNDF'ten; o mikro-yüzeyin Fresnel'i F ile yansıma, 1 − F ile kırılma
+        // (PBRT-v4 DielectricBxDF). Tam iç yansımada F = 1: yol hep yansır, ağırlığı ≈ 1 kalır.
         vec3 wm = ggxSampleVisibleNormalL(wo, max(disneyAlpha(rm), 1e-4), u);
-        float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
         float cosI = dot(wm, wo);
+        if (cosI <= 0.0) return false;
+        float ug = min((uc - pCoat - pSpec) / pSpecTrans, 0.99999994);
+        if (ug < fresnelDielectricExact(frontFace ? cosI : -cosI, 1.0, rm.ior)) {
+            wi = 2.0 * cosI * wm - wo;
+            return wi.z > 0.0;
+        }
+        float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
         float sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);
         if (sin2T >= 1.0) return false;
         wi = eta * (-wo) + (eta * cosI - sqrt(1.0 - sin2T)) * wm;
         refracted = true;
+        glassRefracted = true;
         return wi.z < 0.0;
     }
     wi = cosineSampleHemisphere(u);
@@ -1226,6 +1254,10 @@ struct BsdfSampleGpu {
     bool delta;
     bool passThrough;
     bool refracted;
+    /// Kırılmanın radyans ölçeği için Rus ruleti düzeltmesi: kırılan yolun throughput'u (η_wo/η_wi)²
+    /// ile çarpılır ve camdan çıkınca geri gelir; rulet throughput × bu çarpanların çarpımına bakar
+    /// (path_tracer.cpp russianRoulette, PBRT-v4 etaScale). Kırılma yoksa 1.
+    float etaScale;
     vec3 lobeFrac0;
     vec3 lobeFrac1;
     vec3 lobeFrac2;
@@ -1237,6 +1269,7 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
     bs.delta = false;
     bs.passThrough = false;
     bs.refracted = false;
+    bs.etaScale = 1.0;
     bs.lobeFrac0 = vec3(1.0);
     bs.lobeFrac1 = vec3(0.0);
     bs.lobeFrac2 = vec3(0.0);
@@ -1312,6 +1345,7 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
                 bs.pdf = 1.0;
                 bs.delta = true;
                 bs.refracted = true;
+                bs.etaScale = 1.0 / (eta * eta);
                 bs.valid = true;
                 bs.lobeFrac0 = vec3(0.0);
                 bs.lobeFrac2 = vec3(1.0);
@@ -1331,6 +1365,7 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
             bs.wi = normalize(refr);
             if (dot(bs.wi, sh.n) >= 0.0) return bs;
             bs.refracted = true;
+            bs.etaScale = 1.0 / (eta * eta);
         }
         vec3 fd, fsp, ftr;
         evalBsdf(rm, wo, bs.wi, sh, bs.f, bs.pdf, fd, fsp, ftr);
@@ -1346,10 +1381,11 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
     vec2 u2 = rand2(rng);
     vec3 woL = vec3(dot(wo, fs), dot(wo, ft), NoO);
     vec3 wiL;
-    bool refr;
-    if (!disneySampleDir(rm, woL, sh.frontFace, uc, u2, wiL, refr)) return bs;
+    bool refr, glassRefr;
+    if (!disneySampleDir(rm, woL, sh.frontFace, uc, u2, wiL, refr, glassRefr)) return bs;
     bs.wi = normalize(toWorld(wiL, fs, ft, sh.n));
     bs.refracted = refr;
+    if (glassRefr) bs.etaScale = sh.frontFace ? rm.ior * rm.ior : 1.0 / (rm.ior * rm.ior);
     vec3 fd, fsp, ftr;
     evalBsdf(rm, wo, bs.wi, sh, bs.f, bs.pdf, fd, fsp, ftr);
     bs.valid = bs.pdf > 1e-7 && max(bs.f.r, max(bs.f.g, bs.f.b)) > 0.0;
