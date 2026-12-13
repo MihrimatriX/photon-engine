@@ -193,10 +193,12 @@ TEST(Media, PrincipledGlassHasBoundedSampleWeights) {
                 sum += L.g;
                 hi = std::max({hi, L.r, L.g, L.b});
             }
-            // Ölçüm: merkezde 0.9995 (pürüzsüz) ve 0.984 (r = 0.3); sıyırma ışınında pürüzlü cam
-            // 0.87 (tek saçılmalı GGX'in bilinen kaybı; ayrı cam malzemesi de 0.88 verir). En büyük
+            // Ölçüm: pürüzsüz camda 1.000 (merkez ve sıyırma), r = 0.3'te merkezde 0.985; sıyırma
+            // ışınında pürüzlü cam 0.885 (tek saçılmalı GGX'in bilinen kaybı; ayrı cam malzemesi
+            // 0.879 verir). Yansıma kesin Fresnel'e geçmeden önce pürüzsüz sıyırma 0.986'ydı. En büyük
             // tek örnek 1.4–2.7; düzeltmeden önce sınırsızdı.
             if (o.x < 0.5f) EXPECT_NEAR(sum / n, 1.0, 0.03) << "pürüzlülük " << roughness;
+            if (roughness == 0.0f) EXPECT_NEAR(sum / n, 1.0, 0.005) << "pürüzsüz cam, x = " << o.x; // F + (1 − F) = 1
             EXPECT_LT(sum / n, 1.02) << "pürüzlülük " << roughness << ", x = " << o.x; // enerji kazancı yok
             EXPECT_LT(hi, 4.0f) << "pürüzlülük " << roughness << ", x = " << o.x;
         }

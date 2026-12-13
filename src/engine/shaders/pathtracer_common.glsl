@@ -1084,7 +1084,8 @@ vec3 disneyEval(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace, out vec3 fDiff
         ? eonEval(rm.baseColor, rm.diffuseRoughness, wi, wo) * (diffW * disneyLayerFactor(rm, cosO, cosI))
         : vec3(0.0);
     vec3 F = disneySpecularFresnel(rm, cosD);
-    if (stW > 0.0 && !frontFace) F = mix(F, vec3(fresnelDielectricExact(-cosD, 1.0, rm.ior)), stW);
+    // Cam payında yansıma, kırılma lobuyla aynı kesin Fresnel'i kullanır (disney.cpp evalLobes).
+    if (stW > 0.0) F = mix(F, vec3(fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior)), stW);
     vec3 base = baseDiffuse + F * (ggxDL(h, a) * ggxG2L(wo, wi, a) / (4.0 * cosO * cosI)) * disneyMultiScatter(rm, cosO);
     if (maxComp(sc) > 0.0) {
         float s = disneySheenScale(rm, maxComp(sc), cosO, cosI);

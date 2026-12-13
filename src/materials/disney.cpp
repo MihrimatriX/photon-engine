@@ -295,10 +295,12 @@ Color3f evalLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::Shadin
         float D = ggxD(hLocal, ax, ay);
         float G = ggxG(woLocal, wiLocal, ax, ay);
         Color3f F = specularFresnel(p, cosThetaD);
-        // İçeriden (cam çıkışı) toplam iç yansıma (TIR) desteği: fresnelDielectric kullanılır.
-        if (stW > 0.0f && !p.frontFace) {
-            const float fInt = fresnelDielectric(-cosThetaD, 1.0f, p.ior);
-            F = lerp(F, Color3f(fInt), stW);
+        // Geçirgen (cam) payda yansıma, kırılma lobuyla AYNI kesin Fresnel'i kullanır: yansıyan F ile
+        // kırılan (1 − F) toplamı 1 eder. Dışarıdan bakışta Schlick yaklaşımı kalınca cam, ayrı cam
+        // malzemesinden ≈ %0.2 (sıyırma açılarında %1.4) sönük çıkıyordu (F7.16). İçeriden bakışta
+        // tam iç yansıma da buradan gelir. İnce film varsa girişimli Fresnel korunur.
+        if (stW > 0.0f && (p.thinFilmThickness <= 0.0f || !p.frontFace)) {
+            F = lerp(F, Color3f(glassFresnel(p, cosThetaD)), stW);
         }
         Color3f fSpecular = (F * D * G) / (4.0f * cosThetaO * cosThetaI) * multiScatterFactor(p, cosThetaO, ax, ay);
 
