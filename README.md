@@ -233,6 +233,14 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   model oranları korunarak o boyuta gelir, tabanı zeminde kalır. **Birim düzeltme** (mm ↔ m, cm, inç) ve
   yatık gelen model için **90° döndürme** tek tıkla. İçe aktarılan model sahneye göre aşırı büyük ya da
   küçükse (ör. milimetre çizilmiş, metre sanılmış) uygulama bunu sezer ve düzeltmeyi önerir.
+- **Yüzeye oturarak taşıma:** araç çubuğundaki düğme açıkken seçili nesneyi sürükleyin; imlecin altındaki
+  yüzeye (başka bir nesnenin üstü, zemin, duvar) oturur, yüzeye gömülmez. Nesne tutulduğu yerden kayar.
+- **Pivot:** tutamaç modelin ortasından, taban ortasından (zemindeki nesne zeminde kalır) ya da dosyadaki
+  orijinden döndürür ve ölçekler; **Modelde seç** ile tıklanan nokta (menteşe, tekerlek ekseni) özel pivot
+  olur, nesneyle birlikte taşınır ve projeyle kaydedilir.
+- **Kaynak dosya:** *Yenile* modeli diskteki güncel hâliyle yeniden okur (modelleme programında
+  değiştirdiyseniz), *Değiştir…* başka bir dosyayı eskisinin yerine oturtur. Yer, boyut ve parçalara
+  atanmış malzemeler (parça adına göre) korunur; geri alınabilir.
 - **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
 - **Etiketler** (logo, ürün etiketi, çıkartma): saydam PNG parçanın yüzeyine düzlemsel izdüşümle yapışır ve parçayla birlikte hareket eder. Her malzemenin üstüne konabilir (cam şişe, krom, boya); etiketin kendi pürüzlülüğü ve metaliği vardır (kâğıt, parlak baskı, metal folyo). Yumuşak alfa kenarları ve yarı saydam etiketler yansız karışır, üst üste etiketlerde son eklenen üsttedir. Malzemeyle kaydedilir, varyasyonlara girer, malzeme değiştirilince parçada kalır. Şimdilik CPU'da render edilir.
 - **Malzeme şablonları** (CAD montajları için): yüzlerce parçayı adlarına, üst grup adlarına ve kaynak dosyadaki malzeme adına göre tek adımda gerçek malzemelere çevirir ("Vida M3" → paslanmaz çelik, "Ön Cam" → cam, "Conta" → kauçuk). Türkçe ve İngilizce adları tanır ("CIVATA" = "cıvata" = "civata", "Camlar", "vidaları"), bütün kelime eşleştirir ("cam" "Camera"yı yakalamaz). Rengi koru seçeneği CAD renklerini saklar; aynı kurala düşen parçalar tek malzemeyi paylaşır. Hazır şablon 23 kural içerir; kendi şablonunuzu canlı eşleşme önizlemesiyle düzenleyebilir, içe aktarırken otomatik uygulatabilirsiniz.
@@ -371,7 +379,8 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    MaterialX (`.mtlx`) dosyası bırakılırsa malzemeleri kütüphaneye eklenir, seçili parçaya ilki uygulanır.
 3. **Kütüphane → Ortam / Stüdyo** ile aydınlatmayı değiştirin. Ortamı **Özellikler → Ortam**'dan döndürün.
 4. Parçayı tıklayıp **W / E / R** ile taşıyın, döndürün, ölçekleyin (Ctrl+tık ile birden çok nesne;
-   Ctrl basılıyken adımlı). Sahne panelinde sürükleyerek gruplara taşıyın, **Ctrl+G** ile gruplayın,
+   Ctrl basılıyken adımlı). Nesneyi başka bir nesnenin üstüne koymak için araç çubuğundaki **yüzeye oturarak
+   taşı** düğmesini açıp nesneyi sürükleyin. Döndürme merkezi **Özellikler → Nesne → Dönüşüm → Pivot**'tadır. Sahne panelinde sürükleyerek gruplara taşıyın, **Ctrl+G** ile gruplayın,
    **H / I / Alt+H** ile gizleyin, yalnız seçimi gösterin, hepsini gösterin.
    Temel şekilleri Kütüphane → Model'den sürükleyin. **Z** görüntü modunu değiştirir: Render, Kil,
    Katı / Tel kafes / Normaller (GPU, anında) ve Render üstüne tel kafes bindirme.

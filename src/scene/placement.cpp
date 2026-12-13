@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace photon {
@@ -111,6 +113,63 @@ void rotateNodeAboutCenter(SceneNode& node, int axis, float degrees) {
     // Taban eski yüksekliğinde kalsın (zemine oturan model döndükten sonra da zeminde).
     const AABB after = SceneGraph::nodeWorldBounds(node);
     if (validBox(after)) applyWorld(node, Transform::translate(Vec3f(0.0f, before.pMin.y - after.pMin.y, 0.0f)));
+}
+
+Vec3f surfaceSnapShift(const AABB& box, const Vec3f& point, const Vec3f& normal) {
+    if (!validBox(box)) return Vec3f(0.0f);
+    const float len = normal.length();
+    const Vec3f n = len > 1e-6f ? normal / len : Vec3f(0.0f, 1.0f, 0.0f);
+    const Vec3f half = box.diagonal() * 0.5f;
+    // Kutunun n yönündeki destek uzaklığı (merkezden yüzeye değen noktaya).
+    const float support = std::abs(n.x) * half.x + std::abs(n.y) * half.y + std::abs(n.z) * half.z;
+    return point + n * support - box.centroid();
+}
+
+Vec3f nodePivotWorld(const SceneNode& node, PivotMode mode) {
+    const Mat4f w = node.worldTransform().matrix();
+    const auto toWorld = [&w](const Vec3f& p) {
+        const Vec4f q = w * Vec4f(p.x, p.y, p.z, 1.0f);
+        return Vec3f(q.x, q.y, q.z);
+    };
+    if (node.hasPivot) return toWorld(node.pivot);
+    const AABB box = SceneGraph::nodeWorldBounds(node);
+    if (mode == PivotMode::Origin || !validBox(box)) return toWorld(Vec3f(0.0f));
+    const Vec3f c = box.centroid();
+    return mode == PivotMode::Base ? Vec3f(c.x, box.pMin.y, c.z) : c;
+}
+
+void setNodePivotWorld(SceneNode& node, const Vec3f& worldPoint) {
+    const Vec4f q = node.worldTransform().inverseMatrix() * Vec4f(worldPoint.x, worldPoint.y, worldPoint.z, 1.0f);
+    node.pivot = Vec3f(q.x, q.y, q.z);
+    node.hasPivot = true;
+}
+
+size_t transferMaterialsByName(const SceneNode& from, SceneNode& to) {
+    std::unordered_map<std::string, std::vector<std::shared_ptr<Material>>> mats;
+    std::function<void(const SceneNode&)> collect = [&](const SceneNode& n) {
+        if (n.mesh || n.type == SceneNodeType::Sphere) mats[n.name].push_back(n.material);
+        for (const auto& c : n.children) collect(*c);
+    };
+    collect(from);
+    std::unordered_map<std::string, size_t> used;
+    size_t kept = 0;
+    std::function<void(SceneNode&)> apply = [&](SceneNode& n) {
+        if (n.mesh || n.type == SceneNodeType::Sphere) {
+            if (auto it = mats.find(n.name); it != mats.end()) {
+                size_t& k = used[n.name];
+                // Aynı adlı parçalar sırayla; yeni dosyada daha çok varsa sonuncunun malzemesi sürer.
+                const auto& m = it->second[std::min(k, it->second.size() - 1)];
+                ++k;
+                if (m) {
+                    n.material = m;
+                    ++kept;
+                }
+            }
+        }
+        for (auto& c : n.children) apply(*c);
+    };
+    apply(to);
+    return kept;
 }
 
 float typicalObjectSize(const SceneGraph& graph, const SceneNode* exclude) {

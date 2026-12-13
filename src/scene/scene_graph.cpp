@@ -75,6 +75,8 @@ std::unique_ptr<SceneNode> cloneNodeRec(const SceneNode& src, bool cloneMaterial
     n->sourceMaterial = src.sourceMaterial;
     n->explode = src.explode;
     n->explodeOffset = src.explodeOffset;
+    n->hasPivot = src.hasPivot;
+    n->pivot = src.pivot;
     if (src.material) {
         if (!cloneMaterials) {
             n->material = src.material;

@@ -1427,6 +1427,133 @@ bool Application::openProject(const std::string& path, bool recovery) {
     return true;
 }
 
+bool Application::pickSurfaceExcluding(float u, float v, const std::unordered_set<uint64_t>& skip, Vec3f& point,
+                                       Vec3f& normal) {
+    const float aspect = m_s.viewportPxH > 0 ? static_cast<float>(m_s.viewportPxW) / m_s.viewportPxH : 1.0f;
+    CameraParams p = cameraParams();
+    p.apertureRadius = 0.0f;
+    auto cam = makeCamera(p, aspect);
+    Ray ray = cam->generateRay(u, 1.0f - v, Vec2f(0.5f, 0.5f));
+    const Vec3f dir = ray.direction.normalized();
+    if (m_s.compiled) {
+        // Sürüklenen nesnenin kendi yüzeyleri atlanır: ışın isabetin hemen arkasından sürdürülür.
+        Vec3f o = ray.origin;
+        for (int i = 0; i < 64; ++i) {
+            Ray r(o, dir);
+            SurfaceInteraction isect;
+            if (!m_s.compiled->intersect(r, isect)) break;
+            if (!skip.count(m_s.compiled->nodeUidOf(isect))) {
+                point = isect.point;
+                normal = isect.normal.dot(dir) > 0.0f ? -isect.normal : isect.normal; // bakana dönük
+                return true;
+            }
+            const float t = (isect.point - o).length();
+            o = isect.point + dir * (1e-4f * (1.0f + t));
+        }
+    }
+    // Hiçbir yüzey yok (zemin kapalı, boş sahne): y = 0 düzlemi.
+    if (dir.y < -1e-5f) {
+        const float t = -ray.origin.y / dir.y;
+        if (t > 0.0f) {
+            point = ray.origin + dir * t;
+            normal = Vec3f(0.0f, 1.0f, 0.0f);
+            return true;
+        }
+    }
+    return false;
+}
+
+SceneNode* Application::sourceRootOf(SceneNode* node) {
+    for (SceneNode* n = node; n && n->parent; n = n->parent)
+        if (!n->sourcePath.empty()) return n;
+    return nullptr;
+}
+
+// Kaynaktan yenile / başka dosyayla değiştir. Dosya arka planda okunur; düğüm UI thread'inde
+// yerinde değiştirilir (replaceImportedNode).
+void Application::reimportSource(uint64_t uid, const std::string& newPath) {
+    SceneNode* cur = m_s.graph.findByUid(uid);
+    SceneNode* root = cur ? sourceRootOf(cur) : nullptr;
+    if (!root && newPath.empty()) {
+        setStatus("Bu nesnenin kaynak dosyası yok", true);
+        return;
+    }
+    SceneNode* target = root ? root : cur;
+    if (!target) return;
+    const bool same = newPath.empty();
+    const std::string path = same ? target->sourcePath : newPath;
+    std::error_code ec;
+    if (!std::filesystem::exists(pathFromUtf8(path), ec)) {
+        setStatus("Kaynak dosya bulunamadı: " + path, true);
+        return;
+    }
+    ModelImportOptions options;
+    if (target->cadQuality >= 0) options.cadQuality = static_cast<CadQuality>(std::clamp(target->cadQuality, 0, 3));
+    options.legacyFlatGltf = same && target->legacyFlatImport;
+    const uint64_t targetUid = target->uid;
+    runAsync((same ? "Yeniden yükleniyor: " : "Değiştiriliyor: ") + ui::fileName(path),
+             [this, path, options, targetUid, same]() -> std::function<void()> {
+        auto err = std::make_shared<std::string>();
+        auto holder = std::make_shared<std::unique_ptr<SceneNode>>(importModelFile(path, err.get(), options));
+        return [this, holder, err, targetUid, same, path] {
+            if (!*holder) {
+                setStatus(err->empty() ? "Model yüklenemedi" : *err, true);
+                return;
+            }
+            replaceImportedNode(targetUid, std::move(*holder), same);
+            if (!same) addRecent(path);
+        };
+    });
+}
+
+// Yenilenen model eskisinin yerine geçer. Aynı kaynakta kullanıcının dönüşümü (yer, döndürme,
+// birim düzeltmesi) aynen korunur. Başka dosyada yeni modelin kendi dönüşümü geçerlidir ama
+// tabanının ortası eskisinin durduğu yere gelir. İki durumda da malzemeler parça adına göre,
+// ad (aynı kaynakta), görünürlük ve özel pivot korunur.
+void Application::replaceImportedNode(uint64_t oldUid, std::unique_ptr<SceneNode> node, bool sameSource) {
+    SceneNode* old = m_s.graph.findByUid(oldUid);
+    if (!old || !old->parent || !node) return;
+    pushUndo();
+    size_t parts = 0;
+    forEachMesh(*node, [&](SceneNode&) { ++parts; });
+    const size_t kept = transferMaterialsByName(*old, *node);
+    SceneNode* parent = old->parent;
+    node->visible = old->visible;
+    node->visibilityMask = old->visibilityMask;
+    if (sameSource) {
+        node->name = old->name;
+        node->localTransform = old->localTransform;
+        node->hasPivot = old->hasPivot;
+        node->pivot = old->pivot;
+    } else {
+        // Eski modelin dünya uzayındaki taban ortası hedef; yeni model ebeveynin uzayına taşınır.
+        const AABB oldBox = SceneGraph::nodeWorldBounds(*old);
+        node->parent = parent;
+        const AABB newBox = SceneGraph::nodeWorldBounds(*node);
+        if (oldBox.pMin.x <= oldBox.pMax.x && newBox.pMin.x <= newBox.pMax.x) {
+            const Vec3f oc = oldBox.centroid(), nc = newBox.centroid();
+            const Vec3f shift(oc.x - nc.x, oldBox.pMin.y - newBox.pMin.y, oc.z - nc.z);
+            const Mat4f world = Transform::translate(shift).matrix() * node->worldTransform().matrix();
+            node->localTransform = Transform(parent->worldTransform().inverseMatrix() * world);
+        }
+    }
+    const uint64_t uid = node->uid;
+    node->parent = parent;
+    for (auto& [key, liveUid] : m_liveNodes)
+        if (liveUid == oldUid) liveUid = uid;
+    for (auto& c : parent->children)
+        if (c.get() == old) {
+            c = std::move(node); // eski düğüm burada silinir
+            break;
+        }
+    if (m_s.unitHint.uid == oldUid) m_s.unitHint = AppState::UnitHint{};
+    m_s.graph.bumpRevision();
+    selectNode(uid);
+    markDocumentChanged();
+    setStatus(std::string(sameSource ? "Kaynaktan yenilendi" : "Model değiştirildi") + " (" + std::to_string(parts) +
+              " parça, " + std::to_string(kept) + " parçanın malzemesi korundu)");
+}
+
 void Application::openModelDialog() {
     std::string path;
     const std::string all = supportedModelPatterns();

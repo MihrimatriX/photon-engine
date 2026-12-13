@@ -247,6 +247,11 @@ struct AppState {
     int viewportPxW = 0;
     int viewportPxH = 0;
     bool pickFocus = false;        ///< Viewport'ta tıklayınca odak mesafesini ayarla
+    bool pickPivot = false;        ///< Viewport'ta tıklayınca seçili nesnenin özel pivotunu oraya koy
+    /// Yüzeye oturarak taşıma: açıkken seçili nesne sürüklenince imlecin altındaki yüzeye
+    /// (başka nesne, zemin) oturur; taşıma tutamacı gizlenir.
+    bool surfaceSnap = false;
+    int pivotMode = 0;             ///< PivotMode (scene/placement.h): 0 merkez, 1 taban, 2 orijin
     bool pickHighlight = false;    ///< Viewport'ta tıklayınca seçili ışığın yansımasını oraya yerleştir
     /// Etiket yerleştirme kipi: viewport'ta tıklanan nokta, placingLabelNode parçasının malzemesindeki
     /// bu sıradaki etiketin merkezi olur. -1 = kapalı.

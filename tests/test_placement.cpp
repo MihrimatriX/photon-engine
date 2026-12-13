@@ -4,7 +4,11 @@
 // dönmüş / ölçeklenmiş bir grubun içindeki düğümde de dünya eksenlerine göre doğrudur.
 #include <gtest/gtest.h>
 #include "scene/placement.h"
+#include "materials/lambertian.h"
 #include "scene/primitives.h"
+#include "scene/project_io.h"
+
+#include <filesystem>
 
 using namespace photon;
 
@@ -148,4 +152,111 @@ TEST(Placement, TypicalObjectSizeIsMedianAndSkipsExcluded) {
     EXPECT_NEAR(typicalObjectSize(g, huge), 0.2f, 1e-5f); // ortanca: {0.1, 0.2} → üst
     addCube(*g.root(), "c", Transform::scale(Vec3f(0.3f)));
     EXPECT_NEAR(typicalObjectSize(g, huge), 0.2f, 1e-5f);
+}
+
+// Yüzeye oturtma: kutu yüzeye değer, gömülmez; zeminde taban, duvarda yan yüz, eğik yüzeyde köşe.
+TEST(Placement, SurfaceSnapTouchesSurfaceWithoutPenetrating) {
+    const AABB b = box(Vec3f(4, 7, -3), Vec3f(6, 8, 1)); // 2 × 1 × 4
+    // Zemin (y = 0.5 yüksekliğinde raf).
+    Vec3f s = surfaceSnapShift(b, Vec3f(1, 0.5f, 2), Vec3f(0, 1, 0));
+    AABB m = box(b.pMin + s, b.pMax + s);
+    EXPECT_NEAR(m.pMin.y, 0.5f, 1e-5f);
+    EXPECT_NEAR(m.centroid().x, 1.0f, 1e-5f);
+    EXPECT_NEAR(m.centroid().z, 2.0f, 1e-5f);
+    // Duvar (x = 0 düzlemi, +x'e bakıyor): kutunun −x yüzü duvara yaslanır.
+    s = surfaceSnapShift(b, Vec3f(0, 1, 0), Vec3f(1, 0, 0));
+    m = box(b.pMin + s, b.pMax + s);
+    EXPECT_NEAR(m.pMin.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(m.centroid().y, 1.0f, 1e-5f);
+    // 45° eğik yüzey: kutunun sekiz köşesi de düzlemin önünde, en yakını tam üstünde.
+    const Vec3f n = Vec3f(1, 1, 0).normalized(), p(2, 2, 0);
+    s = surfaceSnapShift(b, p, n * 3.0f); // normal birim olmasa da
+    float nearest = 1e9f;
+    for (int i = 0; i < 8; ++i) {
+        const Vec3f c((i & 1 ? b.pMax.x : b.pMin.x) + s.x, (i & 2 ? b.pMax.y : b.pMin.y) + s.y, (i & 4 ? b.pMax.z : b.pMin.z) + s.z);
+        nearest = std::min(nearest, (c - p).dot(n));
+    }
+    EXPECT_NEAR(nearest, 0.0f, 1e-4f);
+}
+
+// Pivot kipleri ve nesneyle birlikte taşınan özel pivot.
+TEST(Placement, PivotModesAndCustomPivotFollowTheNode) {
+    SceneGraph g;
+    // Orijini modelin dışında olan parça: küp (0..1 taban, merkez x=z=0) + öteleme.
+    SceneNode* cube = addCube(*g.root(), "küp", Transform::translate(Vec3f(5, 2, -1)) * Transform::scale(Vec3f(2.0f)));
+    const Vec3f c = nodePivotWorld(*cube, PivotMode::Center);
+    EXPECT_NEAR(c.x, 5.0f, 1e-5f);
+    EXPECT_NEAR(c.y, 3.0f, 1e-5f);
+    const Vec3f b = nodePivotWorld(*cube, PivotMode::Base);
+    EXPECT_NEAR(b.y, 2.0f, 1e-5f);
+    const Vec3f o = nodePivotWorld(*cube, PivotMode::Origin);
+    EXPECT_NEAR(o.x, 5.0f, 1e-5f);
+    EXPECT_NEAR(o.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(o.z, -1.0f, 1e-5f);
+
+    // Özel pivot: bir köşe. Kip ne olursa olsun o döner; nesne taşınınca birlikte gider.
+    const AABB wb = SceneGraph::nodeWorldBounds(*cube);
+    setNodePivotWorld(*cube, wb.pMax);
+    ASSERT_TRUE(cube->hasPivot);
+    for (PivotMode m : {PivotMode::Center, PivotMode::Base, PivotMode::Origin}) {
+        const Vec3f p = nodePivotWorld(*cube, m);
+        EXPECT_NEAR((p - wb.pMax).length(), 0.0f, 1e-4f);
+    }
+    cube->localTransform = Transform::translate(Vec3f(1, 0, 0)) * cube->localTransform;
+    EXPECT_NEAR((nodePivotWorld(*cube, PivotMode::Center) - (wb.pMax + Vec3f(1, 0, 0))).length(), 0.0f, 1e-4f);
+    // Kopya (geri al anlık görüntüsü) pivotu taşır.
+    const auto copy = SceneGraph::cloneTree(*cube, false);
+    EXPECT_TRUE(copy->hasPivot);
+    EXPECT_NEAR((copy->pivot - cube->pivot).length(), 0.0f, 1e-6f);
+}
+
+// Model yenilenince kullanıcının malzemeleri parça adına göre korunur.
+TEST(Placement, MaterialsSurviveReplacementByPartName) {
+    const auto red = std::make_shared<Lambertian>(Color3f(1, 0, 0));
+    const auto blue = std::make_shared<Lambertian>(Color3f(0, 0, 1));
+    const auto green = std::make_shared<Lambertian>(Color3f(0, 1, 0));
+    SceneNode oldRoot("model");
+    addCube(oldRoot, "gövde", Transform())->material = red;
+    addCube(oldRoot, "kapak", Transform())->material = blue;
+    addCube(oldRoot, "vida", Transform())->material = green;
+    addCube(oldRoot, "vida", Transform())->material = blue;
+
+    SceneNode newRoot("model");
+    auto grp = std::make_unique<SceneNode>("alt grup", SceneNodeType::Group);
+    SceneNode* sub = newRoot.addChild(std::move(grp));
+    SceneNode* body = addCube(*sub, "gövde", Transform()); // hiyerarşi değişmiş olabilir
+    SceneNode* s1 = addCube(newRoot, "vida", Transform());
+    SceneNode* s2 = addCube(newRoot, "vida", Transform());
+    SceneNode* s3 = addCube(newRoot, "vida", Transform()); // yeni eklenen üçüncü vida
+    SceneNode* fresh = addCube(newRoot, "yeni parça", Transform());
+    const auto imported = std::make_shared<Lambertian>(Color3f(0.5f));
+    fresh->material = imported;
+
+    EXPECT_EQ(transferMaterialsByName(oldRoot, newRoot), 4u);
+    EXPECT_EQ(body->material, red);
+    EXPECT_EQ(s1->material, green);
+    EXPECT_EQ(s2->material, blue);
+    EXPECT_EQ(s3->material, blue);         // sonuncunun malzemesi sürer
+    EXPECT_EQ(fresh->material, imported);  // eşleşmeyen parça dosyadaki malzemesiyle kalır
+}
+
+// Özel pivot proje dosyasında saklanır.
+TEST(Placement, CustomPivotRoundTripsThroughProjectFile) {
+    SceneGraph g;
+    SceneNode* cube = addCube(*g.root(), "küp", Transform::translate(Vec3f(1, 0, 0)));
+    cube->hasPivot = true;
+    cube->pivot = Vec3f(0.5f, 1.0f, -0.25f);
+    addCube(*g.root(), "pivotsuz", Transform());
+    const std::string path = (std::filesystem::temp_directory_path() / "photon_pivot_test.photon").string();
+    std::string err;
+    ASSERT_TRUE(saveProject(path, g, ProjectData{}, &err)) << err;
+    SceneGraph loaded;
+    ProjectData data;
+    ASSERT_TRUE(loadProject(path, loaded, data, &err)) << err;
+    ASSERT_EQ(loaded.root()->children.size(), 2u);
+    const SceneNode& a = *loaded.root()->children[0];
+    EXPECT_TRUE(a.hasPivot);
+    EXPECT_NEAR((a.pivot - Vec3f(0.5f, 1.0f, -0.25f)).length(), 0.0f, 1e-6f);
+    EXPECT_FALSE(loaded.root()->children[1]->hasPivot);
+    std::filesystem::remove(path);
 }

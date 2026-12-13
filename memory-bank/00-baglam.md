@@ -250,3 +250,6 @@ Kaynak bağlantılarının çoğu 2026-10-02'de yeniden doğrulanmadı; ilk kull
   - Fiziksel pozlama: `PhotoExposure`, `RenderSettings::displayEV()`; tüm tüketiciler (viewport, son render, turntable, animasyon, patlatma, CLI) buna geçti. Tasarım kararı: mutlak kalibrasyon yok (ışık birimleri göreli; EV100 = 13 sahneleri 8000 kat karartırdı), referans ayar 0 EV.
   - F4.32 model ekleme/ayarlama. Karar: birim sezgisi yalnız ÖNERİR, kendiliğinden ölçeklemez (150 birim hem mm hem cm olabilir); boş sahnede hedef 30 cm (ürün ölçeği).
   - Ekran görüntüsü durumu `--ui photo`. 343 test geçiyor (`-RhinoImport*`).
+  - F4.33 (aynı oturum, PR'dan önce): yüzeye oturarak taşıma, pivot, kaynaktan yenile/değiştir. Tasarım kararları: (1) yüzey kipi açıkken taşıma tutamacı gizlenir, nesnenin kendisi sürüklenir (tutamacın ortası nesnenin üstünde durduğu için ikisi çakışıyordu); (2) sürüklenen nesnenin kendi yüzeyleri ışın sürdürülerek atlanır, yüzey yoksa y = 0; (3) kutu yüzeye "destek uzaklığı" kadar oturur (duvarda da gömülmez); (4) özel pivot düğümün yerel uzayında saklanır; (5) ekransız ortamda etkileşim `smokeInput` ile ImGui'ye gerçek fare olayları verilerek doğrulanır. Tutamaçta eksen başına ölçek zaten vardı (ImGuizmo SCALE).
+  - 347 test geçiyor (`-RhinoImport*`).
+

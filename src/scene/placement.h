@@ -44,6 +44,29 @@ bool setNodeDimension(SceneNode& node, int axis, float size);
 /// taban eski yüksekliğine geri oturtulur (yatık gelen modeli ayağa kaldırmak için).
 void rotateNodeAboutCenter(SceneNode& node, int axis, float degrees);
 
+/// Yüzeye oturtma: @p box kutusunu, @p point noktasındaki @p normal yönlü yüzeye DEĞECEK biçimde
+/// taşıyan öteleme. Kutunun merkezi noktanın üstüne, normal boyunca kutunun o yöndeki yarı
+/// kalınlığı kadar uzağa gelir: zeminde taban yüzeye oturur, duvarda yan yüz duvara yaslanır,
+/// eğik yüzeyde kutu yüzeye gömülmez.
+Vec3f surfaceSnapShift(const AABB& box, const Vec3f& point, const Vec3f& normal);
+
+/// Tutamacın döndürme / ölçekleme merkezi.
+enum class PivotMode : int {
+    Center = 0, ///< sınır kutusunun ortası (içe aktarılan parçaların orijini çoğu zaman modelin dışındadır)
+    Base = 1,   ///< tabanın ortası: zemindeki nesne döndürülür ve ölçeklenirken zeminde kalır
+    Origin = 2, ///< düğümün kendi orijini (dosyadaki pivot)
+};
+
+/// Düğümün dünya uzayındaki pivotu: özel pivotu varsa o, yoksa @p mode'a göre.
+Vec3f nodePivotWorld(const SceneNode& node, PivotMode mode);
+/// Özel pivotu dünya uzayındaki @p worldPoint'e koyar (yerel uzayda saklanır).
+void setNodePivotWorld(SceneNode& node, const Vec3f& worldPoint);
+
+/// Model yenilenirken (kaynaktan yeniden yükleme, başka dosyayla değiştirme) kullanıcının atadığı
+/// malzemeleri parça adına göre @p from ağacından @p to ağacına taşır. Aynı adlı birden çok parça
+/// sırayla eşlenir. Dönen değer: malzemesi korunan parça sayısı.
+size_t transferMaterialsByName(const SceneNode& from, SceneNode& to);
+
 /// Sahnedeki mesh'li üst düzey nesnelerin en büyük boyutlarının ortancası (0 = nesne yok).
 /// @p exclude verilirse o düğüm sayılmaz (yeni gelen modelin kendisi).
 float typicalObjectSize(const SceneGraph& graph, const SceneNode* exclude = nullptr);

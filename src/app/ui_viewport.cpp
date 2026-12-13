@@ -6,6 +6,7 @@
 // yön küpü, üstte araç çubuğu ve bilgi rozeti (HUD), boş sahnede karşılama
 // kartı, kütüphaneden sürükle-bırak hedefi.
 #include "app/application.h"
+#include "scene/placement.h"
 #include "app/ui_common.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
@@ -18,6 +19,8 @@
 #include "scene/realtime_scene.h"
 
 #include <ImGuizmo.h>
+#include <functional>
+#include <unordered_set>
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
@@ -125,8 +128,10 @@ void Application::drawViewport() {
     drawGizmo(origin, size);
     const bool gizmoBusy = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 
+    const bool surfaceDragging = handleSurfaceDrag(origin, size, hovered, gizmoBusy);
+
     // ── Kamera kontrolü ──
-    if ((hovered || active) && !gizmoBusy) {
+    if ((hovered || active) && !gizmoBusy && !surfaceDragging) {
         const bool lmb = ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f);
         const bool pan = ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 1.0f) ||
                          ImGui::IsMouseDragging(ImGuiMouseButton_Right, 1.0f) || (lmb && io.KeyShift);
@@ -195,6 +200,17 @@ void Application::drawViewport() {
                 if (uid) placeHighlight(hit, hitN);
                 else setStatus("Modelin üzerine tıklayın", true);
                 m_s.pickHighlight = io.KeyShift; // Shift basılıysa art arda yerleştirmeye devam
+            } else if (m_s.pickPivot) {
+                SceneNode* target = selectedNode();
+                if (uid && target) {
+                    pushUndo();
+                    setNodePivotWorld(*target, hit);
+                    markDocumentChanged();
+                    setStatus("Pivot yerleştirildi: tutamaç artık bu noktadan döndürür ve ölçekler");
+                } else {
+                    setStatus("Pivot için modelin üzerine tıklayın", true);
+                }
+                m_s.pickPivot = false;
             } else if (m_s.pickFocus) {
                 if (uid) {
                     m_s.camera.focusDistance = (hit - m_s.camera.position()).length();
@@ -467,6 +483,77 @@ void Application::drawSelectionOutline(const ImVec2& origin, const ImVec2& size)
     dl->PopClipRect();
 }
 
+// Yüzeye oturarak taşıma (Marmoset / Blender "yüzeye yapış" gibi). Kip açıkken ve seç ya da taşı
+// aracı etkinken, seçili bir nesnenin üstünde başlayan sol tuş sürüklemesi seçimi taşır: imlecin
+// altındaki yüzey seçimin KENDİSİ atlanarak bulunur (pickSurfaceExcluding) ve seçimin sınır kutusu
+// o yüzeye değecek biçimde oturtulur (surfaceSnapShift: zeminde taban, duvarda yan yüz).
+// Sürükleme başındaki imleç ile nesnenin taban ortası arasındaki ekran farkı korunur; böylece
+// nesne tutulduğu yerden kayar, tıklanınca imlecin altına sıçramaz.
+bool Application::handleSurfaceDrag(const ImVec2& origin, const ImVec2& size, bool hovered, bool gizmoBusy) {
+    ImGuiIO& io = ImGui::GetIO();
+    const bool modeOn = m_s.surfaceSnap && m_s.gizmoOp <= 1 && m_s.selKind == SelectionKind::Node &&
+                        !m_s.pickFocus && !m_s.pickHighlight && !m_s.pickPivot && m_s.placingLabel < 0;
+    if (!modeOn || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (m_surfaceDrag.active) {
+            if (m_surfaceDrag.undoPushed) markDocumentChanged(); // sürükleme bitti: tam kalite yeniden derle
+            m_surfaceDrag = SurfaceDrag{};
+        }
+        if (!modeOn) return false;
+    }
+    const std::vector<SceneNode*> nodes = selectedNodes();
+    if (nodes.empty()) return false;
+
+    AABB box = AABB::empty();
+    std::unordered_set<uint64_t> own;
+    std::function<void(const SceneNode&)> collect = [&](const SceneNode& n) {
+        own.insert(n.uid);
+        for (const auto& c : n.children) collect(*c);
+    };
+    for (SceneNode* n : nodes) {
+        box.merge(SceneGraph::nodeWorldBounds(*n));
+        collect(*n);
+    }
+    if (box.pMin.x > box.pMax.x) return false;
+
+    const ViewProj vp = viewProj(m_s.camera, size.x / size.y);
+    if (!m_surfaceDrag.active) {
+        // Başlangıç: sol tuş seçili nesnenin üstünde basıldı mı?
+        if (!hovered || gizmoBusy || io.KeyShift || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
+        const float u = (io.MousePos.x - origin.x) / size.x, v = (io.MousePos.y - origin.y) / size.y;
+        if (!own.count(pickAt(u, v))) return false;
+        m_surfaceDrag.active = true;
+        m_surfaceDrag.undoPushed = false;
+        const Vec3f c = box.centroid();
+        ImVec2 base;
+        m_surfaceDrag.grabOffset = project(vp, Vec3f(c.x, box.pMin.y, c.z), origin, size, base)
+                                       ? ImVec2(io.MousePos.x - base.x, io.MousePos.y - base.y)
+                                       : ImVec2(0.0f, 0.0f);
+        return true;
+    }
+    // Sürükleme: 3 pikselden kısa hareket tıklamadır (seçim), nesne oynamaz.
+    const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+    if (!m_surfaceDrag.undoPushed && drag.x * drag.x + drag.y * drag.y < 9.0f) return true;
+    if (io.MouseDelta.x == 0.0f && io.MouseDelta.y == 0.0f && m_surfaceDrag.undoPushed) return true;
+
+    const float u = (io.MousePos.x - m_surfaceDrag.grabOffset.x - origin.x) / size.x;
+    const float v = (io.MousePos.y - m_surfaceDrag.grabOffset.y - origin.y) / size.y;
+    Vec3f point, normal;
+    if (!pickSurfaceExcluding(u, v, own, point, normal)) return true;
+    const Vec3f shift = surfaceSnapShift(box, point, normal);
+    if (shift.lengthSquared() < 1e-12f) return true;
+    if (!m_surfaceDrag.undoPushed) {
+        pushUndo();
+        m_surfaceDrag.undoPushed = true;
+    }
+    const Mat4f move = Transform::translate(shift).matrix();
+    for (SceneNode* n : nodes) {
+        const Mat4f world = move * n->worldTransform().matrix();
+        n->localTransform = Transform(n->parent->worldTransform().inverseMatrix() * world);
+    }
+    markDocumentChanged(true);
+    return true;
+}
+
 // Tutamaç (ImGuizmo). Düğümlerin kendisi değil, seçimin ortasındaki bir PİVOT
 // matrisi P düzenlenir. ImGuizmo P'yi P' yapınca dünya uzayındaki değişim
 //     D = P' · P⁻¹
@@ -491,7 +578,10 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
         m_s.lights[static_cast<size_t>(m_s.selLight)].type != LightDesc::Type::Directional)
         light = &m_s.lights[static_cast<size_t>(m_s.selLight)];
 
-    if (m_s.gizmoOp > 0 && (!nodes.empty() || light)) {
+    // Yüzeye oturarak taşıma açıkken nesnelerin taşıma tutamacı çizilmez: nesnenin kendisi
+    // sürüklenir (handleSurfaceDrag). Döndürme ve ölçek tutamaçları ve ışıklar etkilenmez.
+    const bool surfaceMove = m_s.surfaceSnap && !light && m_s.gizmoOp == 1;
+    if (m_s.gizmoOp > 0 && (!nodes.empty() || light) && !surfaceMove) {
         // Işıklarda yalnız taşıma: alan ışığı hedefine bakmaya devam eder.
         const int opIdx = light ? 1 : m_s.gizmoOp;
         const ImGuizmo::OPERATION op = opIdx == 1 ? ImGuizmo::TRANSLATE : opIdx == 2 ? ImGuizmo::ROTATE : ImGuizmo::SCALE;
@@ -502,9 +592,17 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
             if (light) {
                 center = light->position;
             } else {
-                AABB box = AABB::empty();
-                for (SceneNode* n : nodes) box.merge(SceneGraph::nodeWorldBounds(*n));
-                center = box.pMin.x <= box.pMax.x ? box.centroid() : Vec3f(0.0f);
+                // Pivot (scene/placement.h): tek nesnede özel pivot ya da seçili kip (merkez / taban /
+                // orijin); çoklu seçimde birleşik kutunun merkezi ya da taban ortası.
+                const PivotMode pivotMode = static_cast<PivotMode>(std::clamp(m_s.pivotMode, 0, 2));
+                if (nodes.size() == 1) {
+                    center = nodePivotWorld(*nodes.front(), pivotMode);
+                } else {
+                    AABB box = AABB::empty();
+                    for (SceneNode* n : nodes) box.merge(SceneGraph::nodeWorldBounds(*n));
+                    center = box.pMin.x <= box.pMax.x ? box.centroid() : Vec3f(0.0f);
+                    if (pivotMode == PivotMode::Base && box.pMin.x <= box.pMax.x) center.y = box.pMin.y;
+                }
                 // Tek nesnede yerel eksenler (ölçek her zaman nesnenin kendi eksenlerinde):
                 // dünya matrisinin sütunları Gram-Schmidt ile dik birim eksenlere çevrilir.
                 if (nodes.size() == 1 && (m_s.gizmoLocal || op == ImGuizmo::SCALE)) {
@@ -902,6 +1000,13 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
     if (ui::IconButton(ICON_MAGNET, m_s.snap ? "Adımlı hareket açık (Ctrl basılıyken serbest)" : "Adımlı hareket (Ctrl basılı tutarak da olur)",
                        m_s.snap, btn))
         m_s.snap = !m_s.snap;
+    ImGui::SameLine();
+    if (ui::IconButton(ICON_DOWNLOAD, m_s.surfaceSnap ? "Yüzeye oturarak taşıma açık: seçili nesneyi sürükleyin, imlecin altındaki yüzeye oturur"
+                                                      : "Yüzeye oturarak taşı: seçili nesne sürüklenince altındaki yüzeye (nesne, zemin) oturur",
+                       m_s.surfaceSnap, btn)) {
+        m_s.surfaceSnap = !m_s.surfaceSnap;
+        if (m_s.surfaceSnap && m_s.gizmoOp > 1) m_s.gizmoOp = 1;
+    }
     ImGui::SameLine(0, 10);
     if (ui::IconButton(ICON_FOCUS, "Seçime odaklan (F)", false, btn)) frameSelection();
     ImGui::SameLine();
@@ -1005,8 +1110,10 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
     }
 
     // Odak / yansıma / etiket seçme modu ipucu.
-    if (m_s.pickFocus || m_s.pickHighlight || m_s.placingLabel >= 0) {
-        const char* msg = m_s.placingLabel >= 0
+    if (m_s.pickFocus || m_s.pickHighlight || m_s.pickPivot || m_s.placingLabel >= 0) {
+        const char* msg = m_s.pickPivot
+                              ? ICON_CROSSHAIR "  Pivotun olacağı noktaya tıklayın  (Esc: vazgeç)"
+                          : m_s.placingLabel >= 0
                               ? ICON_TAG "  Etiketin merkezine tıklayın  (Shift: devam, Esc: vazgeç)"
                           : m_s.pickFocus
                               ? ICON_CROSSHAIR "  Odaklanacak noktaya tıklayın"

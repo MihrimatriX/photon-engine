@@ -220,6 +220,37 @@ void Application::drawProperties() {
                     node->localTransform = Transform{};
                     markDocumentChanged();
                 }
+                // Pivot: tutamacın döndürme ve ölçekleme merkezi (scene/placement.h).
+                if (ui::BeginProps("pivot", 0.28f)) {
+                    ui::Prop("Pivot", "Tutamacın döndürme ve ölçekleme merkezi. Merkez: modelin ortası. Taban: tabanın "
+                                      "ortası (zemindeki nesne zeminde kalır). Orijin: dosyadaki pivot. Modelde bir nokta "
+                                      "seçerseniz (menteşe, tekerlek ekseni) o nokta kullanılır ve nesneyle birlikte taşınır");
+                    if (node->hasPivot) {
+                        ImGui::TextColored(pal.accent, ICON_CROSSHAIR "  Özel nokta");
+                    } else {
+                        const char* modes[] = {"Merkez", "Taban", "Orijin"};
+                        ui::Segmented("pivotmode", &m_s.pivotMode, modes, 3);
+                    }
+                    ui::EndProps();
+                }
+                {
+                    const float pb = (ImGui::GetContentRegionAvail().x - 4.0f) / 2.0f;
+                    if (ui::GhostButton(ICON_CROSSHAIR "  Modelde seç", ImVec2(pb, 0))) {
+                        m_s.pickPivot = true;
+                        m_s.pickFocus = m_s.pickHighlight = false;
+                        m_s.placingLabel = -1;
+                    }
+                    ui::Tooltip("Viewport'ta modelin üzerinde bir noktaya tıklayın: pivot oraya konur");
+                    ImGui::SameLine(0, 4);
+                    ImGui::BeginDisabled(!node->hasPivot);
+                    if (ui::GhostButton("Özel pivotu kaldır", ImVec2(pb, 0))) {
+                        pushUndo();
+                        node->hasPivot = false;
+                        node->pivot = Vec3f(0.0f);
+                        markDocumentChanged();
+                    }
+                    ImGui::EndDisabled();
+                }
                 if (node->type == SceneNodeType::Group && !node->children.empty()) {
                     if (ui::GhostButton(ICON_UNGROUP "  Grubu çöz", ImVec2(-FLT_MIN, 0))) ungroupSelection();
                     ui::Tooltip("Parçalar grubun yerine geçer, dünyadaki yerleri değişmez (Ctrl+Shift+G)");
@@ -273,6 +304,29 @@ void Application::drawProperties() {
                     ImGui::TextColored(pal.textDim, "Boyut: %.3f × %.3f × %.3f", d.x, d.y, d.z);
                 }
                 if (!node->sourcePath.empty()) ImGui::TextColored(pal.textFaint, "%s", node->sourcePath.c_str());
+            }
+            // Kaynak dosya: modeli diskteki güncel hâliyle yenile ya da başka bir dosyayla değiştir.
+            // Yer, boyut ve (parça adına göre) atanmış malzemeler korunur.
+            if (node->type != SceneNodeType::Volume && ui::Section(ICON_FOLDER_INPUT, "Kaynak dosya", true)) {
+                SceneNode* src = sourceRootOf(node);
+                if (src) ImGui::TextColored(pal.textDim, "%s", ui::fileName(src->sourcePath).c_str());
+                else ui::Hint("Bu nesne bir dosyadan gelmiyor; başka bir modelle değiştirebilirsiniz.");
+                const float sb = (ImGui::GetContentRegionAvail().x - 4.0f) / 2.0f;
+                const uint64_t targetUid = src ? src->uid : node->uid;
+                ImGui::BeginDisabled(!src);
+                if (ui::GhostButton(ICON_REFRESH_CW "  Yenile", ImVec2(sb, 0))) reimportSource(targetUid);
+                ImGui::EndDisabled();
+                ui::Tooltip("Dosyayı diskten yeniden okur (modelleme programında değiştirdiyseniz). Yer, boyut ve "
+                            "parçalara atadığınız malzemeler korunur");
+                ImGui::SameLine(0, 4);
+                if (ui::GhostButton(ICON_FOLDER_INPUT "  Değiştir…", ImVec2(sb, 0))) {
+                    std::string path;
+                    const std::string all = supportedModelPatterns();
+                    const FileDialogFilter f[] = {{"3B modeller", all.c_str()}};
+                    if (showFileDialog(path, FileDialogMode::Open, "Modeli şununla değiştir", f, 1)) reimportSource(targetUid, path);
+                }
+                ui::Tooltip("Modeli başka bir dosyayla değiştirir: yeni model eskisinin durduğu yere oturur, aynı "
+                            "adlı parçalar malzemelerini korur");
             }
             break;
         }
