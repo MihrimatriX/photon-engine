@@ -197,7 +197,7 @@ bool trimCurve(const ON_BrepFace& face, const ON_BrepTrim& trim, int surfaceRc, 
 }
 
 /// ON_Brep → BrepData. Çevrilemeyen yüzler valid = false kalır.
-void brepData(const ON_Brep& b, double tolerance, BrepData& d) {
+[[maybe_unused]] void brepData(const ON_Brep& b, double tolerance, BrepData& d) {
     d.tolerance = tolerance;
     d.vertices.resize(static_cast<size_t>(b.m_V.Count()));
     for (int i = 0; i < b.m_V.Count(); ++i) {
@@ -296,7 +296,7 @@ void addOnMesh(const ON_Mesh& m, MeshBuilder& b) {
     }
 }
 
-double meshArea(const ON_Mesh* m) {
+[[maybe_unused]] double meshArea(const ON_Mesh* m) {
     if (!m) return 0.0;
     const int nv = m->VertexCount();
     double area = 0.0;

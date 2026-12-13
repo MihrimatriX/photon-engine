@@ -104,6 +104,13 @@ void Application::drawImportDialog() {
                                       "eklenir. Boş sahnede görünüm ilk kameraya geçer");
             ui::Toggle("impcams", &ip.importCameras);
         }
+        if (!m_s.importHasPoint) {
+            ui::Prop("Yerleşim", "Zemine: modelin tabanı zemine oturur (boş sahnede ortaya gelir). Yanına: ayrıca "
+                                 "sahnedeki nesnelerle çakışmayacak biçimde yanlarına konur. Özgün: dosyadaki "
+                                 "koordinatlar korunur; aynı montajın ayrı dosyalardaki parçalarını birleştirmek için");
+            const char* places[] = {"Zemine", "Yanına", "Özgün"};
+            ui::Segmented("place", &ip.placement, places, 3);
+        }
         ui::Prop("Malzeme şablonu", "Parça ve malzeme adlarına göre kütüphaneden malzeme verir (vida → çelik, "
                                     "cam → cam, conta → kauçuk). Şablonları Düzen → Malzeme şablonları'nda düzenleyin");
         ImGui::SetNextItemWidth(-FLT_MIN);

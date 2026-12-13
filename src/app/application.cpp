@@ -6,6 +6,8 @@
 #include "ui/file_dialog.h"
 #include "ui/widgets.h"
 #include "scene/model_import.h"
+#include "scene/placement.h"
+#include "materials/disney.h"
 #include "core/image/image_io.h"
 #include "core/platform/path.h"
 
@@ -23,6 +25,8 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <unordered_set>
+#include <cstdio>
 
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F // Windows gl.h yalnız OpenGL 1.1 tanımlarını içerir
@@ -110,6 +114,7 @@ void Application::loadPrefs() {
             p.importCameras = ip->value("cameras", p.importCameras);
             p.cadQuality = std::clamp(ip->value("cadQuality", p.cadQuality), 0, 3);
             p.materialTemplate = ip->value("materialTemplate", p.materialTemplate);
+            p.placement = std::clamp(ip->value("placement", p.placement), 0, 2);
         }
         for (const auto& r : j.value("recent", nlohmann::json::array()))
             if (r.is_string()) m_s.recentFiles.push_back(r.get<std::string>());
@@ -127,7 +132,7 @@ void Application::savePrefs() {
     nlohmann::json j;
     j["import"] = {{"unit", p.unit}, {"zUp", p.zUp}, {"alembicFps", p.alembicFps}, {"dontAsk", p.dontAsk},
                    {"lights", p.importLights}, {"cameras", p.importCameras}, {"cadQuality", p.cadQuality},
-                   {"materialTemplate", p.materialTemplate}};
+                   {"materialTemplate", p.materialTemplate}, {"placement", p.placement}};
     j["recent"] = m_s.recentFiles;
     j["favoriteMaterials"] = m_s.favoriteMaterials;
     j["renderDevice"] = m_s.output.device; // makineye özgü: projeye değil tercihlere
@@ -434,8 +439,8 @@ void Application::handleShortcuts() {
     if (pressed(ImGuiKey_A) && shift) frameAll();
     if (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)) deleteSelection();
     if (pressed(ImGuiKey_Escape)) {
-        if (m_s.pickHighlight || m_s.pickFocus || m_s.placingLabel >= 0) {
-            m_s.pickHighlight = m_s.pickFocus = false;
+        if (m_s.pickHighlight || m_s.pickFocus || m_s.pickPivot || m_s.placingLabel >= 0) {
+            m_s.pickHighlight = m_s.pickFocus = m_s.pickPivot = false;
             m_s.placingLabel = -1;
         } else {
             clearSelection();
@@ -491,6 +496,159 @@ bool Application::takeScreenshot(const std::string& path) {
     return saveRGBA8PNG(px.data(), w, h, path, true);
 }
 
+// Duman testleri (--screenshot ... --ui surfacedrag | reimport | pivot): etkileşimi kullanıcının
+// yaptığı yoldan dener ve sonucu stdout'a "SMOKE ..." satırıyla yazar; ekran görüntüsü adımlar
+// bitince alınır. Fare olayları ImGui'ye GLFW arka ucundan SONRA verilir (aynı karede sonuncu geçerli).
+void Application::smokeInput() {
+    const std::string& ui = m_opts.uiState;
+    if ((ui != "surfacedrag" && ui != "reimport" && ui != "pivot") || m_smokeStep >= 100) return;
+    ++m_smokeFrames;
+    ImGuiIO& io = ImGui::GetIO();
+    auto ownUids = [](const SceneNode& root) {
+        std::unordered_set<uint64_t> s;
+        std::function<void(const SceneNode&)> walk = [&](const SceneNode& n) {
+            s.insert(n.uid);
+            for (const auto& c : n.children) walk(*c);
+        };
+        walk(root);
+        return s;
+    };
+    auto eachMesh = [](SceneNode& root, const std::function<void(SceneNode&)>& fn) {
+        std::function<void(SceneNode&)> walk = [&](SceneNode& n) {
+            if (n.mesh) fn(n);
+            for (auto& c : n.children) walk(*c);
+        };
+        walk(root);
+    };
+    auto findTop = [this](const char* name) -> SceneNode* {
+        for (auto& c : m_s.graph.root()->children)
+            if (c->name == name) return c.get();
+        return nullptr;
+    };
+    // Bir düğümün ekrandaki piksellerinin ortası (viewport [0,1] koordinatı); @p topOnly: yalnız yukarı bakan yüzler.
+    auto screenCentroid = [this](const std::unordered_set<uint64_t>& ids, bool topOnly, float& cu, float& cv) {
+        float su = 0, sv = 0, n = 0;
+        for (int y = 0; y < 90; ++y)
+            for (int x = 0; x < 120; ++x) {
+                const float u = (x + 0.5f) / 120.0f, v = (y + 0.5f) / 90.0f;
+                Vec3f p, nn;
+                if (!ids.count(pickAt(u, v, &p, &nn)) || (topOnly && nn.y < 0.9f)) continue;
+                su += u, sv += v, n += 1;
+            }
+        if (n <= 0) return false;
+        cu = su / n, cv = sv / n;
+        return true;
+    };
+    auto toScreen = [this](float u, float v) { return ImVec2(m_vpOrigin.x + u * m_vpSize.x, m_vpOrigin.y + v * m_vpSize.y); };
+
+    if (ui == "surfacedrag") {
+        SceneNode* ball = findTop("Altın Küre");
+        SceneNode* cube = findTop("Küp");
+        if (!ball || !cube) { m_smokeStep = 100; return; }
+        if (m_smokeStep == 0) {
+            if (m_smokeFrames < 10 || !m_s.compiled || !m_jobs.empty() || m_vpSize.x <= 0) return;
+            float u0, v0, u1, v1;
+            if (!screenCentroid(ownUids(*ball), false, u0, v0) || !screenCentroid(ownUids(*cube), true, u1, v1)) {
+                std::printf("SMOKE surfacedrag FAIL: küre ya da küpün üst yüzü ekranda bulunamadı\n");
+                m_smokeStep = 100;
+                return;
+            }
+            m_smokeFrom = toScreen(u0, v0);
+            m_smokeTo = toScreen(u1, v1);
+            io.AddMousePosEvent(m_smokeFrom.x, m_smokeFrom.y);
+            m_smokeStep = 1;
+        } else if (m_smokeStep == 1) {
+            io.AddMouseButtonEvent(0, true);
+            m_smokeStep = 2;
+        } else if (m_smokeStep <= 21) {
+            // Sürüklemenin başındaki tutma farkı korunur (nesne tutulduğu yerden kayar): kürenin
+            // tabanı hedefe gelsin diye imleç hedefin tutma farkı kadar yanına götürülür.
+            const float t = static_cast<float>(m_smokeStep - 1) / 20.0f;
+            const ImVec2 to(m_smokeTo.x + m_surfaceDrag.grabOffset.x, m_smokeTo.y + m_surfaceDrag.grabOffset.y);
+            io.AddMousePosEvent(m_smokeFrom.x + (to.x - m_smokeFrom.x) * t, m_smokeFrom.y + (to.y - m_smokeFrom.y) * t);
+            ++m_smokeStep;
+        } else if (m_smokeStep == 22) {
+            io.AddMouseButtonEvent(0, false);
+            m_smokeStep = 23;
+        } else if (m_smokeStep == 23) {
+            const AABB b = SceneGraph::nodeWorldBounds(*ball), c = SceneGraph::nodeWorldBounds(*cube);
+            const Vec3f bc = b.centroid();
+            const bool onTop = std::abs(b.pMin.y - c.pMax.y) < 1e-3f * std::max(1.0f, c.pMax.y);
+            const bool inside = bc.x > c.pMin.x && bc.x < c.pMax.x && bc.z > c.pMin.z && bc.z < c.pMax.z;
+            std::printf("SMOKE surfacedrag %s: küre tabanı y=%.4f, küp üstü y=%.4f, küre merkezi (%.3f, %.3f), küp x[%.3f, %.3f] z[%.3f, %.3f], geri al %s\n",
+                        onTop && inside ? "OK" : "FAIL", b.pMin.y, c.pMax.y, bc.x, bc.z, c.pMin.x, c.pMax.x, c.pMin.z, c.pMax.z,
+                        m_s.undo.canUndo() ? "var" : "YOK");
+            m_smokeStep = 100;
+        }
+        return;
+    }
+    if (ui == "pivot") {
+        // Küpün üst yüzüne "Modelde seç" ile pivot konur (tıklama gerçek yoldan).
+        SceneNode* cube = findTop("Küp");
+        if (!cube) { m_smokeStep = 100; return; }
+        if (m_smokeStep == 0) {
+            if (m_smokeFrames < 10 || !m_s.compiled || !m_jobs.empty() || m_vpSize.x <= 0) return;
+            float u, v;
+            if (!screenCentroid(ownUids(*cube), true, u, v)) { std::printf("SMOKE pivot FAIL: küp bulunamadı\n"); m_smokeStep = 100; return; }
+            selectNode(cube->uid);
+            m_s.gizmoOp = 2;
+            m_s.pickPivot = true;
+            m_smokeTo = toScreen(u, v);
+            io.AddMousePosEvent(m_smokeTo.x, m_smokeTo.y);
+            m_smokeStep = 1;
+        } else if (m_smokeStep == 1) {
+            io.AddMouseButtonEvent(0, true);
+            m_smokeStep = 2;
+        } else if (m_smokeStep == 2) {
+            io.AddMouseButtonEvent(0, false);
+            m_smokeStep = 3;
+        } else if (m_smokeStep < 6) {
+            ++m_smokeStep;
+        } else {
+            const AABB c = SceneGraph::nodeWorldBounds(*cube);
+            const Vec3f p = nodePivotWorld(*cube, PivotMode::Center);
+            const bool ok = cube->hasPivot && std::abs(p.y - c.pMax.y) < 1e-3f * std::max(1.0f, c.pMax.y) && !m_s.pickPivot;
+            std::printf("SMOKE pivot %s: özel pivot %s, dünya (%.3f, %.3f, %.3f), küp üstü y=%.3f\n", ok ? "OK" : "FAIL",
+                        cube->hasPivot ? "var" : "yok", p.x, p.y, p.z, c.pMax.y);
+            m_smokeStep = 100;
+        }
+        return;
+    }
+    // reimport: komut satırındaki model içe aktarılır, parçaya malzeme ve dönüşüm verilir,
+    // kaynaktan yenilenir; malzeme ve dönüşüm korunmalı.
+    SceneNode* src = nullptr;
+    for (auto& c : m_s.graph.root()->children)
+        if (!c->sourcePath.empty()) src = c.get();
+    if (m_smokeStep == 0) {
+        if (m_smokeFrames < 10 || !m_jobs.empty() || !src) {
+            if (m_smokeFrames > 600) { std::printf("SMOKE reimport FAIL: kaynaklı model yok\n"); m_smokeStep = 100; }
+            return;
+        }
+        m_smokeMaterial = std::make_shared<DisneyMaterial>(Color3f(0.1f, 0.8f, 0.2f), 0.0f, 0.4f, 0.5f);
+        eachMesh(*src, [&](SceneNode& n) { n.material = m_smokeMaterial; });
+        src->localTransform = Transform::translate(Vec3f(0.3f, 0.0f, -0.2f)) * Transform::scale(Vec3f(0.002f));
+        m_smokeMatrix = src->localTransform.matrix();
+        m_smokeUid = src->uid;
+        reimportSource(src->uid);
+        m_smokeStep = 1;
+    } else if (m_smokeStep == 1) {
+        if (!m_jobs.empty() || !src || src->uid == m_smokeUid) {
+            if (m_smokeFrames > 900) { std::printf("SMOKE reimport FAIL: yenileme tamamlanmadı\n"); m_smokeStep = 100; }
+            return;
+        }
+        size_t parts = 0, kept = 0;
+        eachMesh(*src, [&](SceneNode& n) { ++parts; kept += n.material == m_smokeMaterial ? 1 : 0; });
+        bool sameXf = true;
+        const Mat4f m = src->localTransform.matrix();
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) sameXf = sameXf && std::abs(m(r, c) - m_smokeMatrix(r, c)) < 1e-6f;
+        const bool ok = parts > 0 && kept == parts && sameXf && m_s.selUid == src->uid;
+        std::printf("SMOKE reimport %s: %zu parça, %zu malzeme korundu, dönüşüm %s, seçim %s\n", ok ? "OK" : "FAIL", parts, kept,
+                    sameXf ? "aynı" : "FARKLI", m_s.selUid == src->uid ? "yeni düğümde" : "KAYIP");
+        m_smokeStep = 100;
+    }
+}
+
 void Application::frame(float dt) {
     m_s.fps = m_s.fps * 0.92f + 0.08f * (dt > 0.0f ? 1.0f / dt : 0.0f);
     if (m_s.statusTimer > 0.0f) {
@@ -511,7 +669,7 @@ void Application::frame(float dt) {
     // Kamera ve ekran ayarlarını render thread'ine ilet (değişmediyse etkisiz).
     m_s.viewport.setCamera(cameraParams(), true);
     if (m_s.settings.tmo == ToneMapOperator::Ocio) setOcioView(m_s.settings.ocio); // değişmediyse etkisiz
-    m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.exposure);
+    m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.displayEV());
     m_s.viewport.setImager(m_s.imager);
     m_s.viewport.setSettings(m_s.settings);
     m_s.viewport.setDenoise(m_s.denoise);
@@ -524,6 +682,7 @@ void Application::frame(float dt) {
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+    if (!m_opts.screenshotPath.empty()) smokeInput(); // duman testleri: gerçek fare olayları (arka uçtan sonra)
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
     handleShortcuts();
@@ -589,6 +748,15 @@ int Application::run() {
         m_s.output.path = pathToUtf8(fs::temp_directory_path() / "photon_final_smoke.png");
         startFinalRender();
     }
+    else if (ui == "surfacedrag") {
+        // Yüzeye oturarak taşıma duman testi: altın küre seçili, kip açık; sürükleme smokeInput'ta.
+        for (auto& c : m_s.graph.root()->children)
+            if (c->name == "Altın Küre") selectNode(c->uid);
+        m_s.surfaceSnap = true;
+        m_s.gizmoOp = 1;
+        m_s.rightTab = 0;
+    }
+    else if (ui == "reimport" || ui == "pivot") m_s.rightTab = 0; // adımlar smokeInput'ta
     else if (ui == "shortcuts") m_s.showShortcuts = true;
     else if (ui == "about") m_s.showAbout = true;
     else if (ui == "multi" || ui == "group") {
@@ -681,6 +849,11 @@ int Application::run() {
         m_s.compositionGuide = 3;
     }
     else if (ui == "image") m_s.rightTab = 5;
+    else if (ui == "photo") { // fotoğrafik pozlama: f/8, 1/125 sn, ISO 400 → +2 EV
+        m_s.rightTab = 5;
+        m_s.settings.photo.enabled = true;
+        m_s.settings.photo.iso = 400.0f;
+    }
     else if (ui == "ocio") { m_s.rightTab = 5; m_s.settings.tmo = ToneMapOperator::Ocio; } // OCIO görünüm paneli
     else if (ui.rfind("import:", 0) == 0) {
         // İçe aktarma penceresi, bir modelin viewport'a bırakılmış hâli (imleç ortada).
@@ -889,6 +1062,8 @@ int Application::run() {
                                   (m_opts.uiState == "labeldrop" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "animrender" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "protools" && !m_animSmokeStarted) ||
+                                  ((m_opts.uiState == "surfacedrag" || m_opts.uiState == "reimport" ||
+                                    m_opts.uiState == "pivot") && m_smokeStep < 100) ||
                                   (m_opts.uiState == "livelink" && m_liveUpdates < 1); // bir yerinde güncelleme bekle
             const bool ready = frames > 30 && !st.interactive && (gpuView || st.converged || st.spp >= m_opts.screenshotSpp) &&
                                m_jobs.empty() && !m_s.thumbs.busy() && !m_s.finalJob.active.load() &&

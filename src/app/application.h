@@ -15,6 +15,7 @@
 
 #include <imgui.h>
 
+#include <unordered_set>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -77,6 +78,12 @@ private:
     // değişim = yeni · eski⁻¹ seçili tüm düğümlere uygulanır (bkz. drawGizmo).
     Mat4f m_gizmoPivot = Mat4f::identity();
     bool m_gizmoUndoPushed = false;
+    /// Yüzeye oturarak taşıma sürüklemesi (ui_viewport.cpp handleSurfaceDrag).
+    struct SurfaceDrag {
+        bool active = false;
+        bool undoPushed = false;
+        ImVec2 grabOffset{0.0f, 0.0f}; ///< imleç − nesnenin taban ortasının ekran izdüşümü (başta sıçramasın)
+    } m_surfaceDrag;
     uint64_t m_treePendingUid = 0;    ///< Seçili satıra basıldı: bırakınca tek seçime in (sürüklenmediyse)
     RasterView m_raster;               ///< GPU görüntü modları (Katı, Tel kafes, Normaller, bindirme)
     bool m_rasterOk = false;           ///< Sürücü gerekli GL işlevlerini verdi mi
@@ -199,6 +206,17 @@ public:
     void applyCameraPreset(const char* id);
     CameraParams cameraParams() const;
     CameraParams cameraParamsFor(const OrbitCamera& c) const;
+    /// pickAt gibi ama @p skip kümesindeki düğümlerin (sürüklenen nesnenin) arkasına bakar; hiçbir
+    /// yüzey yoksa zemin düzlemi (y = 0). Yüzeye oturarak taşıma için.
+    bool pickSurfaceExcluding(float u, float v, const std::unordered_set<uint64_t>& skip, Vec3f& point, Vec3f& normal);
+    /// Seçimin viewport sürüklemesiyle yüzeye oturarak taşınması; true: sürükleme sürüyor (kamera dönmez).
+    bool handleSurfaceDrag(const ImVec2& origin, const ImVec2& size, bool hovered, bool gizmoBusy);
+    /// İçe aktarılmış modeli kaynağından yeniden yükler (@p newPath boş) ya da başka bir dosyayla
+    /// değiştirir; kullanıcının malzemeleri parça adına göre, yeri ve boyutu korunur.
+    void reimportSource(uint64_t uid, const std::string& newPath = {});
+    void replaceImportedNode(uint64_t oldUid, std::unique_ptr<SceneNode> node, bool sameSource);
+    /// @p node'un ait olduğu içe aktarma kökü (sourcePath taşıyan ata ya da kendisi); yoksa nullptr.
+    SceneNode* sourceRootOf(SceneNode* node);
     uint64_t pickAt(float u, float v, Vec3f* hitPoint = nullptr, Vec3f* hitNormal = nullptr,
                     bool* backFace = nullptr);
     /// Seçili ışığı, yansıması tıklanan noktada görünecek yere taşır (Maverick/KeyShot "highlight").
@@ -300,6 +318,14 @@ public:
     void applyTrackTime(float t);
     void startAnimationRender();
     bool m_animSmokeStarted = false; ///< --ui animrender denemesi başladı mı
+    // Duman testleri (application.cpp smokeInput): --ui surfacedrag | reimport | pivot
+    void smokeInput();
+    int m_smokeStep = 0;             ///< 100 = bitti
+    int m_smokeFrames = 0;
+    ImVec2 m_smokeFrom{0.0f, 0.0f}, m_smokeTo{0.0f, 0.0f};
+    std::shared_ptr<Material> m_smokeMaterial;
+    Mat4f m_smokeMatrix = Mat4f::identity();
+    uint64_t m_smokeUid = 0;
     LiveLinkServer m_liveLink;
     std::unordered_map<std::string, uint64_t> m_liveNodes; ///< "kaynak|ad" → canlı güncellenen düğüm
     int m_liveUpdates = 0; ///< yerinde güncelleme sayısı (--ui livelink denemesi bekler)
@@ -330,6 +356,8 @@ private:
     void drawEnvironmentProps();
     void drawLightProps();
     void drawVolumeProps(SceneNode& node);
+    void drawPhotoExposureProps(); ///< Görüntü sekmesi: diyafram, enstantane, ISO
+    void drawSizeSection(SceneNode& node); ///< Nesne sekmesi: gerçek boyut, birim düzeltme, 90° döndürme
     void drawCameraProps();
     void drawImageProps();
     void drawRenderDialog();

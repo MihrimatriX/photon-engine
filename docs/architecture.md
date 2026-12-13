@@ -440,10 +440,38 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   (`geometry/disk.*`, `sphere.*`, `cylinder.*`) tek yüzlü yayıcı olarak eklenir; NEE ve BSDF
   isabeti aynı yüzeyi gördüğü için MIS tutarlıdır. GPU'da aynı şekiller ikincil BVH'dedir.
 - **Ortam ışığı:** luminance × sin θ dağılımından 2B CDF + isteğe bağlı güneş konisi (karışım pdf'i).
+- **Pozlama:** `RenderSettings::displayEV()` = EV telafisi + `PhotoExposure::ev()` (`core/image/exposure.h`:
+  EV100 = log2(N²/t) − log2(ISO/100); referans f/8, 1/125 sn, ISO 100 → 0). Ton eşleme, görüntüleyici ve
+  dosya kaydı yalnız bunu okur; birikim sıfırlanmaz. Animasyonda hareket bulanıklığı süresi
+  `shutterFraction(fps)`'ten gelir.
 - **Delta yüzeyler** (`Material::isDelta()`): ayna ve pürüzsüz camda NEE yapılmaz.
-- **Rus ruleti:** throughput'un en büyük bileşenine göre. **Parlama sınırı** (isteğe bağlı) yalnız
+- **Rus ruleti:** 3. sekmeden sonra, throughput'un en büyük bileşeni × yolun geçtiği kırılmaların η²
+  çarpımına göre (`Material::refractiveIndex`; PBRT-v4 `etaScale`). Radyans ölçeklemesi (1/η²) camdan
+  çıkınca geri geldiği için yolun gerçek katkısını göstermez; çarpansız rulette cam içi yollar (kostikler)
+  gereksiz ölüyordu. Denenip alınmayanlar (kostikli Cornell, verim = 1/(relMSE·süre), taban 4.2): yalnız η²
+  6.5 (seçilen), + %95 üst sınır 6.0, başlangıç 1. sekme 6.6 / 5. sekme 6.2 / 8. sekme 7.3 (kazanç sahneye
+  bağlı ve sığ sahnelerde süre kaybı; 3 kaldı). GPU çekirdeklerinde henüz yok. **Parlama sınırı** (isteğe bağlı) yalnız
   ikinci ve sonraki delta-olmayan köşeden bulunan ışığa uygulanır.
-- Örnekleyici: Owen karıştırmalı Sobol (samplers/sobol_sampler.*).
+- **Örnekleyici** (`samplers/`): Owen karıştırmalı Sobol (Burley 2020), Sobol'ün ilk iki boyutu her
+  boyut çiftinde yeniden kullanılır (dolgu). İki örnekleme deseni (`RenderSettings::samplingPattern`):
+  - `Sobol` (`sobol_sampler.*`): tohum = karma(piksel, boyut). Pikseller bağımsızdır, hata beyaz gürültüdür.
+  - `BlueNoise` (`blue_noise_sampler.*`, varsayılan; Ahmed & Wonka 2020, pbrt-v4 ZSobol ve Cycles
+    "Blue-Noise" ile aynı fikir): bütün görüntü tek diziyi paylaşır, indeks = `Morton(x, y) << k | örnek`,
+    tohum pikselden bağımsızdır. İndeks boyut başına Owen karıştırılır (her bit üstündeki bitlere göre
+    çevrilir): hizalı bloklar hizalı kalır, yani tek pikselin 2^k örneği de 2×2, 4×4, ... piksel
+    blokları da birlikte ağdır. Komşu piksellerin hataları birbirini götürür, hata yüksek frekanslara
+    gider. Maliyeti `Sobol` ile aynıdır (aynı üç karma).
+  - Dizi uzatılamadığı için bütçe (2^k) mod politikasıdır (`RenderSession::begin`): örnek sayısı belli
+    son render'da hedef kadar; etkileşimli modda 1 (ilk örnek mavi gürültülü, sonrası piksel başına
+    Owen-Sobol); süre sınırlı ve uyarlamalı son render'da `Sobol`. GPU çekirdekleri kendi
+    örnekleyicisini kullanır.
+  - Ölçüm (`bench/scenes/showcase.photon`, 640×360, 2048 örnek referans, firefly'lar %99.5'te
+    kırpılmış): piksel başına hata aynı (oran 0.99–1.03); 5×5 kutuyla süzülmüş (düşük frekanslı)
+    relMSE 1 / 4 / 16 örnekte 0.83 / 0.89 / 0.92; OIDN sonrası relMSE 0.87 / 1.04 / 0.99. Tek boyutlu
+    integrandda (test) düşük frekans enerjisi 0.27–0.46. Kazanç en çok 1 örnekte (viewport) ve az
+    boyutlu ışık taşımada; çok sekmeli yollarda boyut arttıkça azalır.
+  - Tohumlar karodan ve iş parçacığından bağımsızdır: görüntü iş parçacığı sayısına ve karo boyutuna
+    göre bit bit aynıdır (`RenderDeterminism.ImageIsIndependentOfThreadCountAndTileSize`).
 
 ## 5b. Malzeme modeli (materials/)
 

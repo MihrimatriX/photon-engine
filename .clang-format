@@ -1,3 +1,5 @@
+# .clang-format — C++ kaynaklarının biçim kuralları (clang-format): Google tabanı, 4 boşluk girinti,
+# 100 sütun, işaretçi yıldızı türe bitişik. Editörler ve `clang-format -i` bu dosyayı kendiliğinden okur.
 BasedOnStyle: Google
 
 IndentWidth: 4

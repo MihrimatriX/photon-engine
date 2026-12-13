@@ -331,6 +331,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     // Patlatılmış görünüm: "xf" ötelemeyi içerir; öteleme ayrıca yazılır ki birleşik konum geri alınabilsin.
     if (n.explodeOffset.x != 0.0f || n.explodeOffset.y != 0.0f || n.explodeOffset.z != 0.0f)
         j["explodeOffset"] = vec3(n.explodeOffset);
+    if (n.hasPivot) j["pivot"] = vec3(n.pivot); // özel pivot, düğümün yerel uzayında
     if (const ExplodeSettings& e = n.explode; e.amount > 0.0f) {
         static const char* kDir[] = {"radial", "x", "y", "z"};
         static const char* kLevel[] = {"children", "parts", "tree"};
@@ -387,6 +388,8 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
     n.localTransform = readTransform(j);
     n.sourceMaterial = j.value("srcMaterial", n.sourceMaterial);
     n.explodeOffset = readVec3(j, "explodeOffset", Vec3f(0.0f));
+    n.hasPivot = j.contains("pivot");
+    n.pivot = readVec3(j, "pivot", Vec3f(0.0f));
     n.explode = ExplodeSettings{};
     if (auto ej = j.find("explode"); ej != j.end() && ej->is_object()) {
         ExplodeSettings& e = n.explode;

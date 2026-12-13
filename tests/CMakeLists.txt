@@ -23,6 +23,9 @@ add_executable(photon_tests
     test_snell.cpp
     test_opacity.cpp
     test_sobol.cpp
+    test_blue_noise_sampler.cpp
+    test_exposure.cpp
+    test_placement.cpp
     test_integrator.cpp
     test_scene_edit.cpp
     test_primitives.cpp

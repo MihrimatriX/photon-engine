@@ -411,6 +411,24 @@ cryptomatte.h — Psyop Cryptomatte 1.2.0: MurmurHash3-32 → IEEE-754 float32 k
 piksel başına kapsama sıralı (ID, coverage) birikimi ve OpenEXR manifest üstverisi.
 Nuke, Blender, Fusion ve After Effects ile birebir uyumlu nesne/malzeme maskeleri üretir.
 
+### `src/core/image/exposure.h`
+
+exposure.h — Fotoğrafik (fiziksel) pozlama: diyafram (f-sayısı), enstantane süresi ve ISO'dan
+pozlama değeri (EV). Gerçek kameradaki pozlama üçgeninin karşılığıdır.
+
+Sensöre düşen ışık miktarı H ∝ L · t / N² (L sahne parlaklığı, t enstantane, N f-sayısı), ISO
+ise sensörün kazancıdır. Fotoğrafçılar bunu tek sayıda toplar:
+    EV100 = log2(N² / t) − log2(ISO / 100)
+EV100 bir büyürse görüntü bir durak (yarı yarıya) kararır. Motorun ışık birimleri görelidir
+(ışık "gücü" cd/m² değil), bu yüzden mutlak bir kalibrasyon yerine bir referans ayar seçilir:
+f/8, 1/125 sn, ISO 100 (EV100 ≈ 13) görüntüyü DEĞİŞTİRMEZ. Diğer ayarlar bu referansa göre
+durak olarak parlatır ya da karartır: ISO 200 → +1 EV, 1/250 sn → −1 EV, f/5.6 → +1 EV.
+
+Bu yalnız bir parlaklık çarpanı değildir; aynı üç sayı görüntünün başka özelliklerini de
+belirler ve uygulama bunları birlikte sürer: f-sayısı alan derinliğini (mercek açıklığı =
+odak uzaklığı / 2N), enstantane süresi hareket bulanıklığının uzunluğunu (shutterFraction).
+Pozlama ton eşlemeden önce uygulanan bir çarpandır: render birikimini sıfırlamaz.
+
 ### `src/core/image/film.cpp`
 
 film.cpp — Film uygulaması: örnek ekleme (geçersizleri reddederek) ve ortalama çözümleme.
@@ -1479,6 +1497,8 @@ Ek seçenekler: --threads N, --no-denoise, --bounces N, --stats stats.json,
   --noise 0.02 (uyarlamalı örnekleme: göreli hata hedefi), --min-spp N,
   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
+  --sampler blue-noise|sobol (örnekleme deseni; varsayılan mavi gürültü),
+  --fnumber 8 --shutter-speed 1/125 --iso 100 (fotoğrafik pozlama; bu üçlü 0 EV'dir),
   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
   photon_render --hydra sahne.usda [--camera /Kamera] [...]
@@ -1610,6 +1630,41 @@ mirror.cpp — Delta yansıma: wi = yansıma(wo), ağırlık = reflectance.
 mirror.h — Mükemmel ayna: gelen ışık tek bir yöne (yansıma yönüne) gider.
 BRDF bir Dirac deltasıdır: isDelta() true, eval/pdf 0 döner, ışık yalnız sample() ile izlenir.
 
+### `src/samplers/blue_noise_sampler.cpp`
+
+blue_noise_sampler.cpp — Morton sıralı, indeksi Owen karıştırmalı Sobol örnekleyicinin uygulaması
+(Ahmed & Wonka 2020; pbrt-v4 ZSobolSampler'ın hash tabanlı Owen karıştırmalı karşılığı).
+Sobol'ün ilk iki boyutu her "boyut çifti" için yeniden kullanılır (dolgu); boyut çiftleri
+arasındaki bağ, boyuta özgü indeks karıştırması ve Owen tohumlarıyla koparılır.
+
+### `src/samplers/blue_noise_sampler.h`
+
+blue_noise_sampler.h — Mavi gürültü dağılımlı Sobol örnekleyici (Ahmed & Wonka 2020,
+"Screen-Space Blue-Noise Diffusion of Monte Carlo Sampling Error via Hierarchical Ordering of
+Pixels"; pbrt-v4 ZSobolSampler ve Cycles "Blue-Noise" örnekleme deseniyle aynı fikir).
+
+SobolSampler her piksele bağımsız bir karıştırma verir: piksellerin hataları ilişkisizdir, yani
+görüntüdeki gürültü "beyaz"dır (her uzamsal frekansta eşit enerji). Burada ise bütün görüntü TEK
+bir Sobol dizisini paylaşır: pikseller Morton (Z) eğrisi sırasına dizilir ve her piksel dizinin
+ardışık bir bloğunu alır. Komşu 2×2, 4×4, ... piksel blokları dizinin hizalı bloklarına denk
+geldiği için örnekleri birlikte de iyi tabakalanmış bir ağ oluşturur; komşu piksellerin hataları
+birbirini götürür ve hata yüksek frekanslara ("mavi gürültü") itilir. Göz ve gürültü giderici
+(OIDN) yüksek frekanslı hatayı çok daha kolay eler: aynı örnek sayısında, aynı piksel başına
+varyansla görüntü belirgin biçimde daha temiz görünür. Piksel başına yakınsama aynı kalır
+(her piksel yine bir (0, k, 2)-ağı alır).
+
+Z eğrisinin kendi düzeni görüntüde ızgara izi bırakmasın diye Morton indeksi boyut başına
+Owen karıştırmasından geçer: her bit, üstündeki bitlere bağlı bir yazı-turayla çevrilir.
+Hizalı bloklar hizalı kalır (ağ özelliği bozulmaz), blok içindeki sıra rastgele olur.
+
+Kısıt: sıralama piksel başına örnek bütçesini (2^k) baştan bilmek ister; dizi sonradan
+uzatılamaz. Bu yüzden iki kip vardır (Cycles'ın "Pure" ve "First" kipleri gibi):
+  * bütçe = N (son render):   ilk 2^ceil(log2 N) örnek mavi gürültülü dizidendir.
+  * bütçe = 1 (viewport):     yalnız ilk örnek mavi gürültülüdür (etkileşimde 1 örnek + gürültü
+                              giderme tam da bunun en çok işe yaradığı yerdir).
+Bütçeyi aşan örnekler piksel başına Owen-Sobol'a (SobolSampler) düşer; ilerlemeli render
+sınırsız sürebilir ve yansız kalır.
+
 ### `src/samplers/independent_sampler.cpp`
 
 independent_sampler.cpp — Bağımsız örnekleyici: her sayı PCG32'den doğrudan gelir.
@@ -1627,6 +1682,14 @@ Bir piksel örneği bir "yol"dur ve her get1D/get2D çağrısı o yolun bir sonr
 (piksel jitter, lens, BSDF yönü, ışık seçimi, Rus ruleti...) besler. İyi örnekleyici bu
 boyutların her birinde noktaları düzgün yayarak aynı örnek sayısında daha az gürültü verir.
 Kullanım: startPixel(x,y) → her örnek için startSample(i) → get1D/get2D çağrıları.
+
+### `src/samplers/sobol_bits.h`
+
+sobol_bits.h — Sobol örnekleyicilerinin ortak bit işlemleri: bit ters çevirme, Sobol'ün ilk iki
+boyutu (bayt tablolu), Laine–Karras (Owen) karıştırması ve tamsayı karmaları.
+SobolSampler (piksel başına bağımsız karıştırma) ve BlueNoiseSampler (Morton sıralı, hatayı
+ekran uzayında mavi gürültü olarak dağıtan) aynı yapı taşlarını buradan alır; işlevler
+satır içidir (örnekleyici render süresinin ölçülebilir bir payıdır).
 
 ### `src/samplers/sobol_sampler.cpp`
 
@@ -1854,6 +1917,20 @@ render ayarları proje JSON'undadır.
 Açma: paket kullanıcı veri klasöründeki önbelleğe (packages/<karma>) çıkarılır ve oradan
 yüklenir; aynı paket ikinci kez açılınca yeniden çıkarılmaz. Okuma güvenilmeyen dosyaya
 karşı denetlidir (zip.h: güvensiz yol, CRC, boyut sınırları).
+
+### `src/scene/placement.cpp`
+
+placement.cpp — Yerleştirme ve boyutlandırma yardımcılarının uygulaması. Dönüşümler dünya
+uzayında kurulur ve düğümün ebeveynine göre yerel dönüşüme çevrilir; böylece grup içindeki
+(dönmüş / ölçeklenmiş ebeveynli) düğümlerde de sonuç dünya eksenlerine göredir.
+
+### `src/scene/placement.h`
+
+placement.h — İçe aktarılan modeli sahneye yerleştirme ve boyutlandırma yardımcıları:
+zemine oturtma, var olan içeriğin yanına koyma, birim hatası tahmini (mm ↔ m, inç ...),
+tabanı sabit tutarak ölçekleme ve gerçek boyuta (ör. yükseklik = 120 mm) getirme.
+Hepsi SceneGraph düğümleri ve sınır kutuları üzerinde çalışan saf işlevlerdir (arayüz yok);
+uygulama bunları içe aktarma sonrasında ve Özellikler → Nesne → Boyut bölümünde kullanır.
 
 ### `src/scene/primitives.cpp`
 

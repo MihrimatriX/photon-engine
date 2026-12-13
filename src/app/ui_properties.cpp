@@ -8,6 +8,7 @@
 //     editLive() mevcut pass'i iptal edip sahne kilidini alır (bkz. RenderController).
 //   * Işık/ortam/dönüşüm değişiklikleri belgeyi değiştirir; sahne yeniden derlenir.
 //   * Geri al: sürekli düzenlemeler (kaydırıcı sürükleme) tek adımda birleşir.
+#include "scene/placement.h"
 #include "app/application.h"
 #include "app/ui_common.h"
 #include "ui/icons.h"
@@ -219,11 +220,43 @@ void Application::drawProperties() {
                     node->localTransform = Transform{};
                     markDocumentChanged();
                 }
+                // Pivot: tutamacın döndürme ve ölçekleme merkezi (scene/placement.h).
+                if (ui::BeginProps("pivot", 0.28f)) {
+                    ui::Prop("Pivot", "Tutamacın döndürme ve ölçekleme merkezi. Merkez: modelin ortası. Taban: tabanın "
+                                      "ortası (zemindeki nesne zeminde kalır). Orijin: dosyadaki pivot. Modelde bir nokta "
+                                      "seçerseniz (menteşe, tekerlek ekseni) o nokta kullanılır ve nesneyle birlikte taşınır");
+                    if (node->hasPivot) {
+                        ImGui::TextColored(pal.accent, ICON_CROSSHAIR "  Özel nokta");
+                    } else {
+                        const char* modes[] = {"Merkez", "Taban", "Orijin"};
+                        ui::Segmented("pivotmode", &m_s.pivotMode, modes, 3);
+                    }
+                    ui::EndProps();
+                }
+                {
+                    const float pb = (ImGui::GetContentRegionAvail().x - 4.0f) / 2.0f;
+                    if (ui::GhostButton(ICON_CROSSHAIR "  Modelde seç", ImVec2(pb, 0))) {
+                        m_s.pickPivot = true;
+                        m_s.pickFocus = m_s.pickHighlight = false;
+                        m_s.placingLabel = -1;
+                    }
+                    ui::Tooltip("Viewport'ta modelin üzerinde bir noktaya tıklayın: pivot oraya konur");
+                    ImGui::SameLine(0, 4);
+                    ImGui::BeginDisabled(!node->hasPivot);
+                    if (ui::GhostButton("Özel pivotu kaldır", ImVec2(pb, 0))) {
+                        pushUndo();
+                        node->hasPivot = false;
+                        node->pivot = Vec3f(0.0f);
+                        markDocumentChanged();
+                    }
+                    ImGui::EndDisabled();
+                }
                 if (node->type == SceneNodeType::Group && !node->children.empty()) {
                     if (ui::GhostButton(ICON_UNGROUP "  Grubu çöz", ImVec2(-FLT_MIN, 0))) ungroupSelection();
                     ui::Tooltip("Parçalar grubun yerine geçer, dünyadaki yerleri değişmez (Ctrl+Shift+G)");
                 }
             }
+            if (node->type != SceneNodeType::Volume) drawSizeSection(*node);
             if (node->type == SceneNodeType::Volume) drawVolumeProps(*node);
             if (node->type != SceneNodeType::Volume &&
                 ui::Section(ICON_SCAN_EYE, "Işın görünürlüğü", node->visibilityMask != VisAll)) {
@@ -272,6 +305,29 @@ void Application::drawProperties() {
                 }
                 if (!node->sourcePath.empty()) ImGui::TextColored(pal.textFaint, "%s", node->sourcePath.c_str());
             }
+            // Kaynak dosya: modeli diskteki güncel hâliyle yenile ya da başka bir dosyayla değiştir.
+            // Yer, boyut ve (parça adına göre) atanmış malzemeler korunur.
+            if (node->type != SceneNodeType::Volume && ui::Section(ICON_FOLDER_INPUT, "Kaynak dosya", true)) {
+                SceneNode* src = sourceRootOf(node);
+                if (src) ImGui::TextColored(pal.textDim, "%s", ui::fileName(src->sourcePath).c_str());
+                else ui::Hint("Bu nesne bir dosyadan gelmiyor; başka bir modelle değiştirebilirsiniz.");
+                const float sb = (ImGui::GetContentRegionAvail().x - 4.0f) / 2.0f;
+                const uint64_t targetUid = src ? src->uid : node->uid;
+                ImGui::BeginDisabled(!src);
+                if (ui::GhostButton(ICON_REFRESH_CW "  Yenile", ImVec2(sb, 0))) reimportSource(targetUid);
+                ImGui::EndDisabled();
+                ui::Tooltip("Dosyayı diskten yeniden okur (modelleme programında değiştirdiyseniz). Yer, boyut ve "
+                            "parçalara atadığınız malzemeler korunur");
+                ImGui::SameLine(0, 4);
+                if (ui::GhostButton(ICON_FOLDER_INPUT "  Değiştir…", ImVec2(sb, 0))) {
+                    std::string path;
+                    const std::string all = supportedModelPatterns();
+                    const FileDialogFilter f[] = {{"3B modeller", all.c_str()}};
+                    if (showFileDialog(path, FileDialogMode::Open, "Modeli şununla değiştir", f, 1)) reimportSource(targetUid, path);
+                }
+                ui::Tooltip("Modeli başka bir dosyayla değiştirir: yeni model eskisinin durduğu yere oturur, aynı "
+                            "adlı parçalar malzemelerini korur");
+            }
             break;
         }
         case 1: drawMaterialProps(); break;
@@ -289,6 +345,135 @@ void Application::drawProperties() {
 // Parametreler düğümdedir; her değişiklik sahneyi yeniden derler (majorant ızgarası dosya başına
 // önbellekte, yalnız ızgara/emisyon seçimi ya da sıcaklık eşlemesi değişince yeniden kurulur: o
 // kaydırıcılar bırakılınca uygulanır).
+// Nesne → Boyut: modelin gerçek ölçüleri (dünya kutusu) seçilen birimde gösterilir ve yazılarak
+// değiştirilir (düzgün ölçek, taban yerinde); içe aktarmadan sonra en sık gereken düzeltmeler
+// burada: birim hatası (mm ↔ m, inç), yatık gelen modeli 90° döndürme. İşlevler scene/placement.h.
+void Application::drawSizeSection(SceneNode& node) {
+    const AABB box = SceneGraph::nodeWorldBounds(node);
+    if (box.pMin.x > box.pMax.x) return;
+    const bool hinted = m_s.unitHint.uid == node.uid && m_s.unitHint.factor != 1.0f;
+    if (!ui::Section(ICON_MAXIMIZE, "Boyut", hinted)) return;
+    const auto& pal = ui::palette();
+
+    if (hinted) {
+        ImGui::TextColored(pal.accent, ICON_TRIANGLE_ALERT "  Birim farklı olabilir");
+        if (ui::PrimaryButton(("Düzelt: " + m_s.unitHint.description).c_str(), ImVec2(-FLT_MIN, 0))) {
+            pushUndo();
+            scaleNodeAboutBase(node, m_s.unitHint.factor);
+            m_s.unitHint = AppState::UnitHint{};
+            markDocumentChanged();
+            frameSelection();
+            return;
+        }
+        ImGui::Spacing();
+    }
+
+    static int unit = 0; // 0 mm, 1 cm, 2 m
+    static constexpr float kPerMeter[] = {1000.0f, 100.0f, 1.0f};
+    static constexpr const char* kFmt[] = {"%.1f mm", "%.2f cm", "%.4f m"};
+    const Vec3f d = box.diagonal();
+    if (ui::BeginProps("size", 0.34f)) {
+        ui::Prop("Birim");
+        const char* units[] = {"mm", "cm", "m"};
+        ui::Segmented("sizeunit", &unit, units, 3);
+        static constexpr const char* kAxis[] = {"Genişlik (X)", "Yükseklik (Y)", "Derinlik (Z)"};
+        for (int a = 0; a < 3; ++a) {
+            ui::Prop(kAxis[a], "Değeri yazıp Enter'a basın: model oranları korunarak bu ölçüye gelir, tabanı yerinde kalır");
+            float v = d[a] * kPerMeter[unit];
+            ImGui::PushID(a);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::BeginDisabled(!(d[a] > 1e-9f));
+            if (ImGui::InputFloat("##dim", &v, 0.0f, 0.0f, kFmt[unit], ImGuiInputTextFlags_EnterReturnsTrue) && v > 0.0f) {
+                pushUndo();
+                if (setNodeDimension(node, a, v / kPerMeter[unit])) {
+                    if (m_s.unitHint.uid == node.uid) m_s.unitHint = AppState::UnitHint{};
+                    markDocumentChanged();
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ui::Prop("Birim düzelt", "Model yanlış birimle geldiyse (ör. milimetre çizilmiş ama metre sanılmış) tek adımda ölçekler");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##unitfix", "Seç…")) {
+            struct Fix { float k; const char* label; };
+            static constexpr Fix kFixes[] = {{0.001f, "milimetre → metre (×0.001)"}, {0.01f, "santimetre → metre (×0.01)"},
+                                             {0.0254f, "inç → metre (×0.0254)"},      {0.1f, "×0.1"},
+                                             {10.0f, "×10"},                          {100.0f, "metre → santimetre (×100)"},
+                                             {1000.0f, "metre → milimetre (×1000)"}};
+            for (const Fix& f : kFixes)
+                if (ImGui::Selectable(f.label)) {
+                    pushUndo();
+                    scaleNodeAboutBase(node, f.k);
+                    if (m_s.unitHint.uid == node.uid) m_s.unitHint = AppState::UnitHint{};
+                    markDocumentChanged();
+                    frameSelection();
+                }
+            ImGui::EndCombo();
+        }
+        ui::Prop("90° döndür", "Yatık ya da ters gelen modeli düzeltir (ör. Z-yukarı çizilmiş CAD). Model yerinde döner, tabanı aynı yükseklikte kalır");
+        const float bw = (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f;
+        static constexpr const char* kRot[] = {"X", "Y", "Z"};
+        for (int a = 0; a < 3; ++a) {
+            if (a) ImGui::SameLine(0, 4);
+            ImGui::PushID(100 + a);
+            if (ui::GhostButton(kRot[a], ImVec2(bw, 0))) {
+                pushUndo();
+                rotateNodeAboutCenter(node, a, ImGui::GetIO().KeyShift ? -90.0f : 90.0f);
+                markDocumentChanged();
+            }
+            ui::Tooltip("Shift ile ters yöne");
+            ImGui::PopID();
+        }
+        ui::EndProps();
+    }
+}
+
+// Fotoğrafik pozlama (core/image/exposure.h): diyafram, enstantane, ISO. Diyafram kameranın
+// f-durağıyla aynı sayıdır: alan derinliği açıkken ikisi birlikte değişir (gerçek mercek gibi).
+void Application::drawPhotoExposureProps() {
+    PhotoExposure& ph = m_s.settings.photo;
+    OrbitCamera& c = m_s.camera;
+    ui::Prop("Fotoğrafik pozlama", "Pozlamayı gerçek kamera gibi diyafram, enstantane ve ISO ile ayarla. "
+                                   "f/8, 1/125 sn, ISO 100 görüntüyü değiştirmez; her durak iki kat parlaklıktır. "
+                                   "Diyafram alan derinliğini, enstantane animasyondaki hareket bulanıklığını da belirler");
+    if (ui::Toggle("photo", &ph.enabled) && ph.enabled && c.aperture > 0.0f) ph.fNumber = c.fStop;
+    if (!ph.enabled) return;
+    if (c.aperture > 0.0f) ph.fNumber = c.fStop; // alan derinliği açık: kameranın f-durağı esas
+
+    ui::Prop("Diyafram", "Küçük sayı = büyük açıklık = daha parlak; alan derinliği açıksa daha çok bulanıklık");
+    if (ui::SliderF("##phn", &ph.fNumber, 0.7f, 32.0f, "f/%.1f", ImGuiSliderFlags_Logarithmic)) {
+        c.fStop = ph.fNumber;
+        if (c.aperture > 0.0f) c.aperture = apertureFromFStop(c.focalLengthMm, c.fStop);
+    }
+    ui::Prop("Enstantane", "Perdenin açık kaldığı süre. Uzun süre = daha parlak; animasyonda daha uzun hareket bulanıklığı");
+    static constexpr float kSpeeds[] = {1.0f / 8000, 1.0f / 4000, 1.0f / 2000, 1.0f / 1000, 1.0f / 500, 1.0f / 250,
+                                        1.0f / 125,  1.0f / 60,   1.0f / 30,   1.0f / 15,   1.0f / 8,   1.0f / 4,
+                                        0.5f,        1.0f,        2.0f,        4.0f};
+    if (ImGui::BeginCombo("##pht", (formatShutterSeconds(ph.shutterSeconds) + (ph.shutterSeconds < 0.9f ? " sn" : "")).c_str())) {
+        for (float t : kSpeeds) {
+            const std::string label = formatShutterSeconds(t) + (t < 0.9f ? " sn" : "");
+            if (ImGui::Selectable(label.c_str(), std::abs(t - ph.shutterSeconds) < 1e-6f)) ph.shutterSeconds = t;
+        }
+        ImGui::EndCombo();
+    }
+    ui::Prop("ISO", "Sensör duyarlılığı: iki katı bir durak parlaklık. Gerçek kameranın aksine gürültü eklemez");
+    static constexpr float kIsos[] = {50, 100, 200, 400, 800, 1600, 3200, 6400, 12800};
+    char isoLabel[32];
+    std::snprintf(isoLabel, sizeof(isoLabel), "ISO %.0f", static_cast<double>(ph.iso));
+    if (ImGui::BeginCombo("##phi", isoLabel)) {
+        for (float s : kIsos) {
+            char l[32];
+            std::snprintf(l, sizeof(l), "ISO %.0f", static_cast<double>(s));
+            if (ImGui::Selectable(l, s == ph.iso)) ph.iso = s;
+        }
+        ImGui::EndCombo();
+    }
+    ui::Prop("Sonuç", "EV100: ışık ölçerin gösterdiği pozlama değeri. Toplam: kaydırıcıdaki telafiyle birlikte görüntüye uygulanan");
+    ImGui::TextDisabled("EV100 %.1f  ·  toplam %+.2f EV", static_cast<double>(ph.ev100()),
+                        static_cast<double>(m_s.settings.displayEV()));
+}
+
 void Application::drawVolumeProps(SceneNode& node) {
     const ui::Palette& pal = ui::palette();
     VolumeParams& p = node.volumeParams;
@@ -1651,6 +1836,7 @@ void Application::drawImageProps() {
             ui::Prop("Pozlama (EV)", "+1 EV = iki kat parlak. Birikimi sıfırlamaz.");
             ui::SliderF("##ev", &m_s.settings.exposure, -5.0f, 5.0f, "%+.2f EV");
             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) m_s.settings.exposure = 0.0f;
+            drawPhotoExposureProps();
             ui::EndProps();
         }
     }

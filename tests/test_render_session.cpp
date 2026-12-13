@@ -232,3 +232,34 @@ TEST(RenderSession, CancelLeavesValidAverage) {
     }
     EXPECT_EQ(session.samples(), 4);
 }
+
+// Mavi gürültü bütçesi mod politikasıdır: örnek sayısı belli son render'da hedef kadar,
+// etkileşimli modda yalnız ilk örnek; kaç örnek alınacağı bilinmeyen (süre sınırlı, uyarlamalı)
+// son render'da piksel başına Owen-Sobol'a dönülür.
+TEST(RenderSession, BlueNoiseBudgetFollowsMode) {
+    auto dev = createDevice("cpu");
+    dev->setScene(makeScene());
+    RenderSettings rs = smallSettings();
+    ASSERT_EQ(rs.samplingPattern, SamplingPattern::BlueNoise);
+
+    RenderSession fin(*dev);
+    fin.begin(makeCam(), rs, SessionConfig{RenderMode::Final, 48});
+    EXPECT_EQ(fin.settings().samplingPattern, SamplingPattern::BlueNoise);
+    EXPECT_EQ(fin.settings().blueNoiseBudget, 48);
+
+    RenderSession inter(*dev);
+    inter.begin(makeCam(), rs, SessionConfig{RenderMode::Interactive, 0});
+    EXPECT_EQ(inter.settings().samplingPattern, SamplingPattern::BlueNoise);
+    EXPECT_EQ(inter.settings().blueNoiseBudget, 1);
+
+    SessionConfig timed{RenderMode::Final, 48};
+    timed.timeLimit = 5.0;
+    RenderSession t(*dev);
+    t.begin(makeCam(), rs, timed);
+    EXPECT_EQ(t.settings().samplingPattern, SamplingPattern::Sobol);
+
+    rs.adaptiveSampling = true;
+    RenderSession ad(*dev);
+    ad.begin(makeCam(), rs, SessionConfig{RenderMode::Final, 48});
+    EXPECT_EQ(ad.settings().samplingPattern, SamplingPattern::Sobol);
+}

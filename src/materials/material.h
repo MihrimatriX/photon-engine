@@ -110,6 +110,10 @@ public:
     /// ortam değiştirir ve integratör interiorMedium()'u izler. İnce yüzeyler (difüz
     /// geçirgen yaprak) false döner: ışın geçer ama "içeride" kalınmaz.
     virtual bool isVolumeBoundary() const { return false; }
+    /// Kırıcı sınırın bağıl indisi (iç / dış); kırılma lobu yoksa 0. Kırılan yolun throughput'u
+    /// radyans ölçeklemesiyle (L/η² korunur) geçici olarak 1/η² küçülür ve çıkışta geri gelir;
+    /// integratör Rus ruletinde bu çarpanı yok saymak için indisi buradan okur.
+    virtual float refractiveIndex(const SurfaceInteraction&) const { return 0.0f; }
 
     /// Cismin içindeki ortam (renkli cam soğurması, bulanık sıvı). nullptr = boşluk.
     virtual const Medium* interiorMedium() const { return nullptr; }

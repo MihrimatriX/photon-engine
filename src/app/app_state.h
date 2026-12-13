@@ -185,7 +185,15 @@ struct AppState {
         bool importCameras = true; ///< FBX: kameraları kayıtlı kamera / animasyon olarak ekle
         int cadQuality = 1;        ///< STEP/IGES üçgenleme: 0 taslak, 1 normal, 2 ince, 3 çok ince
         std::string materialTemplate; ///< içe aktarınca uygulanan malzeme şablonu (id; boş = yok)
+        int placement = 0;         ///< ImportPlacement: 0 zemine oturt, 1 sahnenin yanına, 2 özgün konum
     } importPrefs;
+    /// Son içe aktarılan modelde sezilen birim hatası (scene/placement.h suggestUnitFix):
+    /// Özellikler → Nesne → Boyut'ta tek tıkla düzeltme olarak sunulur. uid 0 = öneri yok.
+    struct UnitHint {
+        uint64_t uid = 0;
+        float factor = 1.0f;
+        std::string description;
+    } unitHint;
     /// Malzeme şablonları: önce uygulamayla gelenler (assets/material_templates), sonra kullanıcınınkiler.
     std::vector<MaterialTemplate> templates;
     struct TemplatesUi {
@@ -239,6 +247,11 @@ struct AppState {
     int viewportPxW = 0;
     int viewportPxH = 0;
     bool pickFocus = false;        ///< Viewport'ta tıklayınca odak mesafesini ayarla
+    bool pickPivot = false;        ///< Viewport'ta tıklayınca seçili nesnenin özel pivotunu oraya koy
+    /// Yüzeye oturarak taşıma: açıkken seçili nesne sürüklenince imlecin altındaki yüzeye
+    /// (başka nesne, zemin) oturur; taşıma tutamacı gizlenir.
+    bool surfaceSnap = false;
+    int pivotMode = 0;             ///< PivotMode (scene/placement.h): 0 merkez, 1 taban, 2 orijin
     bool pickHighlight = false;    ///< Viewport'ta tıklayınca seçili ışığın yansımasını oraya yerleştir
     /// Etiket yerleştirme kipi: viewport'ta tıklanan nokta, placingLabelNode parçasının malzemesindeki
     /// bu sıradaki etiketin merkezi olur. -1 = kapalı.

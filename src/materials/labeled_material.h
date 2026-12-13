@@ -63,6 +63,7 @@ public:
         return m_base->evalSplit(wo, wi, si);
     }
     bool isVolumeBoundary() const override { return m_base->isVolumeBoundary(); }
+    float refractiveIndex(const SurfaceInteraction& si) const override { return m_base->refractiveIndex(si); }
     const Medium* interiorMedium() const override { return m_base->interiorMedium(); }
     bool isDispersive() const override { return m_base->isDispersive(); }
     bool subsurfaceCoeffs(const SurfaceInteraction& si, SubsurfaceCoeffs& out) const override {

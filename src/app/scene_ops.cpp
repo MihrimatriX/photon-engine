@@ -3,6 +3,7 @@
 // proje kaydetme/açma ve viewport görüntüsünü dışa aktarma.
 #include "app/application.h"
 #include "app/camera_keys.h"
+#include "scene/placement.h"
 #include "scene/package.h"
 #include "scene/model_import.h"
 #include "scene/project_io.h"
@@ -328,6 +329,7 @@ void Application::newScene() {
     clearSelection();
     m_s.camera = OrbitCamera{};
     m_s.settings.exposure = 0.0f;
+    m_s.settings.photo = PhotoExposure{};
     markDocumentChanged();
     m_s.documentDirty = false;
 }
@@ -569,17 +571,33 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
     const bool wasEmpty = m_s.graph.empty();
     // Zemine oturt: modelin en alt noktası y = 0 olsun; boş sahnede merkeze al. Viewport'a
     // bırakıldıysa tabanının ortası bırakılan noktaya gelir (yüzeyin üstüne konur).
+    // Bırakma noktası yoksa içe aktarma ayarındaki yerleşim: zemine, var olan içeriğin yanına
+    // ya da dosyadaki özgün konum (scene/placement.h).
     const AABB box = SceneGraph::nodeWorldBounds(*node);
+    const float sceneTypicalSize = typicalObjectSize(m_s.graph);
     if (box.pMin.x <= box.pMax.x) {
-        Vec3f shift(0.0f, -box.pMin.y, 0.0f);
+        Vec3f shift;
         const Vec3f c = box.centroid();
         if (placeAt && !wasEmpty) {
             shift = Vec3f(placeAt->x - c.x, placeAt->y - box.pMin.y, placeAt->z - c.z);
-        } else if (wasEmpty) {
-            shift.x = -c.x;
-            shift.z = -c.z;
+        } else {
+            const AABB sceneBox = wasEmpty ? AABB::empty() : m_s.graph.worldBounds();
+            shift = placementShift(static_cast<ImportPlacement>(std::clamp(m_s.importPrefs.placement, 0, 2)), box, sceneBox);
         }
         node->localTransform = Transform::translate(shift) * node->localTransform;
+    }
+    // Birim hatası sezgisi: model sahnedeki nesnelere (boş sahnede ürün ölçeğine) göre aşırı
+    // büyük ya da küçükse öneri saklanır; Nesne → Boyut'ta tek tıkla uygulanır.
+    m_s.unitHint = AppState::UnitHint{};
+    std::string unitNote;
+    if (box.pMin.x <= box.pMax.x) {
+        const Vec3f d = box.diagonal();
+        const UnitSuggestion fix = suggestUnitFix(std::max({d.x, d.y, d.z}), sceneTypicalSize);
+        if (fix.valid()) {
+            m_s.unitHint = AppState::UnitHint{node->uid, fix.factor, fix.description};
+            unitNote = "Model sahneye göre çok " + std::string(fix.factor < 1.0f ? "büyük" : "küçük") +
+                       ": birim farklı olabilir (Nesne → Boyut: " + fix.description + ")";
+        }
     }
     const uint64_t uid = node->uid;
     size_t parts = 0;
@@ -655,7 +673,8 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
     if (dccTracks) msg += ", " + std::to_string(dccTracks) + " kamera animasyonu";
     msg += ")";
     for (const auto& w : warnings) msg += "  ·  " + w;
-    setStatus(msg, !warnings.empty());
+    if (!unitNote.empty()) msg += "  ·  " + unitNote;
+    setStatus(msg, !warnings.empty() || !unitNote.empty());
 }
 
 // ── Malzeme / ortam / stüdyo ─────────────────────────────────────────────
@@ -1207,10 +1226,13 @@ ProjectData Application::currentProjectData() const {
     d.camera = cameraJson(m_s.camera);
     d.render = {{"toneMap", static_cast<int>(m_s.settings.tmo)}, {"ocio", ocioViewToJson(m_s.settings.ocio)},
                 {"exposure", m_s.settings.exposure},
+                {"photoExposure", {{"enabled", m_s.settings.photo.enabled}, {"fNumber", m_s.settings.photo.fNumber},
+                                   {"shutter", m_s.settings.photo.shutterSeconds}, {"iso", m_s.settings.photo.iso}}},
                 {"maxBounces", m_s.settings.maxBounces}, {"denoise", m_s.denoise},
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
                 {"pixelFilter", pixelFilterName(m_s.settings.filter.type)}, {"filterWidth", m_s.settings.filter.width},
+                {"sampler", samplingPatternName(m_s.settings.samplingPattern)},
                 {"output", {{"width", m_s.output.width}, {"height", m_s.output.height},
                             {"spp", m_s.output.spp}, {"format", m_s.output.format}, {"passes", m_s.output.passes}}}};
     {
@@ -1343,6 +1365,14 @@ bool Application::openProject(const std::string& path, bool recovery) {
         std::clamp(d.render.value("toneMap", static_cast<int>(m_s.settings.tmo)), 0, kToneMapOperatorMax));
     m_s.settings.ocio = ocioViewFromJson(d.render.value("ocio", json::object()));
     m_s.settings.exposure = d.render.value("exposure", m_s.settings.exposure);
+    m_s.settings.photo = PhotoExposure{};
+    if (auto pe = d.render.find("photoExposure"); pe != d.render.end() && pe->is_object()) {
+        PhotoExposure& ph = m_s.settings.photo;
+        ph.enabled = pe->value("enabled", false);
+        ph.fNumber = std::clamp(pe->value("fNumber", ph.fNumber), 0.5f, 64.0f);
+        ph.shutterSeconds = std::clamp(pe->value("shutter", ph.shutterSeconds), 1e-5f, 60.0f);
+        ph.iso = std::clamp(pe->value("iso", ph.iso), 25.0f, 409600.0f);
+    }
     m_s.settings.maxBounces = d.render.value("maxBounces", m_s.settings.maxBounces);
     m_s.imager = imagerFromJson(d.render.value("imager", json::object()));
     m_s.settings.clampIndirect = d.render.value("clampIndirect", 0.0f);
@@ -1354,6 +1384,13 @@ bool Application::openProject(const std::string& path, bool recovery) {
         const std::string name = d.render.value("pixelFilter", std::string("box"));
         if (parsePixelFilter(name.c_str(), pf.type)) pf.width = d.render.value("filterWidth", pf.type == PixelFilterType::Box ? 1.0f : 1.5f);
         m_s.settings.filter = pf;
+    }
+    // Örnekleme deseni yalnız gürültünün dağılımını değiştirir (beklenen görüntü aynı); alanı
+    // olmayan eski projeler de varsayılan mavi gürültüyle açılır.
+    {
+        SamplingPattern sp = SamplingPattern::BlueNoise;
+        parseSamplingPattern(d.render.value("sampler", std::string("blue-noise")).c_str(), sp);
+        m_s.settings.samplingPattern = sp;
     }
     m_s.denoise = d.render.value("denoise", m_s.denoise);
     if (auto o = d.render.find("output"); o != d.render.end() && o->is_object()) {
@@ -1388,6 +1425,133 @@ bool Application::openProject(const std::string& path, bool recovery) {
     if (recovery) setStatus("Otomatik kayıt kurtarıldı; saklamak için kaydedin", !err.empty());
     else setStatus(err.empty() ? "Proje açıldı: " + ui::fileName(path) : "Proje açıldı, uyarılar: " + err, !err.empty());
     return true;
+}
+
+bool Application::pickSurfaceExcluding(float u, float v, const std::unordered_set<uint64_t>& skip, Vec3f& point,
+                                       Vec3f& normal) {
+    const float aspect = m_s.viewportPxH > 0 ? static_cast<float>(m_s.viewportPxW) / m_s.viewportPxH : 1.0f;
+    CameraParams p = cameraParams();
+    p.apertureRadius = 0.0f;
+    auto cam = makeCamera(p, aspect);
+    Ray ray = cam->generateRay(u, 1.0f - v, Vec2f(0.5f, 0.5f));
+    const Vec3f dir = ray.direction.normalized();
+    if (m_s.compiled) {
+        // Sürüklenen nesnenin kendi yüzeyleri atlanır: ışın isabetin hemen arkasından sürdürülür.
+        Vec3f o = ray.origin;
+        for (int i = 0; i < 64; ++i) {
+            Ray r(o, dir);
+            SurfaceInteraction isect;
+            if (!m_s.compiled->intersect(r, isect)) break;
+            if (!skip.count(m_s.compiled->nodeUidOf(isect))) {
+                point = isect.point;
+                normal = isect.normal.dot(dir) > 0.0f ? -isect.normal : isect.normal; // bakana dönük
+                return true;
+            }
+            const float t = (isect.point - o).length();
+            o = isect.point + dir * (1e-4f * (1.0f + t));
+        }
+    }
+    // Hiçbir yüzey yok (zemin kapalı, boş sahne): y = 0 düzlemi.
+    if (dir.y < -1e-5f) {
+        const float t = -ray.origin.y / dir.y;
+        if (t > 0.0f) {
+            point = ray.origin + dir * t;
+            normal = Vec3f(0.0f, 1.0f, 0.0f);
+            return true;
+        }
+    }
+    return false;
+}
+
+SceneNode* Application::sourceRootOf(SceneNode* node) {
+    for (SceneNode* n = node; n && n->parent; n = n->parent)
+        if (!n->sourcePath.empty()) return n;
+    return nullptr;
+}
+
+// Kaynaktan yenile / başka dosyayla değiştir. Dosya arka planda okunur; düğüm UI thread'inde
+// yerinde değiştirilir (replaceImportedNode).
+void Application::reimportSource(uint64_t uid, const std::string& newPath) {
+    SceneNode* cur = m_s.graph.findByUid(uid);
+    SceneNode* root = cur ? sourceRootOf(cur) : nullptr;
+    if (!root && newPath.empty()) {
+        setStatus("Bu nesnenin kaynak dosyası yok", true);
+        return;
+    }
+    SceneNode* target = root ? root : cur;
+    if (!target) return;
+    const bool same = newPath.empty();
+    const std::string path = same ? target->sourcePath : newPath;
+    std::error_code ec;
+    if (!std::filesystem::exists(pathFromUtf8(path), ec)) {
+        setStatus("Kaynak dosya bulunamadı: " + path, true);
+        return;
+    }
+    ModelImportOptions options;
+    if (target->cadQuality >= 0) options.cadQuality = static_cast<CadQuality>(std::clamp(target->cadQuality, 0, 3));
+    options.legacyFlatGltf = same && target->legacyFlatImport;
+    const uint64_t targetUid = target->uid;
+    runAsync((same ? "Yeniden yükleniyor: " : "Değiştiriliyor: ") + ui::fileName(path),
+             [this, path, options, targetUid, same]() -> std::function<void()> {
+        auto err = std::make_shared<std::string>();
+        auto holder = std::make_shared<std::unique_ptr<SceneNode>>(importModelFile(path, err.get(), options));
+        return [this, holder, err, targetUid, same, path] {
+            if (!*holder) {
+                setStatus(err->empty() ? "Model yüklenemedi" : *err, true);
+                return;
+            }
+            replaceImportedNode(targetUid, std::move(*holder), same);
+            if (!same) addRecent(path);
+        };
+    });
+}
+
+// Yenilenen model eskisinin yerine geçer. Aynı kaynakta kullanıcının dönüşümü (yer, döndürme,
+// birim düzeltmesi) aynen korunur. Başka dosyada yeni modelin kendi dönüşümü geçerlidir ama
+// tabanının ortası eskisinin durduğu yere gelir. İki durumda da malzemeler parça adına göre,
+// ad (aynı kaynakta), görünürlük ve özel pivot korunur.
+void Application::replaceImportedNode(uint64_t oldUid, std::unique_ptr<SceneNode> node, bool sameSource) {
+    SceneNode* old = m_s.graph.findByUid(oldUid);
+    if (!old || !old->parent || !node) return;
+    pushUndo();
+    size_t parts = 0;
+    forEachMesh(*node, [&](SceneNode&) { ++parts; });
+    const size_t kept = transferMaterialsByName(*old, *node);
+    SceneNode* parent = old->parent;
+    node->visible = old->visible;
+    node->visibilityMask = old->visibilityMask;
+    if (sameSource) {
+        node->name = old->name;
+        node->localTransform = old->localTransform;
+        node->hasPivot = old->hasPivot;
+        node->pivot = old->pivot;
+    } else {
+        // Eski modelin dünya uzayındaki taban ortası hedef; yeni model ebeveynin uzayına taşınır.
+        const AABB oldBox = SceneGraph::nodeWorldBounds(*old);
+        node->parent = parent;
+        const AABB newBox = SceneGraph::nodeWorldBounds(*node);
+        if (oldBox.pMin.x <= oldBox.pMax.x && newBox.pMin.x <= newBox.pMax.x) {
+            const Vec3f oc = oldBox.centroid(), nc = newBox.centroid();
+            const Vec3f shift(oc.x - nc.x, oldBox.pMin.y - newBox.pMin.y, oc.z - nc.z);
+            const Mat4f world = Transform::translate(shift).matrix() * node->worldTransform().matrix();
+            node->localTransform = Transform(parent->worldTransform().inverseMatrix() * world);
+        }
+    }
+    const uint64_t uid = node->uid;
+    node->parent = parent;
+    for (auto& [key, liveUid] : m_liveNodes)
+        if (liveUid == oldUid) liveUid = uid;
+    for (auto& c : parent->children)
+        if (c.get() == old) {
+            c = std::move(node); // eski düğüm burada silinir
+            break;
+        }
+    if (m_s.unitHint.uid == oldUid) m_s.unitHint = AppState::UnitHint{};
+    m_s.graph.bumpRevision();
+    selectNode(uid);
+    markDocumentChanged();
+    setStatus(std::string(sameSource ? "Kaynaktan yenilendi" : "Model değiştirildi") + " (" + std::to_string(parts) +
+              " parça, " + std::to_string(kept) + " parçanın malzemesi korundu)");
 }
 
 void Application::openModelDialog() {
@@ -1425,12 +1589,12 @@ void Application::exportViewport() {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     bool ok = false;
     Image shown = *hdr;
-    applyImager(shown, m_s.imager, m_s.settings.exposure);
+    applyImager(shown, m_s.imager, m_s.settings.displayEV());
     if (ext == ".exr") ok = saveImageEXR(*hdr, path);
-    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(shown, path, m_s.settings.tmo, m_s.settings.exposure);
+    else if (ext == ".jpg" || ext == ".jpeg") ok = saveImageJPG(shown, path, m_s.settings.tmo, m_s.settings.displayEV());
     else if (m_s.environment.background.mode == Background::Mode::Transparent && alpha)
-        ok = saveImagePNGAlpha(shown, *alpha, path, m_s.settings.tmo, m_s.settings.exposure);
-    else ok = saveImagePNG(shown, path, m_s.settings.tmo, m_s.settings.exposure);
+        ok = saveImagePNGAlpha(shown, *alpha, path, m_s.settings.tmo, m_s.settings.displayEV());
+    else ok = saveImagePNG(shown, path, m_s.settings.tmo, m_s.settings.displayEV());
     setStatus(ok ? "Kaydedildi: " + path : "Kaydedilemedi: " + path, !ok);
 }
 

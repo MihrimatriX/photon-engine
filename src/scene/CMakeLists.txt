@@ -7,6 +7,7 @@ add_library(photon_scene STATIC
     model_import.cpp
     project_io.cpp
     look.cpp
+    placement.cpp
     material_template.cpp
     explode.cpp
     camera_animation.cpp

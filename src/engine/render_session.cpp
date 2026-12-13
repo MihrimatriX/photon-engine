@@ -33,6 +33,22 @@ void RenderSession::begin(std::shared_ptr<const Camera> camera, const RenderSett
         m_settings.adaptiveSampling = false;
         m_warnings.push_back(m_device.info().name + ": uyarlamalı örnekleme desteklenmiyor; tüm pikseller hedefe kadar");
     }
+    // Mavi gürültülü dizi piksel başına örnek sayısını baştan bilmek ister (blue_noise_sampler.h).
+    // Örnek sayısı belli olan son render'da bütçe hedef örnek sayısıdır. Süre sınırlı ya da
+    // uyarlamalı son render'da kaç örnek alınacağı bilinmez ve yüzlerce örnekte tek bir mavi
+    // gürültülü örneğin yararı kalmaz: orada her 2'nin kuvveti ön-eki ağ olan Owen-Sobol daha iyi.
+    // Etkileşimli modda bütçe 1'dir: ilk örnek (hareket sırasında görülen ve gürültüsü giderilen
+    // kare) mavi gürültülü, sonrası piksel başına Owen-Sobol.
+    if (m_settings.samplingPattern == SamplingPattern::BlueNoise && m_settings.blueNoiseBudget <= 0) {
+        if (m_config.mode == RenderMode::Final) {
+            if (m_config.targetSpp > 0 && m_config.timeLimit <= 0.0 && !m_settings.adaptiveSampling)
+                m_settings.blueNoiseBudget = m_config.targetSpp;
+            else
+                m_settings.samplingPattern = SamplingPattern::Sobol;
+        } else {
+            m_settings.blueNoiseBudget = 1;
+        }
+    }
     const int w = std::max(1, settings.width), h = std::max(1, settings.height);
     m_film.resize(w, h);
     if (m_config.aovs) m_aovs.resize(w, h);

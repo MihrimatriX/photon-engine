@@ -78,7 +78,7 @@ void Application::drawRenderDialog() {
                 job.previewNew = false;
             }
         }
-        if (prev) uploadPreview(*prev, m_s.settings.tmo, m_s.settings.exposure);
+        if (prev) uploadPreview(*prev, m_s.settings.tmo, m_s.settings.displayEV());
     }
     if (!m_s.showRenderDialog) return;
 
@@ -196,6 +196,14 @@ void Application::drawRenderDialog() {
             ui::SliderI("##mb", &m_s.settings.maxBounces, 1, 32);
             ui::Prop("Path Guiding", "SD-Tree (Müller 2017) yol kılavuzluğu: zor dolaylı ışıkta gürültüyü azaltır");
             ui::Toggle("pg", &m_s.settings.pathGuiding);
+            ui::Prop("Mavi gürültü", "Örnekleri pikseller arasında Morton sırasıyla paylaştırır (Ahmed-Wonka 2020): "
+                                     "gürültü ince taneli olur, aynı örnek sayısında görüntü daha temiz görünür ve "
+                                     "gürültü giderici daha az ayrıntı kaybeder. Kapalı: piksel başına Owen-Sobol. Yalnız CPU");
+            {
+                bool blue = m_s.settings.samplingPattern == SamplingPattern::BlueNoise;
+                if (ui::Toggle("bn", &blue))
+                    m_s.settings.samplingPattern = blue ? SamplingPattern::BlueNoise : SamplingPattern::Sobol;
+            }
             ui::Prop("Hareket bulanıklığı", "Kamera ve animasyonlu nesnelerde enstantane hareket bulanıklığı");
             ui::Toggle("mblur", &m_s.settings.motionBlur);
             ui::Prop("Piksel filtresi", "Kenar yumuşatma çekirdeği. Blackman-Harris: temiz kenar, az bulanıklık "

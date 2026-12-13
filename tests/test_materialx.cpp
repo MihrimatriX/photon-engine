@@ -8,10 +8,10 @@
 #include <gtest/gtest.h>
 
 #include "core/image/image_io.h"
+#include "io/imported_model.h"
 #include "io/mtlx_graph.h"
 
 #ifdef PHOTON_HAS_MATERIALX
-#include "io/imported_model.h"
 #include "io/mtlx_library.h"
 #include "io/usd_loader.h"
 #include "materials/disney.h"
