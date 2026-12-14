@@ -21,7 +21,11 @@
 namespace photon {
 
 struct MaterialRule {
-    enum class Field { Any, Part, Material };
+    /// Color: parçanın rengi (CAD'de kaynak renk "#RRGGBB", yoksa şimdiki malzemenin taban rengi)
+    /// desendeki renklerden birine @ref tolerance kadar yakınsa. CAD montajlarında malzeme adı
+    /// çoğu zaman yoktur ama renk vardır; aynı parça ailesinin renkleri de dosyadan dosyaya
+    /// birkaç ton oynar ("kırmızıya yakın her şey → kırmızı ABS").
+    enum class Field { Any, Part, Material, Color };
     enum class Match { Word, Contains, Exact, StartsWith };
     Field field = Field::Any;  ///< Any: parça adı, üst grupları ve kaynak malzeme adı
     Match match = Match::Word;
@@ -29,6 +33,9 @@ struct MaterialRule {
     std::string materialId;    ///< kütüphane malzemesi (MaterialPreset::id)
     /// Parçanın şimdiki rengini (ve renk dokusunu) koru: CAD'de renk anlamlıdır, malzeme türü değil.
     bool keepColor = false;
+    /// Field::Color için renk uzaklığı eşiği: CIELAB ΔE (2 ≈ zor fark edilir, 10 ≈ aynı rengin
+    /// tonları, 25 ≈ aynı renk ailesi). Diğer alanlarda kullanılmaz.
+    float tolerance = 10.0f;
 };
 
 struct MaterialTemplate {
@@ -49,7 +56,16 @@ struct PartNames {
     std::string part;
     std::vector<std::string> groups; ///< üst gruplar (en yakından uzağa)
     std::string material;            ///< kaynak dosyadaki malzeme adı (SceneNode::sourceMaterial)
+    bool hasColor = false;           ///< renk kuralları için: parçanın rengi biliniyor mu
+    Color3f color;                   ///< doğrusal RGB
 };
+
+/// "#RRGGBB" ya da "#RGB" (sRGB) → doğrusal renk. Biçim tutmazsa false.
+bool parseHexColor(std::string_view text, Color3f& linear);
+/// Doğrusal rengi "#RRGGBB" (sRGB) olarak yazar.
+std::string hexColor(const Color3f& linear);
+/// İki doğrusal rengin CIELAB ΔE (1976) uzaklığı.
+float colorDeltaE(const Color3f& a, const Color3f& b);
 
 bool ruleMatches(const MaterialRule& rule, const PartNames& names);
 /// İlk eşleşen kuralın sırası, yoksa -1.
@@ -78,6 +94,15 @@ struct TemplateApplyResult {
 /// (birini düzenlemek hepsini değiştirir); "rengi koru"da renk başına bir malzeme. Parçanın etiketleri
 /// yeni malzemeye taşınır. Eşleşmeyen parçalar değişmez.
 TemplateApplyResult applyMaterialTemplate(const MaterialTemplate& t, SceneNode& root, const MaterialLibrary& lib);
+
+/// Sahnedeki atamalardan şablon üretir ("bu montajı öğren"): kütüphane malzemesi atanmış parçalar
+/// malzemeye göre gruplanır ve her grup için bir kural yazılır. Kural sırasıyla şunlardan ilk
+/// ayırt edici olanı kullanır: kaynak malzeme adı, kaynak renk (CAD), parça adlarının ortak kökü
+/// (sondaki sıra numarası atılır: "Vida 1", "Vida 2" → "vida"), olmazsa tam parça adları. Malzemesi
+/// kütüphanedekinden yalnız rengiyle ayrılan parçalar "rengi koru" kuralı olur. Kütüphanede karşılığı
+/// olmayan malzemeler atlanır (@p skipped sayısını verir).
+MaterialTemplate learnTemplate(SceneNode& root, const MaterialLibrary& lib, const std::string& name,
+                               int* skipped = nullptr);
 
 nlohmann::json templateToJson(const MaterialTemplate& t);
 MaterialTemplate templateFromJson(const nlohmann::json& j);

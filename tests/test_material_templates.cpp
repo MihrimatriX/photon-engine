@@ -366,3 +366,123 @@ TEST(MaterialTemplates, ObjImportKeepsPartAndMaterialNames) {
     // Kopyalar (çoğalt, geri al) adı taşır.
     EXPECT_EQ(SceneGraph::cloneTree(*g.root()->children[0], true)->sourceMaterial, "Kauçuk");
 }
+
+// F4.27: renk toleranslı kurallar. CAD'de malzeme adı çoğu zaman yoktur, renk vardır.
+TEST(MaterialTemplates, ColorRuleMatchesWithinTolerance) {
+    Color3f red, nearRed, blue;
+    ASSERT_TRUE(parseHexColor("#C81E1E", red));
+    ASSERT_TRUE(parseHexColor(" #c21a22 ", nearRed));
+    ASSERT_TRUE(parseHexColor("#14F", blue));
+    EXPECT_FALSE(parseHexColor("C81E1E", red));
+    EXPECT_FALSE(parseHexColor("#C81E1", red));
+    EXPECT_FALSE(parseHexColor("#GGGGGG", red));
+    EXPECT_EQ(hexColor(red), "#C81E1E");
+    EXPECT_NEAR(colorDeltaE(red, red), 0.0f, 1e-4f);
+    EXPECT_LT(colorDeltaE(red, nearRed), 6.0f);
+    EXPECT_GT(colorDeltaE(red, blue), 60.0f);
+    // Bilinen değer: beyaz ile siyah arası ΔE = 100 (L* 100 → 0).
+    EXPECT_NEAR(colorDeltaE(Color3f(1.0f), Color3f(0.0f)), 100.0f, 0.05f);
+
+    MaterialRule r = rule("#C81E1E, #1144FF", "abs", MaterialRule::Match::Word, MaterialRule::Field::Color);
+    r.tolerance = 8.0f;
+    PartNames n;
+    n.part = "Kapak";
+    EXPECT_FALSE(ruleMatches(r, n)) << "rengi bilinmeyen parça renk kuralına uymaz";
+    n.hasColor = true;
+    n.color = nearRed;
+    EXPECT_TRUE(ruleMatches(r, n));
+    n.color = blue;
+    EXPECT_TRUE(ruleMatches(r, n)) << "listedeki ikinci renk";
+    n.color = Color3f(0.0f, 0.4f, 0.0f);
+    EXPECT_FALSE(ruleMatches(r, n));
+    r.tolerance = 0.5f;
+    n.color = nearRed;
+    EXPECT_FALSE(ruleMatches(r, n)) << "dar toleransta yakın ton uymaz";
+
+    // JSON gidiş-dönüşü alanı ve toleransı korur.
+    MaterialTemplate t;
+    t.name = "Renkler";
+    r.tolerance = 12.5f;
+    t.rules = {r};
+    const MaterialTemplate back = templateFromJson(templateToJson(t));
+    ASSERT_EQ(back.rules.size(), 1u);
+    EXPECT_EQ(back.rules[0].field, MaterialRule::Field::Color);
+    EXPECT_NEAR(back.rules[0].tolerance, 12.5f, 1e-5f);
+}
+
+// Parçanın rengi: CAD kaynak rengi (#RRGGBB) önce gelir, yoksa şimdiki malzemenin taban rengi.
+TEST(MaterialTemplates, ColorRuleReadsCadColorOrCurrentMaterial) {
+    SceneGraph graph;
+    SceneNode* file = addGroup(*graph.root(), "montaj");
+    file->sourcePath = "/x/montaj.step";
+    SceneNode* cad = addPart(*file, "Solid1", colored(Color3f(0.5f)), "#C81E1E");
+    Color3f nearRed;
+    ASSERT_TRUE(parseHexColor("#C0202A", nearRed));
+    SceneNode* painted = addPart(*file, "Solid2", colored(nearRed));
+    SceneNode* grey = addPart(*file, "Solid3", colored(Color3f(0.5f)));
+
+    MaterialTemplate t;
+    MaterialRule r = rule("#C81E1E", "abs", MaterialRule::Match::Word, MaterialRule::Field::Color);
+    r.tolerance = 10.0f;
+    t.rules = {r};
+    std::set<const SceneNode*> hit;
+    for (const TemplateMatch& m : matchTemplateTree(t, *graph.root()))
+        if (m.rule == 0) hit.insert(m.node);
+    EXPECT_TRUE(hit.count(cad));
+    EXPECT_TRUE(hit.count(painted));
+    EXPECT_FALSE(hit.count(grey));
+}
+
+// F4.27: sahnedeki atamalardan öğrenilen şablon, aynı montaja uygulanınca aynı atamayı üretir.
+TEST(MaterialTemplates, LearnedTemplateReproducesAssignments) {
+    const MaterialLibrary lib = testLibrary();
+    ASSERT_GE(lib.presets().size(), 3u);
+    const MaterialPreset& pa = lib.presets()[0];
+    const MaterialPreset& pb = lib.presets()[1];
+    const MaterialPreset& pc = lib.presets()[2];
+
+    auto build = [&](SceneGraph& graph, bool assign) {
+        SceneNode* file = addGroup(*graph.root(), "cihaz");
+        file->sourcePath = "/x/cihaz.step";
+        auto pick = [&](const MaterialPreset& p) -> std::shared_ptr<Material> {
+            return assign ? MaterialLibrary::createMaterial(p) : colored(Color3f(0.5f));
+        };
+        std::vector<SceneNode*> parts;
+        parts.push_back(addPart(*file, "Vida 1", pick(pa)));              // ad kökü: "vida"
+        parts.push_back(addPart(*file, "Vida 2", pick(pa)));
+        parts.push_back(addPart(*file, "Vida_003", pick(pa)));
+        parts.push_back(addPart(*file, "Kapak", pick(pb), "ABS_Grey"));   // kaynak malzeme adı
+        parts.push_back(addPart(*file, "Tuş", pick(pb), "ABS_Grey"));
+        parts.push_back(addPart(*file, "Solid7", pick(pc), "#C81E1E"));   // CAD rengi
+        parts.push_back(addPart(*file, "Solid8", pick(pc), "#C81E1E"));
+        parts.push_back(addPart(*file, "Solid9", colored(Color3f(0.3f)), "#202020")); // kütüphane dışı
+        return parts;
+    };
+
+    SceneGraph source;
+    const std::vector<SceneNode*> assigned = build(source, true);
+    int skipped = 0;
+    const MaterialTemplate learned = learnTemplate(*source.root(), lib, "Öğrenilen", &skipped);
+    ASSERT_EQ(learned.rules.size(), 3u);
+    EXPECT_EQ(skipped, 1);
+    std::set<MaterialRule::Field> fields;
+    for (const MaterialRule& r : learned.rules) fields.insert(r.field);
+    EXPECT_TRUE(fields.count(MaterialRule::Field::Part));
+    EXPECT_TRUE(fields.count(MaterialRule::Field::Material));
+    EXPECT_TRUE(fields.count(MaterialRule::Field::Color));
+
+    // Aynı ürünün yeni içe aktarımı (malzemesiz): şablon aynı kütüphane malzemelerini verir.
+    SceneGraph fresh;
+    const std::vector<SceneNode*> parts = build(fresh, false);
+    const std::shared_ptr<Material> untouched = parts[7]->material;
+    const TemplateApplyResult res = applyMaterialTemplate(learned, *fresh.root(), lib);
+    EXPECT_EQ(res.matched, 7);
+    EXPECT_TRUE(res.missing.empty());
+    const auto sig = [](const Material& m) {
+        MaterialPreset p = MaterialLibrary::presetFromMaterial(m, "");
+        return presetSignature(p);
+    };
+    for (size_t i = 0; i < 7; ++i)
+        EXPECT_EQ(sig(*parts[i]->material), sig(*assigned[i]->material)) << parts[i]->name;
+    EXPECT_EQ(parts[7]->material, untouched);
+}
