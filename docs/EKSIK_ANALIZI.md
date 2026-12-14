@@ -30,7 +30,7 @@ Bu oturumda kapatılanlar en alttaki tablodadır, ölçümleriyle birlikte.
 
 ## Öncelik 3: doğruluk ve kalite derinliği
 
-- **Normal haritası tutarlılığı** (Schüssler 2017 mikro-yüzey yaması, F5.3): şu an kırpılıyor, siyah lekelere yol açabilir.
+- ~~**Normal haritası tutarlılığı** (F5.3)~~: 2026-12-14'te bükülmüş normal + kosinüs düzeltmesiyle kapandı (Schüssler 2017 mikro-yüzey modeli alınmadı).
 - **MikkTSpace teğetleri** (F7.7): normal haritası dikişleri.
 - **Watertight üçgen kesişimi** (Woop 2013, F6.3): ince kenarlarda sızıntı.
 - **Heterojen hacimler (VDB)**, hacim NEE'si: duman, bulut, buhar.
