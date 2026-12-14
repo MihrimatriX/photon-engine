@@ -5,6 +5,7 @@ add_library(photon_geometry STATIC
     disk.cpp
     cylinder.cpp
     triangle.cpp
+    mikktspace.cpp
     mesh.cpp
     mesh_instance.cpp
     bvh.cpp

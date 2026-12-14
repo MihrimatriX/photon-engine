@@ -297,6 +297,7 @@ const cgltf_accessor* findAttribute(const cgltf_attribute* attrs, size_t count, 
 /// Bir primitive'in çözülmüş geometrisi (yerel uzay, üçgen listesi).
 struct PrimGeom {
     std::vector<float> pos, nrm, uv;          ///< 3, 3, 2 bileşen
+    std::vector<float> tan;                   ///< 4 bileşen (glTF TANGENT: xyz + w el yönü)
     std::vector<float> joints, weights;       ///< 4 bileşen (iskelet)
     std::vector<uint32_t> tri;
     size_t vertexCount() const { return pos.size() / 3; }
@@ -367,6 +368,7 @@ bool readAccessorPrimitive(const cgltf_primitive& prim, int texCoord, PrimGeom& 
     };
     if (!optional(findAttribute(prim.attributes, prim.attributes_count, cgltf_attribute_type_normal, 0), 3, g.nrm)) return false;
     if (!optional(pickUv(prim.attributes, prim.attributes_count, texCoord), 2, g.uv)) return false;
+    if (!optional(findAttribute(prim.attributes, prim.attributes_count, cgltf_attribute_type_tangent, 0), 4, g.tan)) return false;
     if (!optional(findAttribute(prim.attributes, prim.attributes_count, cgltf_attribute_type_joints, 0), 4, g.joints)) return false;
     if (!optional(findAttribute(prim.attributes, prim.attributes_count, cgltf_attribute_type_weights, 0), 4, g.weights)) return false;
     return readTriangles(prim, n, g.tri);
@@ -416,6 +418,7 @@ bool readDracoPrimitive(const cgltf_data* data, const cgltf_primitive& prim, int
     if (!read(dracoId(cgltf_attribute_type_position, 0), 3, g.pos) || g.pos.empty()) return false;
     if (!read(dracoId(cgltf_attribute_type_normal, 0), 3, g.nrm)) return false;
     if (!read(uvId, 2, g.uv)) return false;
+    if (!read(dracoId(cgltf_attribute_type_tangent, 0), 4, g.tan)) return false;
     if (!read(dracoId(cgltf_attribute_type_joints, 0), 4, g.joints)) return false;
     if (!read(dracoId(cgltf_attribute_type_weights, 0), 4, g.weights)) return false;
     g.tri.resize(static_cast<size_t>(mesh->num_faces()) * 3);
@@ -968,6 +971,15 @@ bool applyMorphTargets(const cgltf_primitive& prim, const cgltf_mesh* mesh, cons
         if (tg.attributes_count > kMaxGltfAttributes) return false;
         for (size_t a = 0; a < tg.attributes_count; ++a) {
             const cgltf_attribute& at = tg.attributes[a];
+            if (at.type == cgltf_attribute_type_tangent && !g.tan.empty() && at.data) {
+                if (at.data->count != n || !readFloats(at.data, 3, delta)) return false;
+                for (size_t i = 0; i < n; ++i) {
+                    g.tan[i * 4 + 0] += w[t] * delta[i * 3 + 0];
+                    g.tan[i * 4 + 1] += w[t] * delta[i * 3 + 1];
+                    g.tan[i * 4 + 2] += w[t] * delta[i * 3 + 2];
+                }
+                continue;
+            }
             std::vector<float>* dst = at.type == cgltf_attribute_type_position ? &g.pos
                                       : (at.type == cgltf_attribute_type_normal && !g.nrm.empty()) ? &g.nrm
                                                                                                     : nullptr;
@@ -1031,6 +1043,15 @@ bool applySkin(const cgltf_data* data, const cgltf_skin* skin, PrimGeom& g) {
             g.nrm[i * 3 + 1] = t.y;
             g.nrm[i * 3 + 2] = t.z;
         }
+        if (!g.tan.empty()) {
+            const Vec3f tv(g.tan[i * 4], g.tan[i * 4 + 1], g.tan[i * 4 + 2]);
+            Vec3f t(m(0, 0) * tv.x + m(0, 1) * tv.y + m(0, 2) * tv.z, m(1, 0) * tv.x + m(1, 1) * tv.y + m(1, 2) * tv.z,
+                    m(2, 0) * tv.x + m(2, 1) * tv.y + m(2, 2) * tv.z);
+            if (t.lengthSquared() > 0.0f) t = t.normalized();
+            g.tan[i * 4] = t.x;
+            g.tan[i * 4 + 1] = t.y;
+            g.tan[i * 4 + 2] = t.z;
+        }
     }
     return true;
 }
@@ -1040,18 +1061,28 @@ bool applySkin(const cgltf_data* data, const cgltf_skin* skin, PrimGeom& g) {
 std::shared_ptr<TriangleMesh> buildMesh(const PrimGeom& g, const Affine2& uvXform) {
     const size_t n = g.vertexCount();
     const bool flat = g.nrm.empty();
+    const bool hasTan = g.tan.size() == n * 4;
     std::vector<Vec3f> pos, nrm;
     std::vector<Vec2f> uv;
+    std::vector<Vec4f> tan;
     std::vector<uint32_t> idx;
     auto uvAt = [&](size_t i) { return uvXform.apply(Vec2f(g.uv[i * 2], g.uv[i * 2 + 1])); };
+    auto tanAt = [&](size_t i) {
+        Vec3f tv(g.tan[i * 4], g.tan[i * 4 + 1], g.tan[i * 4 + 2]);
+        if (tv.lengthSquared() > 0.0f) tv = tv.normalized();
+        const float w = g.tan[i * 4 + 3] < 0.0f ? -1.0f : 1.0f;
+        return Vec4f(tv.x, tv.y, tv.z, w);
+    };
     if (flat) {
         pos.reserve(g.tri.size());
         idx.reserve(g.tri.size());
         if (!g.uv.empty()) uv.reserve(g.tri.size());
+        if (hasTan) tan.reserve(g.tri.size());
         for (size_t c = 0; c < g.tri.size(); ++c) {
             const size_t v = g.tri[c];
             pos.emplace_back(g.pos[v * 3], g.pos[v * 3 + 1], g.pos[v * 3 + 2]);
             if (!g.uv.empty()) uv.push_back(uvAt(v));
+            if (hasTan) tan.push_back(tanAt(v));
             idx.push_back(static_cast<uint32_t>(c));
         }
     } else {
@@ -1066,9 +1097,15 @@ std::shared_ptr<TriangleMesh> buildMesh(const PrimGeom& g, const Affine2& uvXfor
             uv.resize(n);
             for (size_t i = 0; i < n; ++i) uv[i] = uvAt(i);
         }
+        if (hasTan) {
+            tan.resize(n);
+            for (size_t i = 0; i < n; ++i) tan[i] = tanAt(i);
+        }
         idx = g.tri;
     }
-    return std::make_shared<TriangleMesh>(pos, nrm, uv, idx, nullptr);
+    auto mesh = std::make_shared<TriangleMesh>(pos, nrm, uv, idx, nullptr);
+    if (!tan.empty()) mesh->setTangents(std::move(tan));
+    return mesh;
 }
 
 /// Primitive'in mesh'i (önbellekli). nullptr + ctx.failed: bozuk veri; nullptr: boş/çizgi primitive.

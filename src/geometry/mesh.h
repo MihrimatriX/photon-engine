@@ -44,6 +44,10 @@ public:
     const std::vector<Vec3f>& positions() const { return m_positions; }
     const std::vector<Vec3f>& normals() const { return m_normals; }
     const std::vector<Vec2f>& uvs() const { return m_uvs; }
+    const std::vector<Vec4f>& tangents() const { return m_tangents; }
+    bool hasTangents() const { return m_tangents.size() == m_positions.size() && !m_tangents.empty(); }
+    void setTangents(std::vector<Vec4f> tangents);
+    void computeTangents();
     const std::vector<uint32_t>& indices() const { return m_indices; }
     const Material* material() const { return m_material; }
 
@@ -53,6 +57,7 @@ private:
     std::vector<Vec3f> m_positions;
     std::vector<Vec3f> m_normals;
     std::vector<Vec2f> m_uvs;
+    std::vector<Vec4f> m_tangents;
     std::vector<uint32_t> m_indices;
     const Material* m_material;
 

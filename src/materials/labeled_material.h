@@ -62,6 +62,9 @@ public:
     LobeSplit evalSplit(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const override {
         return m_base->evalSplit(wo, wi, si);
     }
+    Vec3f shadingNormal(const Vec3f& wo, const SurfaceInteraction& si) const override {
+        return m_base->shadingNormal(wo, si);
+    }
     bool isVolumeBoundary() const override { return m_base->isVolumeBoundary(); }
     float refractiveIndex(const SurfaceInteraction& si) const override { return m_base->refractiveIndex(si); }
     const Medium* interiorMedium() const override { return m_base->interiorMedium(); }

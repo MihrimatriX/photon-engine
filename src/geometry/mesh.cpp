@@ -2,6 +2,7 @@
 // ve dışarıda (Embree) bulunan isabet için yüzey verisinin doldurulması.
 #include "geometry/mesh.h"
 #include "geometry/bvh.h"
+#include "geometry/mikktspace.h"
 #include <iostream>
 #include <mutex>
 
@@ -23,12 +24,25 @@ TriangleMesh::TriangleMesh(const std::vector<Vec3f>& positions,
     if (m_normals.empty() && !m_positions.empty() && !m_indices.empty()) {
         calculateNormals();
     }
+    if (!m_uvs.empty() && m_uvs.size() == m_positions.size() && !m_indices.empty()) {
+        computeTangents();
+    }
 
     // Compute bounding box
     m_bounds = AABB::empty();
     for (const auto& p : m_positions) {
         m_bounds.merge(p);
     }
+}
+
+void TriangleMesh::setTangents(std::vector<Vec4f> tangents) {
+    if (tangents.size() == m_positions.size()) {
+        m_tangents = std::move(tangents);
+    }
+}
+
+void TriangleMesh::computeTangents() {
+    m_tangents = computeMikkTSpaceTangents(m_positions, m_normals, m_uvs, m_indices);
 }
 
 void TriangleMesh::calculateNormals() {
@@ -95,6 +109,9 @@ bool TriangleMesh::intersectTriangle(size_t index, Ray& ray, SurfaceInteraction&
 
     Triangle tri(m_positions[idx0], m_positions[idx1], m_positions[idx2],
                  n0, n1, n2, uv0, uv1, uv2, m_material);
+    if (m_tangents.size() == m_positions.size()) {
+        tri.setTangents(m_tangents[idx0], m_tangents[idx1], m_tangents[idx2]);
+    }
     if (!tri.intersect(ray, isect)) return false;
     isect.primIndex = static_cast<int>(index);
     return true;
@@ -111,6 +128,9 @@ void TriangleMesh::shadeTriangle(size_t index, const Ray& ray, float t, float u,
                  hasN ? m_normals[i0] : Vec3f(0.0f), hasN ? m_normals[i1] : Vec3f(0.0f), hasN ? m_normals[i2] : Vec3f(0.0f),
                  hasUV ? m_uvs[i0] : Vec2f(0.0f), hasUV ? m_uvs[i1] : Vec2f(0.0f), hasUV ? m_uvs[i2] : Vec2f(0.0f),
                  m_material);
+    if (m_tangents.size() == m_positions.size()) {
+        tri.setTangents(m_tangents[i0], m_tangents[i1], m_tangents[i2]);
+    }
     tri.fillHit(ray, t, u, v, isect);
     isect.primIndex = static_cast<int>(index);
 }
@@ -131,12 +151,16 @@ std::shared_ptr<Triangle> TriangleMesh::getTriangle(size_t index) const {
     Vec2f uv1 = hasUV ? m_uvs[idx1] : Vec2f(0.0f);
     Vec2f uv2 = hasUV ? m_uvs[idx2] : Vec2f(0.0f);
 
-    return std::make_shared<Triangle>(
+    auto tri = std::make_shared<Triangle>(
         m_positions[idx0], m_positions[idx1], m_positions[idx2],
         n0, n1, n2,
         uv0, uv1, uv2,
         m_material
     );
+    if (m_tangents.size() == m_positions.size()) {
+        tri->setTangents(m_tangents[idx0], m_tangents[idx1], m_tangents[idx2]);
+    }
+    return tri;
 }
 
 bool TriangleMesh::intersect(Ray& ray, SurfaceInteraction& isect) const {

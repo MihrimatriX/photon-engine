@@ -65,16 +65,37 @@ void anisoAlpha(float roughness, float anisotropy, float& ax, float& ay) {
     ay = a * aspect;
 }
 
-Frame shadingFrame(const Vec3f& nIn, const Vec3f& tangentIn) {
+Frame shadingFrame(const Vec3f& nIn, const Vec3f& tangentIn, float tangentSign = 1.0f) {
     Vec3f n = nIn.lengthSquared() > 0.0f ? nIn.normalized() : Vec3f(0, 1, 0);
     Vec3f t = tangentIn - n * tangentIn.dot(n);
     if (t.lengthSquared() < 1e-8f) return Frame(n);
     t = t.normalized();
     Vec3f b = n.cross(t);
     if (b.lengthSquared() < 1e-8f) return Frame(n);
-    b = b.normalized();
-    t = b.cross(n).normalized();
+    const float sign = tangentSign < 0.0f ? -1.0f : 1.0f;
+    b = b.normalized() * sign;
     return Frame(t, b, n);
+}
+
+/// Normal haritasında gölgelendirme normali tutarlılığı (F5.3, Cycles ensure_valid_reflection):
+/// Etkili normal ns, wo yönüne göre yansıma vektörü R'yi geometrik yüzeyin altına itiyorsa
+/// (veya wo·ns ≤ 0 ise), R geometrik ufkun hemen üstüne kaldırılır ve normal normalize(wo + R')
+/// olarak bükülür. Böylece sıyırma açılarında siyah lekeler oluşmaz ve normal geçişi süreklidir.
+Vec3f ensureValidReflection(const Vec3f& ngFacingWo, const Vec3f& wo, const Vec3f& ns) {
+    const float nDotWo = ns.dot(wo);
+    const Vec3f R = ns * (2.0f * nDotWo) - wo;
+    const float ngDotWo = ngFacingWo.dot(wo);
+    const float threshold = std::min(0.9f * ngDotWo, 0.01f);
+    if (ngFacingWo.dot(R) >= threshold && nDotWo > 1e-4f) return ns;
+
+    const float nDotR = ngFacingWo.dot(R);
+    const Vec3f rTan = R - ngFacingWo * nDotR;
+    const float rTanLenSq = rTan.lengthSquared();
+    if (rTanLenSq < 1e-12f) return ngFacingWo;
+    const float sinT = std::sqrt(std::max(0.0f, 1.0f - threshold * threshold));
+    const Vec3f rNew = rTan * (sinT / std::sqrt(rTanLenSq)) + ngFacingWo * threshold;
+    const Vec3f nNew = wo + rNew;
+    return nNew.lengthSquared() > 1e-12f ? nNew.normalized() : ngFacingWo;
 }
 
 /// Pulların mikro-yüzey pürüzlülüğü: her pul neredeyse ayna gibi parlak bir levhadır.
@@ -184,28 +205,40 @@ Color3f evalSheen(const Color3f& color, const DisneyMaterial::ShadingParams& p, 
     return color * (charlieD(cosH, p.sheenRoughness) * charlieV(cosI, cosO) / norm);
 }
 
-/// OpenPBR birleşik speküler geçirgenlik (Walter 2007 GGX kırılma lobu; wo.z > 0, wi.z < 0).
+/// OpenPBR birleşik speküler geçirgenlik (Walter 2007 GGX kırılma + Kulla–Conty çoklu saçılma; wo.z > 0, wi.z < 0).
 /// @p frontFace: dışarıdan girişte etap = ior, içeriden çıkışta etap = 1/ior.
 Color3f evalSpecTransmission(const Vec3f& woLocal, const Vec3f& wiLocal, const DisneyMaterial::ShadingParams& p) {
     const float stW = p.inFlake ? 0.0f : std::clamp(p.specularTransmission, 0.0f, 1.0f) * (1.0f - p.metallic);
     if (stW <= 0.0f || woLocal.z <= 0.0f || wiLocal.z >= 0.0f) return Color3f::black();
-    const float etap = p.frontFace ? p.ior : (1.0f / p.ior);
-    Vec3f wm = wiLocal * etap + woLocal;
-    if (wm.lengthSquared() <= 1e-12f) return Color3f::black();
-    wm = wm.normalized();
-    if (wm.z < 0.0f) wm = -wm;
-    const float woDotH = woLocal.dot(wm);
-    const float wiDotH = wiLocal.dot(wm);
-    if (woDotH <= 0.0f || wiDotH >= 0.0f) return Color3f::black();
     const float alpha = ggxClampAlpha(p.roughness * p.roughness);
-    const float F = fresnelDielectric(p.frontFace ? woDotH : -woDotH, 1.0f, p.ior);
-    const float D = ggxD(wm, alpha, alpha);
-    const float G = ggxG(woLocal, Vec3f(wiLocal.x, wiLocal.y, -wiLocal.z), alpha, alpha);
-    const float s = wiDotH + woDotH / etap;
-    const float denom = s * s * std::abs(wiLocal.z * woLocal.z);
-    if (denom <= 1e-12f) return Color3f::black();
-    const float ft = D * (1.0f - F) * G * std::abs(wiDotH * woDotH) / (denom * etap * etap);
-    return p.baseColor * (stW * ft);
+    const float etap = p.frontFace ? p.ior : (1.0f / p.ior);
+
+    Color3f f = Color3f::black();
+    Vec3f wm = wiLocal * etap + woLocal;
+    if (wm.lengthSquared() > 1e-12f) {
+        wm = wm.normalized();
+        if (wm.z < 0.0f) wm = -wm;
+        const float woDotH = woLocal.dot(wm);
+        const float wiDotH = wiLocal.dot(wm);
+        if (woDotH > 0.0f && wiDotH < 0.0f) {
+            const float F = fresnelDielectric(p.frontFace ? woDotH : -woDotH, 1.0f, p.ior);
+            const float D = ggxD(wm, alpha, alpha);
+            const float G = ggxG(woLocal, Vec3f(wiLocal.x, wiLocal.y, -wiLocal.z), alpha, alpha);
+            const float s = wiDotH + woDotH / etap;
+            const float denom = s * s * std::abs(wiLocal.z * woLocal.z);
+            if (denom > 1e-12f) {
+                const float ft = D * (1.0f - F) * G * std::abs(wiDotH * woDotH) / (denom * etap * etap);
+                f += p.baseColor * (stW * ft);
+            }
+        }
+    }
+    if (ggxDielectricMsWeight(woLocal.z, alpha, p.ior, p.frontFace) > 0.0f) {
+        const float fMs = ggxDielectricMsEval(woLocal.z, -wiLocal.z, alpha, p.ior, p.frontFace, false);
+        if (fMs > 0.0f) {
+            f += p.baseColor * p.baseColor * (stW * fMs);
+        }
+    }
+    return f;
 }
 
 float pdfSpecTransmission(const Vec3f& woLocal, const Vec3f& wiLocal, const DisneyMaterial::ShadingParams& p) {
@@ -230,23 +263,35 @@ float glassFresnel(const DisneyMaterial::ShadingParams& p, float woDotH) {
     return fresnelDielectric(p.frontFace ? woDotH : -woDotH, 1.0f, p.ior);
 }
 
-/// Cam bütçesinin kırılma kolunun pdf'i: h izotrop VNDF'ten, (1 − F(wo·h)) olasılıkla kırılma.
+/// Cam bütçesinin kırılma kolunun kesin pdf'i: (G/G1)·(1 − F)·pdf_VNDF + (1 − E)·pdf_MS.
 float pdfGlassTransmission(const Vec3f& woLocal, const Vec3f& wiLocal, const DisneyMaterial::ShadingParams& p) {
     if (woLocal.z <= 0.0f || wiLocal.z >= 0.0f) return 0.0f;
+    const float alpha = ggxClampAlpha(p.roughness * p.roughness);
+    const float wMs = ggxDielectricMsWeight(woLocal.z, alpha, p.ior, p.frontFace);
+
+    float pdfSs = 0.0f;
     const float etap = p.frontFace ? p.ior : (1.0f / p.ior);
     Vec3f wm = wiLocal * etap + woLocal;
-    if (wm.lengthSquared() <= 1e-12f) return 0.0f;
-    wm = wm.normalized();
-    if (wm.z < 0.0f) wm = -wm;
-    const float woDotH = woLocal.dot(wm);
-    if (woDotH <= 0.0f) return 0.0f;
-    return (1.0f - glassFresnel(p, woDotH)) * pdfSpecTransmission(woLocal, wiLocal, p);
+    if (wm.lengthSquared() > 1e-12f) {
+        wm = wm.normalized();
+        if (wm.z < 0.0f) wm = -wm;
+        const float woDotH = woLocal.dot(wm);
+        if (woDotH > 0.0f) {
+            const float accept = wMs > 0.0f
+                                     ? (ggxG(woLocal, Vec3f(wiLocal.x, wiLocal.y, -wiLocal.z), alpha, alpha) /
+                                        ggxG1(woLocal, alpha, alpha))
+                                     : 1.0f;
+            pdfSs = accept * (1.0f - glassFresnel(p, woDotH)) * pdfSpecTransmission(woLocal, wiLocal, p);
+        }
+    }
+    const float pdfMs = wMs > 0.0f ? wMs * ggxDielectricMsPdf(-wiLocal.z, alpha, p.ior, p.frontFace, false) : 0.0f;
+    return pdfSs + pdfMs;
 }
 
 /// Tüm lobların toplamı f(wo, wi), yerel çerçevede.
 Color3f evalLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::ShadingParams& p,
                   LobeSplit* split = nullptr) {
-    Frame frame = shadingFrame(p.normal, p.tangent);
+    Frame frame = shadingFrame(p.normal, p.tangent, p.tangentSign);
     Vec3f woLocal = frame.toLocal(wo);
     Vec3f wiLocal = frame.toLocal(wi);
 
@@ -295,14 +340,24 @@ Color3f evalLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::Shadin
         float D = ggxD(hLocal, ax, ay);
         float G = ggxG(woLocal, wiLocal, ax, ay);
         Color3f F = specularFresnel(p, cosThetaD);
-        // Geçirgen (cam) payda yansıma, kırılma lobuyla AYNI kesin Fresnel'i kullanır: yansıyan F ile
-        // kırılan (1 − F) toplamı 1 eder. Dışarıdan bakışta Schlick yaklaşımı kalınca cam, ayrı cam
-        // malzemesinden ≈ %0.2 (sıyırma açılarında %1.4) sönük çıkıyordu (F7.16). İçeriden bakışta
-        // tam iç yansıma da buradan gelir. İnce film varsa girişimli Fresnel korunur.
-        if (stW > 0.0f && (p.thinFilmThickness <= 0.0f || !p.frontFace)) {
-            F = lerp(F, Color3f(glassFresnel(p, cosThetaD)), stW);
+        Color3f ms = multiScatterFactor(p, cosThetaO, ax, ay);
+        // Geçirgen (cam) payda yansıma kesin Fresnel ve Kulla–Conty eklemeli çoklu saçılma kullanır.
+        if (stW > 0.0f) {
+            if (p.thinFilmThickness <= 0.0f || !p.frontFace) {
+                F = lerp(F, Color3f(glassFresnel(p, cosThetaD)), stW);
+            }
+            ms = lerp(ms, Color3f(1.0f), stW);
         }
-        Color3f fSpecular = (F * D * G) / (4.0f * cosThetaO * cosThetaI) * multiScatterFactor(p, cosThetaO, ax, ay);
+        Color3f fSpecular = (F * D * G) / (4.0f * cosThetaO * cosThetaI) * ms;
+        if (stW > 0.0f) {
+            const float alphaG = ggxClampAlpha(p.roughness * p.roughness);
+            if (ggxDielectricMsWeight(cosThetaO, alphaG, p.ior, p.frontFace) > 0.0f) {
+                const float fMs = ggxDielectricMsEval(cosThetaO, cosThetaI, alphaG, p.ior, p.frontFace, true);
+                if (fMs > 0.0f) {
+                    fSpecular += p.baseColor * p.baseColor * (stW * fMs);
+                }
+            }
+        }
 
         base = fDiffuse + fSpecular;
         baseDiffuse = fDiffuse;
@@ -336,55 +391,89 @@ Color3f evalLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::Shadin
     return base * coatAtt + fCoat;
 }
 
-void lobeWeights(const DisneyMaterial::ShadingParams& p, float& pCoat, float& pSpec,
+/// Albedoya göre lob seçim olasılıkları (F5.12): her lobun olasılığı wo açısındaki tahmini
+/// yönlü albedosuna orantılıdır (sabit %50/%50 yerine). Örn. dik gelişte beyaz plastikte
+/// speküler ~%4, difüz ~%96 pay alır; sıyırma açısında Fresnel yükseldikçe speküler artar.
+/// Hem sample()/sampleFull() hem pdfLobes() aynı cosThetaO ile çağırır → chi-kare tam uyumlu.
+void lobeWeights(const DisneyMaterial::ShadingParams& p, float cosThetaO, float& pCoat, float& pSpec,
                  float& pDiffRefl, float& pTrans, float* pSssOut = nullptr, float* pSpecTransOut = nullptr) {
-    pCoat = 0.25f * p.clearCoat;
+    const float mu = std::clamp(cosThetaO, 1e-3f, 1.0f);
+    const float coatO = coatTransmit(p, mu);
+    float wCoat = p.clearCoat > 0.0f ? std::max(1e-3f, 1.0f - coatO) : 0.0f;
+
     if (p.inFlake) {
+        const float wFlake = coatO * std::max(0.05f, p.flakeColor.luminance());
+        const float sum = wCoat + wFlake;
+        pCoat = sum > 0.0f ? wCoat / sum : 0.0f;
         pSpec = 1.0f - pCoat;
         pDiffRefl = pTrans = 0.0f;
         if (pSssOut) *pSssOut = 0.0f;
         if (pSpecTransOut) *pSpecTransOut = 0.0f;
         return;
     }
-    const float rem = 1.0f - pCoat;
+
     const float st = std::clamp(p.specularTransmission, 0.0f, 1.0f) * (1.0f - p.metallic);
-    float pRest, pSt;
-    if (st > 0.0f) {
-        // Geçirgen (cam) pay: yansıma + kırılma TEK bütçedir (pSt); ikisi arasındaki seçim sabit
-        // değil, örneklenen mikro-yüzeyin Fresnel'ine göre yapılır (sampleGlassLobe). Sabit %50/%50
-        // seçimde kırılan yolun ağırlığı ≈ 2(1 − F), tam iç yansımada (F = 1) yansıyan yolun ağırlığı
-        // 2 oluyordu: camın içinde art arda k iç yansıma 2^k ağırlık demekti (nadir ama devasa
-        // örnekler; görüntü ortalaması binlerce örnekte bile yüzde birkaç oynuyordu).
-        // A: yalıtkanın eski düzendeki yarım payı. Opak kısım (1 − st) A'yı speküler ve difüz arasında
-        // böler; geçirgen kısım 2A·st'nin tamamını cama verir.
-        const float A = 0.5f * rem * (1.0f - p.metallic);
-        pSpec = rem * p.metallic + A * (1.0f - st);
-        pSt = 2.0f * A * st;
-        pRest = A * (1.0f - st);
-    } else {
-        // Yalıtkan speküler payı lobun ağırlığıyla (specular < 0.5) küçülür.
-        pSpec = rem * lerp(0.5f * dielectricWeight(p), 1.0f, p.metallic);
-        pRest = rem - pSpec;
-        pSt = 0.0f;
-    }
+    const float opaqueDielectric = (1.0f - p.metallic) * (1.0f - std::clamp(p.specularTransmission, 0.0f, 1.0f));
     const float dTrans = std::clamp(p.diffuseTransmission, 0.0f, 1.0f);
-    pTrans = pRest * dTrans;
-    pDiffRefl = pRest - pTrans;
-    const float pSss = p.metallic < 1.0f ? pDiffRefl * p.subsurface : 0.0f;
-    pDiffRefl -= pSss;
-    if (pSssOut) *pSssOut = pSss;
-    if (pSpecTransOut) *pSpecTransOut = pSt;
+
+    float ax, ay;
+    anisoAlpha(p.roughness, p.anisotropy, ax, ay);
+    const float alpha = std::sqrt(ax * ay);
+    const float f0d = dielectricF0(p);
+    const float wd = dielectricWeight(p);
+    const float specDielAlb = wd * ggxSchlickAlbedo(mu, alpha, f0d);
+    const float baseLum = std::max(0.0f, p.baseColor.luminance());
+    const float metalAlb = p.metallic * std::max(0.05f, baseLum);
+    const float opaqueSpecAlb = opaqueDielectric * specDielAlb;
+
+    float wSpec = coatO * (metalAlb + opaqueSpecAlb);
+    if ((p.metallic > 0.0f || (opaqueDielectric > 0.0f && wd > 0.0f)) && wSpec < 1e-3f) {
+        wSpec = 1e-3f;
+    }
+
+    // Cam (speküler geçirgenlik) bütçesi: yansıma + kırılma birlikte sampleGlassLobe ile örneklenir.
+    float wSt = st > 0.0f ? coatO * st * std::max(0.05f, lerp(baseLum, 1.0f, 0.25f)) : 0.0f;
+
+    const float dlTrans = std::max(0.0f, 1.0f - specDielAlb);
+    const Color3f sc = resolvedSheenColor(p);
+    const float sheenMax = std::max({sc.r, sc.g, sc.b});
+    const float sheenAlb = sheenMax > 0.0f ? sheenMax * std::min(1.0f, charlieSheenAlbedo(mu, p.sheenRoughness)) : 0.0f;
+    const float diffEnergy = coatO * opaqueDielectric * dlTrans * std::max(0.02f, baseLum);
+
+    float wTrans = dTrans > 0.0f && opaqueDielectric > 0.0f ? std::max(1e-3f, diffEnergy * dTrans) : 0.0f;
+    float wSss = (p.subsurface > 0.0f && opaqueDielectric > 0.0f && dTrans < 1.0f)
+                     ? std::max(1e-3f, diffEnergy * (1.0f - dTrans) * p.subsurface)
+                     : 0.0f;
+    const bool hasDiff = opaqueDielectric > 0.0f && dTrans < 1.0f && p.subsurface < 1.0f;
+    float wDiff = (hasDiff ? diffEnergy * (1.0f - dTrans) * (1.0f - p.subsurface) : 0.0f) + coatO * sheenAlb;
+    if ((hasDiff || sheenMax > 0.0f) && wDiff < 1e-3f) wDiff = 1e-3f;
+
+    const float total = wCoat + wSpec + wSt + wDiff + wSss + wTrans;
+    if (!(total > 0.0f)) {
+        pCoat = pSpec = pTrans = 0.0f;
+        pDiffRefl = 1.0f;
+        if (pSssOut) *pSssOut = 0.0f;
+        if (pSpecTransOut) *pSpecTransOut = 0.0f;
+        return;
+    }
+    const float invTotal = 1.0f / total;
+    pCoat = wCoat * invTotal;
+    pSpec = wSpec * invTotal;
+    pDiffRefl = wDiff * invTotal;
+    pTrans = wTrans * invTotal;
+    if (pSssOut) *pSssOut = wSss * invTotal;
+    if (pSpecTransOut) *pSpecTransOut = wSt * invTotal;
 }
 
 float pdfLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::ShadingParams& p) {
-    Frame frame = shadingFrame(p.normal, p.tangent);
+    Frame frame = shadingFrame(p.normal, p.tangent, p.tangentSign);
     Vec3f woLocal = frame.toLocal(wo);
     Vec3f wiLocal = frame.toLocal(wi);
 
     if (woLocal.z <= 0.0f) return 0.0f;
 
     float pCoat, pSpec, pDiffRefl, pTrans, pSss, pSpecTrans;
-    lobeWeights(p, pCoat, pSpec, pDiffRefl, pTrans, &pSss, &pSpecTrans);
+    lobeWeights(p, woLocal.z, pCoat, pSpec, pDiffRefl, pTrans, &pSss, &pSpecTrans);
 
     if (wiLocal.z <= 0.0f) {
         float pdf = 0.0f;
@@ -413,11 +502,16 @@ float pdfLobes(const Vec3f& wo, const Vec3f& wi, const DisneyMaterial::ShadingPa
         pdfCoat = ggxVisiblePdf(woLocal, hLocal, alphaC, alphaC) / (4.0f * cosThetaD);
     }
 
-    // Camın yansıma kolu: izotrop VNDF'ten h, F(wo·h) olasılıkla yansıma (sampleGlassLobe).
+    // Camın yansıma kolu: (G/G1)·F(wo·h)·pdf_VNDF + (1 − E)·pdf_MS (sampleGlassLobe).
     float pdfGlass = 0.0f;
     if (pSpecTrans > 0.0f) {
         const float alpha = ggxClampAlpha(p.roughness * p.roughness);
-        pdfGlass = glassFresnel(p, cosThetaD) * ggxVisiblePdf(woLocal, hLocal, alpha, alpha) / (4.0f * cosThetaD);
+        const float wMs = ggxDielectricMsWeight(woLocal.z, alpha, p.ior, p.frontFace);
+        const float accept = wMs > 0.0f ? (ggxG(woLocal, wiLocal, alpha, alpha) / ggxG1(woLocal, alpha, alpha)) : 1.0f;
+        const float pdfSs =
+            accept * glassFresnel(p, cosThetaD) * ggxVisiblePdf(woLocal, hLocal, alpha, alpha) / (4.0f * cosThetaD);
+        const float pdfMs = wMs > 0.0f ? wMs * ggxDielectricMsPdf(wiLocal.z, alpha, p.ior, p.frontFace, true) : 0.0f;
+        pdfGlass = pdfSs + pdfMs;
     }
 
     return pDiffRefl * pdfDiffuse + pSpec * pdfSpecular + pCoat * pdfCoat + pSpecTrans * pdfGlass;
@@ -441,23 +535,42 @@ bool sampleSpecularLobe(const DisneyMaterial::ShadingParams& p, const Frame& fra
     return wiLocal.z > 0.0f;
 }
 
-/// Cam bütçesinden yön (PBRT-v4 DielectricBxDF gibi): mikro-yüzey normali h izotrop VNDF'ten
-/// örneklenir, sonra O mikro-yüzeyin Fresnel'i F(wo·h) olasılıkla yansıma, 1 − F ile kırılma
-/// seçilir (@p ug ∈ [0,1)). Seçim f ile orantılı olduğundan iki kolun ağırlığı da ≈ 1'dir;
-/// tam iç yansımada F = 1 ve yol hep yansır.
+/// Cam bütçesinden yön: kesin (G/G1) kabul-red + Kulla–Conty çoklu saçılma devamlılığı.
+/// Tek saçılma önerisi maskelenirse (1 − G/G1 olasılıkla) çoklu saçılma lobuna geçilir; kayıpsız
+/// camda her sekme ağırlığı tam 1.000 olduğundan çoklu iç yansımalarda ağırlık büyümez.
 bool sampleGlassLobe(const DisneyMaterial::ShadingParams& p, const Vec3f& woLocal, float ug, float u1, float u2,
                      Vec3f& wiLocal) {
     const float alpha = ggxClampAlpha(p.roughness * p.roughness);
+    const float wMs = ggxDielectricMsWeight(woLocal.z, alpha, p.ior, p.frontFace);
     const Vec3f wm = ggxSampleVisibleNormal(woLocal, alpha, alpha, u1, u2);
     const float woDotH = woLocal.dot(wm);
     if (woDotH <= 0.0f) return false;
-    if (ug < glassFresnel(p, woDotH)) {
+    const float R = glassFresnel(p, woDotH);
+    bool valid = false;
+    float uAccept = 0.0f;
+    if (ug < R) {
+        uAccept = std::min(ug / R, 0.99999994f);
         wiLocal = reflectVec(woLocal, wm);
-        return wiLocal.z > 0.0f;
+        valid = (wiLocal.z > 0.0f);
+    } else {
+        uAccept = std::min((ug - R) / std::max(1.0f - R, 1e-7f), 0.99999994f);
+        const float eta = p.frontFace ? (1.0f / p.ior) : p.ior;
+        if (refractVec(woLocal, wm, eta, wiLocal)) {
+            valid = (wiLocal.z < 0.0f);
+        }
     }
-    const float eta = p.frontFace ? (1.0f / p.ior) : p.ior;
-    if (!refractVec(woLocal, wm, eta, wiLocal)) return false;
-    return wiLocal.z < 0.0f;
+    if (wMs > 0.0f) {
+        const Vec3f wiForG(wiLocal.x, wiLocal.y, std::abs(wiLocal.z));
+        const float a = valid ? std::clamp(ggxG(woLocal, wiForG, alpha, alpha) / ggxG1(woLocal, alpha, alpha), 0.0f, 1.0f)
+                              : 0.0f;
+        if (uAccept >= a) {
+            const float uRem = (uAccept - a) / std::max(1.0f - a, 1e-7f);
+            bool isReflect = false;
+            wiLocal = ggxDielectricMsSampleResidual(alpha, p.ior, p.frontFace, uRem, u1, u2, isReflect);
+            return isReflect ? (wiLocal.z > 0.0f) : (wiLocal.z < 0.0f);
+        }
+    }
+    return valid;
 }
 
 /// Tamsayı karması (lowbias32) ve [0,1) dönüşümü: pul hücreleri için.
@@ -639,7 +752,7 @@ Color3f sampleTex(const Image& img, const Vec2f& uv, const SurfaceInteraction& s
 
 } // namespace
 
-DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& si) const {
+DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& si, const Vec3f* wo) const {
     ShadingParams p;
     p.baseColor = m_baseColor;
     p.metallic = m_metallic;
@@ -661,6 +774,7 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     p.subsurface = m_subsurface;
     p.normal = si.normal;
     p.tangent = si.tangent;
+    p.tangentSign = si.tangentSign < 0.0f ? -1.0f : 1.0f;
     p.frontFace = si.frontFace;
     const Vec2f uv = (m_albedoTex || m_roughnessTex || m_metalnessTex || m_normalTex) ? textureCoord(si) : si.uv;
 
@@ -676,22 +790,32 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     if (m_normalTex) {
         Color3f c = sampleTex(*m_normalTex, uv, si, m_texScale);
         Vec3f nTs(c.r * 2.0f - 1.0f, c.g * 2.0f - 1.0f, c.b * 2.0f - 1.0f);
-        Vec3f T = si.tangent;
+        Vec3f T = si.tangent - si.normal * si.tangent.dot(si.normal);
+        Vec3f B;
         if (T.lengthSquared() < 1e-8f) {
             Frame f(si.normal);
             T = f.s;
-        }
-        Vec3f B = si.normal.cross(T);
-        if (B.lengthSquared() < 1e-8f) {
-            Frame f(si.normal);
-            B = f.t;
-            T = f.s;
+            B = f.t * p.tangentSign;
         } else {
-            B = B.normalized();
-            T = B.cross(si.normal).normalized();
+            T = T.normalized();
+            B = si.normal.cross(T);
+            if (B.lengthSquared() < 1e-8f) {
+                Frame f(si.normal);
+                T = f.s;
+                B = f.t * p.tangentSign;
+            } else {
+                B = B.normalized() * p.tangentSign;
+            }
         }
-        p.normal = (T * nTs.x + B * nTs.y + si.normal * nTs.z).normalized();
+        Vec3f mapped = T * nTs.x + B * nTs.y + si.normal * nTs.z;
+        p.normal = mapped.lengthSquared() > 1e-12f ? mapped.normalized() : si.normal;
         if (p.normal.dot(si.normal) < 0.0f) p.normal = -p.normal;
+        if (wo) {
+            Vec3f ngRef = si.ng.lengthSquared() > 1e-12f ? si.ng.normalized() : si.normal;
+            if (ngRef.dot(si.normal) < 0.0f) ngRef = -ngRef;
+            if (ngRef.dot(*wo) <= 1e-4f) ngRef = si.normal;
+            p.normal = ensureValidReflection(ngRef, *wo, p.normal);
+        }
     }
     p.edgeTint = m_edgeTint;
     p.thinFilmThickness = m_thinFilmThickness;
@@ -701,10 +825,15 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     return p;
 }
 
+Vec3f DisneyMaterial::shadingNormal(const Vec3f& wo, const SurfaceInteraction& si) const {
+    if (!m_normalTex) return si.normal;
+    return resolve(si, &wo).normal;
+}
+
 bool DisneyMaterial::sample(const Vec3f& wo, const SurfaceInteraction& si, const Vec2f& sample,
                             Vec3f& wi, Color3f& brdf, float& pdf) const {
-    ShadingParams p = resolve(si);
-    Frame frame = shadingFrame(p.normal, p.tangent);
+    ShadingParams p = resolve(si, &wo);
+    Frame frame = shadingFrame(p.normal, p.tangent, p.tangentSign);
     Vec3f woLocal = frame.toLocal(wo);
 
     if (woLocal.z <= 0.0f) {
@@ -712,7 +841,7 @@ bool DisneyMaterial::sample(const Vec3f& wo, const SurfaceInteraction& si, const
     }
 
     float pCoat, pSpec, pDiffRefl, pTrans, pSss, pSpecTrans;
-    lobeWeights(p, pCoat, pSpec, pDiffRefl, pTrans, &pSss, &pSpecTrans);
+    lobeWeights(p, woLocal.z, pCoat, pSpec, pDiffRefl, pTrans, &pSss, &pSpecTrans);
 
     Vec3f wiLocal;
     float xi = sample.x;
@@ -749,17 +878,17 @@ bool DisneyMaterial::sample(const Vec3f& wo, const SurfaceInteraction& si, const
 }
 
 Color3f DisneyMaterial::eval(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
-    return evalLobes(wo, wi, resolve(si));
+    return evalLobes(wo, wi, resolve(si, &wo));
 }
 
 LobeSplit DisneyMaterial::evalSplit(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
     LobeSplit split;
-    evalLobes(wo, wi, resolve(si), &split);
+    evalLobes(wo, wi, resolve(si, &wo), &split);
     return split;
 }
 
 float DisneyMaterial::pdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
-    return pdfLobes(wo, wi, resolve(si));
+    return pdfLobes(wo, wi, resolve(si, &wo));
 }
 
 } // namespace photon
@@ -769,7 +898,7 @@ namespace photon {
 // NEE için: parametreler (dokular dahil) bir kez çözülür, eval ve pdf ikisi de kullanır.
 Color3f DisneyMaterial::evalPdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si,
                                 float& pdfOut) const {
-    const ShadingParams p = resolve(si);
+    const ShadingParams p = resolve(si, &wo);
     pdfOut = pdfLobes(wo, wi, p);
     return evalLobes(wo, wi, p);
 }
@@ -783,26 +912,38 @@ bool DisneyMaterial::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, f
     out.delta = false;
     out.subsurface = false;
     out.passThrough = false;
-    const ShadingParams p = resolve(si);
-    const Frame frame = shadingFrame(p.normal, p.tangent);
+    out.eta = 1.0f;
+    out.flags = BsdfNone;
+    const ShadingParams p = resolve(si, &wo);
+    out.shadingNormal = p.normal;
+    const Frame frame = shadingFrame(p.normal, p.tangent, p.tangentSign);
     const Vec3f woLocal = frame.toLocal(wo);
     if (woLocal.z <= 0.0f) return false;
 
     float pCoat, pSpec, pDiffRefl, pTrans, pSss, pSpecTrans;
-    lobeWeights(p, pCoat, pSpec, pDiffRefl, pTrans, &pSss, &pSpecTrans);
+    lobeWeights(p, woLocal.z, pCoat, pSpec, pDiffRefl, pTrans, &pSss, &pSpecTrans);
 
     Vec3f wiLocal;
     if (uc < pCoat) {
         const float alphaC = p.clearCoatRoughness * p.clearCoatRoughness;
         wiLocal = reflectVec(woLocal, ggxSampleVisibleNormal(woLocal, alphaC, alphaC, u.x, u.y));
         if (wiLocal.z <= 0.0f) return false;
+        out.flags = BsdfGlossy;
     } else if (uc < pCoat + pSpec) {
         if (!sampleSpecularLobe(p, frame, wo, woLocal, u.x, u.y, wiLocal)) return false;
+        out.flags = BsdfGlossy;
     } else if (uc < pCoat + pSpec + pSpecTrans) {
         const float ug = std::min((uc - pCoat - pSpec) / pSpecTrans, 0.99999994f); // lob içinde yeniden düzgün
         if (!sampleGlassLobe(p, woLocal, ug, u.x, u.y, wiLocal)) return false;
+        if (wiLocal.z < 0.0f) {
+            out.flags = static_cast<uint8_t>(BsdfTransmission | BsdfGlossy);
+            out.eta = p.frontFace ? p.ior : (1.0f / p.ior);
+        } else {
+            out.flags = BsdfGlossy;
+        }
     } else if (uc < pCoat + pSpec + pSpecTrans + pDiffRefl) {
         wiLocal = cosineSampleHemisphere(u);
+        out.flags = BsdfDiffuse;
     } else if (uc < pCoat + pSpec + pSpecTrans + pDiffRefl + pSss) {
         wiLocal = cosineSampleHemisphere(u);
         wiLocal.z = -wiLocal.z;
@@ -816,6 +957,7 @@ bool DisneyMaterial::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, f
                         std::max(pSss, 1e-6f);
         out.wi = frame.toWorld(wiLocal).normalized();
         out.subsurface = true;
+        out.flags = BsdfSubsurface;
         out.weight = coatTintFactor(p) * w;
         out.pdf = pSss * cosineHemispherePdf(-wiLocal.z);
         out.f = out.weight * out.pdf / std::max(-wiLocal.z, 1e-6f);
@@ -823,6 +965,7 @@ bool DisneyMaterial::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, f
     } else {
         wiLocal = cosineSampleHemisphere(u);
         wiLocal.z = -wiLocal.z;
+        out.flags = static_cast<uint8_t>(BsdfTransmission | BsdfDiffuse);
     }
     out.wi = frame.toWorld(wiLocal).normalized();
     out.f = evalLobes(wo, out.wi, p);

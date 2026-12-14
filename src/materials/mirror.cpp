@@ -6,27 +6,22 @@ namespace photon {
 
 bool Mirror::sample(const Vec3f& wo, const SurfaceInteraction& si, const Vec2f& /*sample*/,
                     Vec3f& wi, Color3f& brdf, float& pdf) const {
-    Frame frame(si.normal);
-    Vec3f woLocal = frame.toLocal(wo);
-
-    if (woLocal.z <= 0.0f) {
+    const float cosO = wo.dot(si.normal);
+    if (cosO <= 0.0f) {
         return false;
     }
 
-    // Perfect specular reflection in local space
-    // Yerel uzayda normal = +z: yansıma x, y bileşenlerini ters çevirir, z'yi korur
-    // (dünya uzayında wr = -wo + 2(wo·n)n ile aynı).
-    Vec3f wiLocal(-woLocal.x, -woLocal.y, woLocal.z);
-    wi = frame.toWorld(wiLocal).normalized();
+    // Mükemmel speküler yansıma: wr = 2(wo·n)n − wo (çerçeve kurmaya gerek yok).
+    wi = (si.normal * (2.0f * cosO) - wo).normalized();
+    const float cosI = wi.dot(si.normal);
+    if (cosI <= 0.0f) {
+        return false;
+    }
 
-    // Since it's a delta distribution, eval and pdf return 0.
-    // In Monte Carlo integration: (BRDF * cosTheta) / PDF.
-    // For a delta distribution, we model it by returning PDF = 1.0,
-    // and BRDF = Reflectance / cosTheta.
     // Delta BRDF: f = R · δ(ω - ωr) / |cos θ|. Integrator f·|cos|/pdf hesapladığı için
     // brdf = R / cos ve pdf = 1 verilir → ağırlık tam R olur. pdf = 1 bir olasılık kütlesidir.
     pdf = 1.0f;
-    brdf = m_reflectance / wiLocal.z;
+    brdf = m_reflectance / cosI;
 
     return true;
 }

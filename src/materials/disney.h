@@ -41,6 +41,7 @@ public:
     /// Lob seçimi @p uc ile, yön @p u ile. Yüzey altı lobu seçilirse subsurface = true döner.
     bool sampleFull(const Vec3f& wo, const SurfaceInteraction& si, float uc, const Vec2f& u,
                     BSDFSample& out) const override;
+    Vec3f shadingNormal(const Vec3f& wo, const SurfaceInteraction& si) const override;
     bool subsurfaceCoeffs(const SurfaceInteraction& si, SubsurfaceCoeffs& out) const override;
 
     const Color3f& baseColor() const { return m_baseColor; }
@@ -204,9 +205,10 @@ public:
         Color3f flakeColor{0.9f};
         Vec3f normal{0, 1, 0};
         Vec3f tangent{1, 0, 0};
+        float tangentSign = 1.0f;
         bool frontFace = true;
     };
-    ShadingParams resolve(const SurfaceInteraction& si) const;
+    ShadingParams resolve(const SurfaceInteraction& si, const Vec3f* wo = nullptr) const;
 
 private:
     static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding);

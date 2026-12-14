@@ -1,6 +1,7 @@
 // Üçgen ışın kesişimi testleri (Möller–Trumbore), küçük ölçekli üçgenler dahil.
 
 #include "gtest/gtest.h"
+#include "geometry/mesh.h"
 #include "geometry/triangle.h"
 #include "materials/lambertian.h"
 
@@ -55,3 +56,58 @@ TEST(TriangleTest, TinyTriangleIsHit) {
     Ray parallel(Vec3f(-1.0f, 0.25f * s, 0.0f), Vec3f(1, 0, 0));
     EXPECT_FALSE(tri.intersect(parallel, isect));
 }
+
+// F6.1 (Woop 2013): iki üçgenin paylaştığı çapraz kenara nişan alan ışınlar çatlak/sızıntı
+// yapmadan üçgenlerden en az birini vurmalı (farklı ölçeklerde ve açılarda).
+TEST(TriangleTest, WatertightSharedEdgeHasZeroMisses) {
+    auto mat = std::make_shared<Lambertian>(Color3f(1.0f));
+    const Vec3f n(0, 0, 1);
+    const Vec2f uv(0, 0);
+    for (float scale : {1e-3f, 1.0f, 1e3f}) {
+        const Vec3f a(0, 0, 0), b(scale, 0, 0), c(scale, scale, 0), d(0, scale, 0);
+        Triangle t0(a, b, c, n, n, n, uv, uv, uv, mat.get());
+        Triangle t1(a, c, d, n, n, n, uv, uv, uv, mat.get());
+        int misses = 0;
+        constexpr int kRays = 2000;
+        for (int i = 1; i < kRays; ++i) {
+            const float u = static_cast<float>(i) / static_cast<float>(kRays);
+            const Vec3f p = a + (c - a) * u; // tam ortak kenar üzerinde
+            const float ang = static_cast<float>(i % 7) * 0.2f;
+            const Vec3f dir = Vec3f(0.3f * std::cos(ang), 0.3f * std::sin(ang), -1.0f).normalized();
+            Ray r0(p - dir * (2.0f * scale), dir);
+            Ray r1 = r0;
+            SurfaceInteraction si0, si1;
+            if (!t0.intersect(r0, si0) && !t1.intersect(r1, si1)) {
+                ++misses;
+            }
+        }
+        EXPECT_EQ(misses, 0) << "scale=" << scale;
+    }
+}
+
+TEST(TriangleTest, MikkTSpaceComputesTangentsAndHandedness) {
+    auto mat = std::make_shared<Lambertian>(Color3f(1.0f));
+    std::vector<Vec3f> pos = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    std::vector<Vec3f> nrm(4, Vec3f(0, 0, 1));
+    std::vector<Vec2f> uvPos = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    std::vector<Vec2f> uvMir = {{1, 0}, {0, 0}, {0, 1}, {1, 1}}; // aynalanmış U
+    std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3};
+
+    TriangleMesh mPos(pos, nrm, uvPos, idx, mat.get());
+    ASSERT_TRUE(mPos.hasTangents());
+    for (const Vec4f& t : mPos.tangents()) {
+        EXPECT_NEAR(t.x, 1.0f, 1e-4f);
+        EXPECT_NEAR(t.y, 0.0f, 1e-4f);
+        EXPECT_NEAR(t.z, 0.0f, 1e-4f);
+        EXPECT_GT(t.w, 0.5f);
+    }
+
+    TriangleMesh mMir(pos, nrm, uvMir, idx, mat.get());
+    ASSERT_TRUE(mMir.hasTangents());
+    for (const Vec4f& t : mMir.tangents()) {
+        EXPECT_NEAR(t.x, -1.0f, 1e-4f);
+        EXPECT_LT(t.w, -0.5f); // aynalanmış UV → ellilik -1
+    }
+}
+
+

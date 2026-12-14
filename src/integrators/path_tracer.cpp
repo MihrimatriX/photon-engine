@@ -774,6 +774,9 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
 
         const uint64_t receiverUid = scene.nodeUidOf(isect);
         const bool isSpecular = isect.material->isDelta();
+        // Normal haritası / yansıma tutarlılığı sonrası gölgelendirme normali (F5.3):
+        // hem NEE hem BSDF sekmesi aynı kosinüsü kullanır (enerji korunumu + MIS tutarlılığı).
+        const Vec3f shadingN = isect.material->shadingNormal(wo, isect);
         // SD-Tree Path Guiding etkin mi? NEE'deki devam-ışını PDF'i ile BSDF+Guiding karışım
         // PDF'inin birebir tutması yansızlık için şarttır.
         const bool useGuiding = m_sampleGuiding && m_sampleGuiding->ready() && !isSpecular &&
@@ -781,7 +784,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                                 m_sampleGuiding->hasLeafData(isect.point);
 
         if (lightCount > 0 && !isSpecular) {
-            picker = lightSampler.prepare(isect.point, isect.normal);
+            picker = lightSampler.prepare(isect.point, shadingN);
             for (int s = 0; s < shadowSamples; ++s) {
                 float lightPmf = 0.0f;
                 const int lightIndex = picker.sample(sampler.get1D(), lightPmf);
@@ -813,7 +816,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 if (!vis.isBlack()) {
                     float bsdfPdf = 0.0f;
                     Color3f f = isect.material->evalPdf(wo, ls.wi, isect, bsdfPdf);
-                    float cosTheta = std::abs(ls.wi.dot(isect.normal));
+                    float cosTheta = std::abs(ls.wi.dot(shadingN));
 
                     if (!f.isBlack() && cosTheta > 0.0f) {
                         float lightPdf = lightPmf * ls.pdf;
@@ -869,6 +872,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                         bs.f = f;
                         bs.pdf = mixPdf;
                         bs.delta = false;
+                        bs.shadingNormal = shadingN;
+                        bs.flags = gWi.dot(isect.ng) * wo.dot(isect.ng) < 0.0f ? BsdfTransmission : BsdfDiffuse;
                         sampled = true;
                     }
                 }
@@ -947,12 +952,6 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
             const float ior = isect.material->refractiveIndex(isect);
             if (ior > 0.0f) rrEtaScale *= wo.dot(isect.ng) > 0.0f ? ior * ior : 1.0f / (ior * ior);
         }
-        LobeSplit bounceSplit;
-        bool hasBounceSplit = false;
-        if (!bs.delta) {
-            bounceSplit = isect.material->evalSplit(wo, wi, isect);
-            hasBounceSplit = true;
-        }
 
         if (passes && depth == 0) {
             // İlk yüzeyin lob payları: bu yönden gelecek tüm ışık bunlarla geçişlere dağılır.
@@ -961,6 +960,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 firstLobe[1] = refracted ? Color3f(0.0f) : Color3f(1.0f);
                 firstLobe[2] = refracted ? Color3f(1.0f) : Color3f(0.0f);
             } else {
+                const LobeSplit bounceSplit = isect.material->evalSplit(wo, wi, isect);
                 const Color3f sum = bounceSplit.diffuse + bounceSplit.glossy + bounceSplit.transmission;
                 for (int ch = 0; ch < 3; ++ch) {
                     const bool ok = sum[ch] > 0.0f;
@@ -970,7 +970,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 }
             }
         }
-        const float cosTheta = std::abs(wi.dot(isect.normal));
+        const Vec3f nsBounce = bs.shadingNormal.lengthSquared() > 0.0f ? bs.shadingNormal : shadingN;
+        const float cosTheta = std::abs(wi.dot(nsBounce));
         const Color3f bounceWeight = bs.f * (cosTheta / bs.pdf);
         throughput *= bounceWeight;
         if (!throughput.isFinite()) {
@@ -986,7 +987,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
         }
 
         lastBsdfPdf = bs.pdf;
-        lastNormal = isect.normal;
+        lastNormal = nsBounce;
         lastPoint = isect.point;
         prevReceiverUid = receiverUid;
         specularBounce = bs.delta;
@@ -1004,10 +1005,10 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
             }
         }
 
+        // Lob bayrağından ışın görünürlük maskesi (F5.2: ekstra evalSplit çağrısı kalktı).
         uint8_t nextMask = VisDiffuse;
-        if (refracted) nextMask = VisTransmission;
-        else if (bs.delta) nextMask = VisGlossy;
-        else if (hasBounceSplit && bounceSplit.glossy.luminance() > bounceSplit.diffuse.luminance()) nextMask = VisGlossy;
+        if (refracted || (bs.flags & BsdfTransmission)) nextMask = VisTransmission;
+        else if (bs.delta || (bs.flags & (BsdfGlossy | BsdfSpecular))) nextMask = VisGlossy;
 
         const float nextConeWidth = currentRay.coneWidth + currentRay.coneSpread * std::max(0.0f, isect.t);
         const float nextConeSpread = currentRay.coneSpread + (bs.delta ? 0.0f : 0.12f);

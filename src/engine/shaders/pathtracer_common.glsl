@@ -806,6 +806,213 @@ float ggxSchlickAverageAlbedo(float alpha, float f0) {
 
 float charlieSheenAlbedo(float mu, float r) { return max(lut2D(LUT_SHEEN, mu, r), 0.0); }
 
+// Pürüzlü dielektrik çoklu saçılma tabloları (materials/microfacet.cpp DielectricTables ile aynı düzen).
+const int DIEL_MU = 24;
+const int DIEL_ROUGH = 21;
+const int DIEL_IOR = 17;
+const uint LUT_DIEL_ENTER    = 4192u;
+const uint LUT_DIEL_EXIT     = LUT_DIEL_ENTER + uint(DIEL_IOR * DIEL_ROUGH * DIEL_MU);
+const uint LUT_DIEL_FAVG     = LUT_DIEL_EXIT  + uint(DIEL_IOR * DIEL_ROUGH * DIEL_MU);
+const uint LUT_DIEL_AVG_EN   = LUT_DIEL_FAVG  + uint(DIEL_IOR);
+const uint LUT_DIEL_AVG_EX   = LUT_DIEL_AVG_EN + uint(DIEL_IOR * DIEL_ROUGH);
+
+uint dielIdx(int ii, int ir, int im) {
+    return uint((ii * DIEL_ROUGH + ir) * DIEL_MU + im);
+}
+
+uint dielAvgIdx(int ii, int ir) {
+    return uint(ii * DIEL_ROUGH + ir);
+}
+
+float dielTFromIor(float ior) {
+    return sqrt(clamp((ior - 1.0) * 0.5, 0.0, 1.0));
+}
+
+float ggxDielectricAvgFresnel(float ior, bool entering) {
+    float z = dielTFromIor(ior) * float(DIEL_IOR - 1);
+    int z0 = clamp(int(floor(z)), 0, DIEL_IOR - 1);
+    int z1 = min(z0 + 1, DIEL_IOR - 1);
+    float fz = clamp(z - float(z0), 0.0, 1.0);
+    float fOut = bsdfLut[LUT_DIEL_FAVG + uint(z0)] * (1.0 - fz) +
+                 bsdfLut[LUT_DIEL_FAVG + uint(z1)] * fz;
+    if (entering) return fOut;
+    return clamp(1.0 - (1.0 - fOut) / (ior * ior), 0.0, 1.0);
+}
+
+float ggxDielectricAlbedo(float mu, float alpha, float ior, bool entering) {
+    uint base = entering ? LUT_DIEL_ENTER : LUT_DIEL_EXIT;
+    float r = sqrt(clamp(alpha, 0.0, 1.0));
+    float x = clamp(mu, 0.0, 1.0) * float(DIEL_MU) - 0.5;
+    float y = r * float(DIEL_ROUGH - 1);
+    float z = dielTFromIor(ior) * float(DIEL_IOR - 1);
+    int x0 = clamp(int(floor(x)), 0, DIEL_MU - 1);
+    int y0 = clamp(int(floor(y)), 0, DIEL_ROUGH - 1);
+    int z0 = clamp(int(floor(z)), 0, DIEL_IOR - 1);
+    int x1 = min(x0 + 1, DIEL_MU - 1);
+    int y1 = min(y0 + 1, DIEL_ROUGH - 1);
+    int z1 = min(z0 + 1, DIEL_IOR - 1);
+    float fx = clamp(x - float(x0), 0.0, 1.0);
+    float fy = clamp(y - float(y0), 0.0, 1.0);
+    float fz = clamp(z - float(z0), 0.0, 1.0);
+
+    float s0a = bsdfLut[base + dielIdx(z0, y0, x0)] * (1.0 - fx) + bsdfLut[base + dielIdx(z0, y0, x1)] * fx;
+    float s0b = bsdfLut[base + dielIdx(z0, y1, x0)] * (1.0 - fx) + bsdfLut[base + dielIdx(z0, y1, x1)] * fx;
+    float s0 = s0a * (1.0 - fy) + s0b * fy;
+
+    float s1a = bsdfLut[base + dielIdx(z1, y0, x0)] * (1.0 - fx) + bsdfLut[base + dielIdx(z1, y0, x1)] * fx;
+    float s1b = bsdfLut[base + dielIdx(z1, y1, x0)] * (1.0 - fx) + bsdfLut[base + dielIdx(z1, y1, x1)] * fx;
+    float s1 = s1a * (1.0 - fy) + s1b * fy;
+
+    return clamp(s0 * (1.0 - fz) + s1 * fz, 1e-3, 1.0);
+}
+
+float dielLookupOneMinusAvg(float alpha, float ior, bool entering) {
+    uint base = entering ? LUT_DIEL_AVG_EN : LUT_DIEL_AVG_EX;
+    float r = sqrt(clamp(alpha, 0.0, 1.0));
+    float y = r * float(DIEL_ROUGH - 1);
+    float z = dielTFromIor(ior) * float(DIEL_IOR - 1);
+    int y0 = clamp(int(floor(y)), 0, DIEL_ROUGH - 1);
+    int z0 = clamp(int(floor(z)), 0, DIEL_IOR - 1);
+    int y1 = min(y0 + 1, DIEL_ROUGH - 1);
+    int z1 = min(z0 + 1, DIEL_IOR - 1);
+    float fy = clamp(y - float(y0), 0.0, 1.0);
+    float fz = clamp(z - float(z0), 0.0, 1.0);
+    float a = bsdfLut[base + dielAvgIdx(z0, y0)] * (1.0 - fy) + bsdfLut[base + dielAvgIdx(z0, y1)] * fy;
+    float b = bsdfLut[base + dielAvgIdx(z1, y0)] * (1.0 - fy) + bsdfLut[base + dielAvgIdx(z1, y1)] * fy;
+    return max(0.0, a * (1.0 - fz) + b * fz);
+}
+
+float dielLookupMissingBin(int bin, float alpha, float ior, bool entering) {
+    uint base = entering ? LUT_DIEL_ENTER : LUT_DIEL_EXIT;
+    float r = sqrt(clamp(alpha, 0.0, 1.0));
+    float y = r * float(DIEL_ROUGH - 1);
+    float z = dielTFromIor(ior) * float(DIEL_IOR - 1);
+    int y0 = clamp(int(floor(y)), 0, DIEL_ROUGH - 1);
+    int z0 = clamp(int(floor(z)), 0, DIEL_IOR - 1);
+    int y1 = min(y0 + 1, DIEL_ROUGH - 1);
+    int z1 = min(z0 + 1, DIEL_IOR - 1);
+    float fy = clamp(y - float(y0), 0.0, 1.0);
+    float fz = clamp(z - float(z0), 0.0, 1.0);
+    float a = bsdfLut[base + dielIdx(z0, y0, bin)] * (1.0 - fy) + bsdfLut[base + dielIdx(z0, y1, bin)] * fy;
+    float b = bsdfLut[base + dielIdx(z1, y0, bin)] * (1.0 - fy) + bsdfLut[base + dielIdx(z1, y1, bin)] * fy;
+    return max(0.0, 1.0 - clamp(a * (1.0 - fz) + b * fz, 1e-3, 1.0));
+}
+
+float ggxDielectricMsWeight(float cosTheta, float alpha, float ior, bool entering) {
+    if (alpha <= 1e-3) return 0.0;
+    float missing = 1.0 - ggxDielectricAlbedo(cosTheta, alpha, ior, entering);
+    if (missing <= 1e-4) return 0.0;
+    if (dielLookupOneMinusAvg(alpha, ior, true) <= 1e-5 || dielLookupOneMinusAvg(alpha, ior, false) <= 1e-5)
+        return 0.0;
+    return missing;
+}
+
+float ggxDielectricMsEval(float cosO, float cosI, float alpha, float ior, bool entering, bool isReflect) {
+    if (alpha <= 1e-3 || cosO <= 0.0 || cosI <= 0.0) return 0.0;
+    float missingO = 1.0 - ggxDielectricAlbedo(cosO, alpha, ior, entering);
+    if (missingO <= 1e-4) return 0.0;
+    bool targetSide = isReflect ? entering : !entering;
+    float oneMinusEavg = dielLookupOneMinusAvg(alpha, ior, targetSide);
+    if (oneMinusEavg <= 1e-5) return 0.0;
+    int bin = clamp(int(clamp(cosI, 0.0, 1.0) * float(DIEL_MU)), 0, DIEL_MU - 1);
+    float missingI = dielLookupMissingBin(bin, alpha, ior, targetSide);
+    if (missingI <= 0.0) return 0.0;
+    float fAvg = ggxDielectricAvgFresnel(ior, entering);
+    float branch = isReflect ? fAvg : (1.0 - fAvg);
+    float etap = isReflect ? 1.0 : (entering ? ior : (1.0 / ior));
+    return branch * missingO * missingI / (PI * oneMinusEavg * etap * etap);
+}
+
+float ggxDielectricMsPdf(float cosI, float alpha, float ior, bool entering, bool isReflect) {
+    if (alpha <= 1e-3 || cosI <= 0.0) return 0.0;
+    bool targetSide = isReflect ? entering : !entering;
+    float oneMinusEavg = dielLookupOneMinusAvg(alpha, ior, targetSide);
+    if (oneMinusEavg <= 1e-5) return 0.0;
+    int bin = clamp(int(clamp(cosI, 0.0, 1.0) * float(DIEL_MU)), 0, DIEL_MU - 1);
+    float missingI = dielLookupMissingBin(bin, alpha, ior, targetSide);
+    if (missingI <= 0.0) return 0.0;
+    float fAvg = ggxDielectricAvgFresnel(ior, entering);
+    float branch = isReflect ? fAvg : (1.0 - fAvg);
+    return branch * missingI * cosI / (PI * oneMinusEavg);
+}
+
+uint dielHash32(uint x) {
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+vec3 ggxDielectricMsSampleResidual(float alpha, float ior, bool entering, float uRem, float u1Prev, float u2Prev,
+                                   out bool outReflect) {
+    float fAvg = ggxDielectricAvgFresnel(ior, entering);
+    float u = clamp(uRem, 0.0, 0.99999994);
+    outReflect = (u < fAvg);
+    float uPolar = outReflect ? clamp(u / max(fAvg, 1e-6), 0.0, 0.99999994)
+                              : clamp((u - fAvg) / max(1.0 - fAvg, 1e-6), 0.0, 0.99999994);
+    uint h = dielHash32(floatBitsToUint(uPolar) ^ dielHash32(floatBitsToUint(u1Prev) * 0x9e3779b9u) ^
+                        dielHash32(floatBitsToUint(u2Prev) * 0x85ebca6bu));
+    float uPhi = float(h >> 8u) * (1.0 / 16777216.0);
+
+    bool targetSide = outReflect ? entering : !entering;
+    uint base = targetSide ? LUT_DIEL_ENTER : LUT_DIEL_EXIT;
+    float r = sqrt(clamp(alpha, 0.0, 1.0));
+    float y = r * float(DIEL_ROUGH - 1);
+    float z = dielTFromIor(ior) * float(DIEL_IOR - 1);
+    int y0 = clamp(int(floor(y)), 0, DIEL_ROUGH - 1);
+    int z0 = clamp(int(floor(z)), 0, DIEL_IOR - 1);
+    int y1 = min(y0 + 1, DIEL_ROUGH - 1);
+    int z1 = min(z0 + 1, DIEL_IOR - 1);
+    float fy = clamp(y - float(y0), 0.0, 1.0);
+    float fz = clamp(z - float(z0), 0.0, 1.0);
+    float w00 = (1.0 - fy) * (1.0 - fz);
+    float w10 = fy * (1.0 - fz);
+    float w01 = (1.0 - fy) * fz;
+    float w11 = fy * fz;
+    uint o00 = base + dielIdx(z0, y0, 0);
+    uint o10 = base + dielIdx(z0, y1, 0);
+    uint o01 = base + dielIdx(z1, y0, 0);
+    uint o11 = base + dielIdx(z1, y1, 0);
+
+    float oneMinusEavg = dielLookupOneMinusAvg(alpha, ior, targetSide);
+    float invN = 1.0 / float(DIEL_MU);
+    float target = uPolar * oneMinusEavg;
+    int chosen = -1;
+    int lastPos = 0;
+    float rem = 0.5;
+    float acc = 0.0;
+    for (int b = 0; b < DIEL_MU; ++b) {
+        uint ub = uint(b);
+        float E = clamp(w00 * bsdfLut[o00 + ub] + w10 * bsdfLut[o10 + ub] +
+                        w01 * bsdfLut[o01 + ub] + w11 * bsdfLut[o11 + ub], 1e-3, 1.0);
+        float m = max(0.0, 1.0 - E);
+        float mu0 = float(b) * invN;
+        float mu1 = float(b + 1) * invN;
+        float w = m * (mu1 * mu1 - mu0 * mu0);
+        if (w > 0.0) {
+            lastPos = b;
+            if (acc + w >= target) {
+                chosen = b;
+                rem = clamp((target - acc) / w, 0.0, 1.0);
+                break;
+            }
+            acc += w;
+        }
+    }
+    if (chosen < 0) {
+        chosen = lastPos;
+        rem = 1.0;
+    }
+    float mu0 = float(chosen) * invN;
+    float mu1 = float(chosen + 1) * invN;
+    float cosT = clamp(sqrt(mu0 * mu0 + rem * (mu1 * mu1 - mu0 * mu0)), 1e-6, 1.0);
+    float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
+    float phi = TWO_PI * uPhi;
+    return vec3(sinT * cos(phi), sinT * sin(phi), outReflect ? cosT : -cosT);
+}
+
 // İzotrop GGX, yerel çerçeve; iptalsiz D ve yükseklik-korelasyonlu Smith G (microfacet.h).
 float ggxDL(vec3 h, float a) {
     if (h.z <= 0.0) return 0.0;
@@ -981,45 +1188,61 @@ vec3 disneyEvalSheen(vec3 color, ResolvedMat rm, float cosO, float cosI, float c
 
 float maxComp(vec3 c) { return max(c.r, max(c.g, c.b)); }
 
-// Walter 2007 GGX kırılma lobu (wo.z > 0, wi.z < 0); dışarıdan girişte etap = ior.
+// Walter 2007 GGX kırılma + Kulla–Conty çoklu saçılma lobu (wo.z > 0, wi.z < 0).
 vec3 disneyEvalSpecTrans(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
     float stW = clamp(rm.specTrans, 0.0, 1.0) * (1.0 - rm.metallic);
     if (stW <= 0.0 || wo.z <= 0.0 || wi.z >= 0.0) return vec3(0.0);
-    float etap = frontFace ? rm.ior : (1.0 / rm.ior);
-    vec3 wm = wi * etap + wo;
-    if (dot(wm, wm) <= 1e-12) return vec3(0.0);
-    wm = normalize(wm);
-    if (wm.z < 0.0) wm = -wm;
-    float woDotH = dot(wo, wm);
-    float wiDotH = dot(wi, wm);
-    if (woDotH <= 0.0 || wiDotH >= 0.0) return vec3(0.0);
     float a = max(disneyAlpha(rm), 1e-4);
-    float F = fresnelDielectricExact(frontFace ? woDotH : -woDotH, 1.0, rm.ior);
-    float D = ggxDL(wm, a);
-    float G = ggxG2L(wo, vec3(wi.xy, -wi.z), a);
-    float s = wiDotH + woDotH / etap;
-    float denom = s * s * abs(wi.z * wo.z);
-    if (denom <= 1e-12) return vec3(0.0);
-    float ft = D * (1.0 - F) * G * abs(wiDotH * woDotH) / (denom * etap * etap);
-    return rm.baseColor * (stW * ft);
+    float etap = frontFace ? rm.ior : (1.0 / rm.ior);
+    vec3 f = vec3(0.0);
+    vec3 wm = wi * etap + wo;
+    if (dot(wm, wm) > 1e-12) {
+        wm = normalize(wm);
+        if (wm.z < 0.0) wm = -wm;
+        float woDotH = dot(wo, wm);
+        float wiDotH = dot(wi, wm);
+        if (woDotH > 0.0 && wiDotH < 0.0) {
+            float F = fresnelDielectricExact(frontFace ? woDotH : -woDotH, 1.0, rm.ior);
+            float D = ggxDL(wm, a);
+            float G = ggxG2L(wo, vec3(wi.xy, -wi.z), a);
+            float s = wiDotH + woDotH / etap;
+            float denom = s * s * abs(wi.z * wo.z);
+            if (denom > 1e-12) {
+                float ft = D * (1.0 - F) * G * abs(wiDotH * woDotH) / (denom * etap * etap);
+                f += rm.baseColor * (stW * ft);
+            }
+        }
+    }
+    if (ggxDielectricMsWeight(wo.z, a, rm.ior, frontFace) > 0.0) {
+        float fMs = ggxDielectricMsEval(wo.z, -wi.z, a, rm.ior, frontFace, false);
+        if (fMs > 0.0) f += rm.baseColor * rm.baseColor * (stW * fMs);
+    }
+    return f;
 }
 
 float disneyPdfSpecTrans(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
     if (wo.z <= 0.0 || wi.z >= 0.0) return 0.0;
+    float a = max(disneyAlpha(rm), 1e-4);
+    float wMs = ggxDielectricMsWeight(wo.z, a, rm.ior, frontFace);
+    float pdfSs = 0.0;
     float etap = frontFace ? rm.ior : (1.0 / rm.ior);
     vec3 wm = wi * etap + wo;
-    if (dot(wm, wm) <= 1e-12) return 0.0;
-    wm = normalize(wm);
-    if (wm.z < 0.0) wm = -wm;
-    float woDotH = dot(wo, wm);
-    float wiDotH = dot(wi, wm);
-    if (woDotH <= 0.0 || wiDotH >= 0.0) return 0.0;
-    float a = max(disneyAlpha(rm), 1e-4);
-    float s = wiDotH + woDotH / etap;
-    if (s * s <= 1e-12) return 0.0;
-    // Cam bütçesinin kırılma kolu: h izotrop VNDF'ten, (1 − F(wo·h)) olasılıkla kırılma.
-    float F = fresnelDielectricExact(frontFace ? woDotH : -woDotH, 1.0, rm.ior);
-    return (1.0 - F) * ggxVisiblePdfL(wo, wm, a) * abs(wiDotH) / (s * s);
+    if (dot(wm, wm) > 1e-12) {
+        wm = normalize(wm);
+        if (wm.z < 0.0) wm = -wm;
+        float woDotH = dot(wo, wm);
+        float wiDotH = dot(wi, wm);
+        if (woDotH > 0.0 && wiDotH < 0.0) {
+            float s = wiDotH + woDotH / etap;
+            if (s * s > 1e-12) {
+                float F = fresnelDielectricExact(frontFace ? woDotH : -woDotH, 1.0, rm.ior);
+                float accept = wMs > 0.0 ? (ggxG2L(wo, vec3(wi.xy, -wi.z), a) / ggxG1L(wo, a)) : 1.0;
+                pdfSs = accept * (1.0 - F) * ggxVisiblePdfL(wo, wm, a) * abs(wiDotH) / (s * s);
+            }
+        }
+    }
+    float pdfMs = wMs > 0.0 ? wMs * ggxDielectricMsPdf(-wi.z, a, rm.ior, frontFace, false) : 0.0;
+    return pdfSs + pdfMs;
 }
 
 // Lob seçim olasılıkları (disney.cpp lobeWeights; GPU'da yüzey altı payı difüzdedir).
@@ -1084,9 +1307,21 @@ vec3 disneyEval(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace, out vec3 fDiff
         ? eonEval(rm.baseColor, rm.diffuseRoughness, wi, wo) * (diffW * disneyLayerFactor(rm, cosO, cosI))
         : vec3(0.0);
     vec3 F = disneySpecularFresnel(rm, cosD);
-    // Cam payında yansıma, kırılma lobuyla aynı kesin Fresnel'i kullanır (disney.cpp evalLobes).
-    if (stW > 0.0) F = mix(F, vec3(fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior)), stW);
-    vec3 base = baseDiffuse + F * (ggxDL(h, a) * ggxG2L(wo, wi, a) / (4.0 * cosO * cosI)) * disneyMultiScatter(rm, cosO);
+    vec3 ms = disneyMultiScatter(rm, cosO);
+    // Cam payında yansıma kesin Fresnel ve Kulla–Conty eklemeli çoklu saçılma kullanır (disney.cpp).
+    if (stW > 0.0) {
+        F = mix(F, vec3(fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior)), stW);
+        ms = mix(ms, vec3(1.0), stW);
+    }
+    vec3 fSpecular = F * (ggxDL(h, a) * ggxG2L(wo, wi, a) / (4.0 * cosO * cosI)) * ms;
+    if (stW > 0.0) {
+        float ag = max(a, 1e-4);
+        if (ggxDielectricMsWeight(cosO, ag, rm.ior, frontFace) > 0.0) {
+            float fMs = ggxDielectricMsEval(cosO, cosI, ag, rm.ior, frontFace, true);
+            if (fMs > 0.0) fSpecular += rm.baseColor * rm.baseColor * (stW * fMs);
+        }
+    }
+    vec3 base = baseDiffuse + fSpecular;
     if (maxComp(sc) > 0.0) {
         float s = disneySheenScale(rm, maxComp(sc), cosO, cosI);
         base = base * s + disneyEvalSheen(sc, rm, cosO, cosI, h.z);
@@ -1123,9 +1358,13 @@ float disneyPdf(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
     float pdf = pDiffRefl * (wi.z * INV_PI) + pSpec * ggxVisiblePdfL(wo, h, disneyAlpha(rm)) / (4.0 * cosD);
     if (pCoat > 0.0) pdf += pCoat * ggxVisiblePdfL(wo, h, rm.coatRough * rm.coatRough) / (4.0 * cosD);
     if (pSpecTrans > 0.0) {
-        // Cam bütçesinin yansıma kolu: F(wo·h) olasılıkla yansıma.
+        float ag = max(disneyAlpha(rm), 1e-4);
+        float wMs = ggxDielectricMsWeight(wo.z, ag, rm.ior, frontFace);
+        float accept = wMs > 0.0 ? (ggxG2L(wo, wi, ag) / ggxG1L(wo, ag)) : 1.0;
         float F = fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior);
-        pdf += pSpecTrans * F * ggxVisiblePdfL(wo, h, max(disneyAlpha(rm), 1e-4)) / (4.0 * cosD);
+        float pdfSs = accept * F * ggxVisiblePdfL(wo, h, ag) / (4.0 * cosD);
+        float pdfMs = wMs > 0.0 ? wMs * ggxDielectricMsPdf(wi.z, ag, rm.ior, frontFace, true) : 0.0;
+        pdf += pSpecTrans * (pdfSs + pdfMs);
     }
     return pdf;
 }
@@ -1149,23 +1388,43 @@ bool disneySampleDir(ResolvedMat rm, vec3 wo, bool frontFace, float uc, vec2 u, 
         return wi.z > 0.0;
     }
     if (uc < pCoat + pSpec + pSpecTrans) {
-        // Cam: h izotrop VNDF'ten; o mikro-yüzeyin Fresnel'i F ile yansıma, 1 − F ile kırılma
-        // (PBRT-v4 DielectricBxDF). Tam iç yansımada F = 1: yol hep yansır, ağırlığı ≈ 1 kalır.
-        vec3 wm = ggxSampleVisibleNormalL(wo, max(disneyAlpha(rm), 1e-4), u);
+        float ag = max(disneyAlpha(rm), 1e-4);
+        float wMs = ggxDielectricMsWeight(wo.z, ag, rm.ior, frontFace);
+        vec3 wm = ggxSampleVisibleNormalL(wo, ag, u);
         float cosI = dot(wm, wo);
         if (cosI <= 0.0) return false;
         float ug = min((uc - pCoat - pSpec) / pSpecTrans, 0.99999994);
-        if (ug < fresnelDielectricExact(frontFace ? cosI : -cosI, 1.0, rm.ior)) {
+        float R = fresnelDielectricExact(frontFace ? cosI : -cosI, 1.0, rm.ior);
+        bool valid = false;
+        float uAccept = 0.0;
+        if (ug < R) {
+            uAccept = min(ug / R, 0.99999994);
             wi = 2.0 * cosI * wm - wo;
-            return wi.z > 0.0;
+            valid = (wi.z > 0.0);
+        } else {
+            uAccept = min((ug - R) / max(1.0 - R, 1e-7), 0.99999994);
+            float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
+            float sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);
+            if (sin2T < 1.0) {
+                wi = eta * (-wo) + (eta * cosI - sqrt(1.0 - sin2T)) * wm;
+                valid = (wi.z < 0.0);
+                refracted = valid;
+                glassRefracted = valid;
+            }
         }
-        float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
-        float sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);
-        if (sin2T >= 1.0) return false;
-        wi = eta * (-wo) + (eta * cosI - sqrt(1.0 - sin2T)) * wm;
-        refracted = true;
-        glassRefracted = true;
-        return wi.z < 0.0;
+        if (wMs > 0.0) {
+            vec3 wiForG = vec3(wi.xy, abs(wi.z));
+            float a = valid ? clamp(ggxG2L(wo, wiForG, ag) / ggxG1L(wo, ag), 0.0, 1.0) : 0.0;
+            if (uAccept >= a) {
+                float uRem = (uAccept - a) / max(1.0 - a, 1e-7);
+                bool isReflect = false;
+                wi = ggxDielectricMsSampleResidual(ag, rm.ior, frontFace, uRem, u.x, u.y, isReflect);
+                refracted = !isReflect;
+                glassRefracted = !isReflect;
+                return isReflect ? (wi.z > 0.0) : (wi.z < 0.0);
+            }
+        }
+        return valid;
     }
     wi = cosineSampleHemisphere(u);
     if (uc >= pCoat + pSpec + pSpecTrans + pDiffRefl) {

@@ -193,14 +193,14 @@ TEST(Media, PrincipledGlassHasBoundedSampleWeights) {
                 sum += L.g;
                 hi = std::max({hi, L.r, L.g, L.b});
             }
-            // Ölçüm: pürüzsüz camda 1.000 (merkez ve sıyırma), r = 0.3'te merkezde 0.985; sıyırma
-            // ışınında pürüzlü cam 0.885 (tek saçılmalı GGX'in bilinen kaybı; ayrı cam malzemesi
-            // 0.879 verir). Yansıma kesin Fresnel'e geçmeden önce pürüzsüz sıyırma 0.986'ydı. En büyük
-            // tek örnek 1.4–2.7; düzeltmeden önce sınırsızdı.
-            if (o.x < 0.5f) EXPECT_NEAR(sum / n, 1.0, 0.03) << "pürüzlülük " << roughness;
+            // Kulla–Conty 2017 eklemeli çoklu saçılma + kesin (G/G1) kabul-red örneklemesi:
+            // pürüzlü cam artık sıyırma açısında da (x = 0.93) enerji kaybetmez (eski 0.885 → ~0.99+).
+            // Her tekil BSDF sekmesinin ağırlığı tam 1.000'dir; 64 sekmeye dek iç TIR yollarında
+            // NEE'nin çoklu sekmelerde birikmesi tek örneği ~4.2'ye çıkarabilir (eski 2^64 yerine sınırlı).
+            EXPECT_NEAR(sum / n, 1.0, 0.03) << "pürüzlülük " << roughness << ", x = " << o.x;
             if (roughness == 0.0f) EXPECT_NEAR(sum / n, 1.0, 0.005) << "pürüzsüz cam, x = " << o.x; // F + (1 − F) = 1
             EXPECT_LT(sum / n, 1.02) << "pürüzlülük " << roughness << ", x = " << o.x; // enerji kazancı yok
-            EXPECT_LT(hi, 4.0f) << "pürüzlülük " << roughness << ", x = " << o.x;
+            EXPECT_LT(hi, 6.0f) << "pürüzlülük " << roughness << ", x = " << o.x;
         }
     }
 }

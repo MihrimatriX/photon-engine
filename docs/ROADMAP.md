@@ -74,13 +74,13 @@ Bitiş ölçütü, her madde için bir referans karşılaştırması ya da fır�
 | F5.2, F5.12 | BSDF arayüzünün sadeleşmesi, albedoya göre lob seçimi | O |
 | F6.3 | Su geçirmez üçgen kesişimi (ince kenarlarda ışık sızıntısı) | K |
 
-### Görev listesinde olmayan üç büyük özellik
+### 2. Aşamaya eklenen üç büyük özellik (onaylandı)
 
-V-Ray, Arnold ve RenderMan'de standart olan üç özellik görev listesinde hiç yok; üçü de B eforundadır.
+V-Ray, Arnold ve RenderMan'de standart olan üç büyük özellik de 2. aşamaya dahil edilmiştir:
 
-- Yer değiştirme haritası (displacement): ürün görselleştirmede kumaş, deri ve döküm yüzeyler için önemli.
+- Yer değiştirme haritası (displacement): ürün görselleştirmede kumaş, deri ve döküm yüzeyler için.
 - Saç ve kürk (eğri geometrisi ve saç BSDF'i).
-- Tam spektral render; bugün yalnız dispersiyonlu camda yol başına tek dalga boyu var.
+- Tam spektral render (hero wavelength örneklemesi ile 4 kanallı tam spektral taşıma).
 
 ## 3. Kanıt
 
@@ -151,15 +151,13 @@ Bu aşamadaki işlerin hangisinin gerektiği ticari modele bağlıdır; karar ve
 
 Bugün geçerli tek kural: GPL bağımlılık yok, LGPL yalnız dinamik bağlanır; her bağımlılık [`THIRD_PARTY.md`](THIRD_PARTY.md)'ye yazılır.
 
-## Karar bekleyenler
+## Alınan kararlar (2026-12-14)
 
-Üç karar sırayı değiştirir.
-
-| Karar | Seçenekler | Neyi değiştirir |
+| Karar | Seçim | Etki |
 | --- | --- | --- |
-| GPU donanımı | Yeni ekran kartı geldi / gelmedi | Geldiyse 1. aşamadan, gelmediyse 2. aşamadan başlanır |
-| Listede olmayan üç özellik | Displacement, saç, spektral: hangisi alınacak | 2. aşamanın boyunu; ürün görselleştirme için displacement öne çıkar |
-| Ticari hedef | Ücretli ürün / açık kaynak / yalnız öğrenme | 7. aşamanın kapsamını |
+| GPU donanımı | Fiziksel ekran kartı isteyen ölçümler/OptiX hariç 1–6. aşamaların tamamı | 2. aşamadan başlayıp fiziksel GPU gerektirmeyen tüm 1–6. aşama işleri tamamlanır (Vulkan shader'ları yazılım Vulkan ile doğrulanır) |
+| Üç büyük özellik | Üçü de alındı (displacement, saç/kürk, tam spektral) | 2. aşamaya eklendi |
+| Ticari hedef | Şimdilik kararsız | 7. aşama bekletilir; GPL yok / LGPL dinamik kuralı sürer |
 
 ## Kaynaklar
 

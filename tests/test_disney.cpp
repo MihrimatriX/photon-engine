@@ -312,3 +312,67 @@ TEST(DisneyMaterial, MaterialsShareLoadedTextureFiles) {
     EXPECT_EQ(a.albedoImage()->width(), 2);
     fs::remove_all(dir, ec);
 }
+
+// F5.3: Dik eğimli normal haritası sıyırma açısında siyah leke yapmamalı; shadingNormal()
+// ve sampleFull().shadingNormal aynı bükülmüş normali vermeli, fırın albedosu korunmalı.
+TEST(DisneyMaterial, NormalMapGrazingEnsureValidReflection) {
+    auto nmap = std::make_shared<Image>(2, 2);
+    // Güçlü +X eğimli normal haritası: tangent space (0.85, 0, 0.527) → RGB (0.925, 0.5, 0.763)
+    const Vec3f nTs = Vec3f(0.85f, 0.0f, 0.527f).normalized();
+    const Color3f enc(nTs.x * 0.5f + 0.5f, nTs.y * 0.5f + 0.5f, nTs.z * 0.5f + 0.5f);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 2; ++x) nmap->setPixel(x, y, enc);
+
+    DisneyMaterial mat(Color3f(1.0f), 0.0f, 0.25f, 0.5f);
+    mat.setNormalImage(nmap);
+
+    SurfaceInteraction si = zUp();
+    // -X tarafından sıyırma açısıyla bakış: normal haritası +X'e eğik olduğundan ham normal wo'dan uzağa bakar!
+    for (float cosO : {0.08f, 0.25f, 0.6f, 0.95f}) {
+        const Vec3f wo(-std::sqrt(1.0f - cosO * cosO), 0.0f, cosO);
+        const Vec3f ns = mat.shadingNormal(wo, si);
+        EXPECT_GT(ns.dot(wo), 0.0f) << "cosO=" << cosO;
+        const Vec3f refl = ns * (2.0f * ns.dot(wo)) - wo;
+        EXPECT_GT(si.ng.dot(refl), 0.0f) << "cosO=" << cosO;
+
+        IndependentSampler rng(42);
+        double alb = 0.0;
+        int ok = 0;
+        constexpr int kN = 12000;
+        for (int i = 0; i < kN; ++i) {
+            BSDFSample bs;
+            if (!mat.sampleFull(wo, si, rng.get1D(), rng.get2D(), bs) || bs.pdf <= 0.0f) continue;
+            EXPECT_NEAR((bs.shadingNormal - ns).length(), 0.0f, 1e-5f);
+            alb += bs.f.g * std::abs(bs.wi.dot(bs.shadingNormal)) / bs.pdf;
+            ++ok;
+        }
+        EXPECT_GT(ok, kN * 9 / 10) << "cosO=" << cosO;
+        EXPECT_GT(alb / kN, 0.85) << "cosO=" << cosO;
+        EXPECT_LE(alb / kN, 1.04) << "cosO=" << cosO;
+    }
+}
+
+// F7.7: Aynalanmış UV'lerde tangentSign = -1 bitanjant yönünü ters çevirmeli.
+TEST(DisneyMaterial, MirroredTangentSignFlipsBitangent) {
+    auto nmap = std::make_shared<Image>(2, 2);
+    const Vec3f nTs = Vec3f(0.0f, 0.6f, 0.8f).normalized();
+    const Color3f enc(nTs.x * 0.5f + 0.5f, nTs.y * 0.5f + 0.5f, nTs.z * 0.5f + 0.5f);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 2; ++x) nmap->setPixel(x, y, enc);
+
+    DisneyMaterial mat(Color3f(0.8f), 0.0f, 0.5f, 0.5f);
+    mat.setNormalImage(nmap);
+
+    SurfaceInteraction siPos = zUp();
+    siPos.tangentSign = 1.0f;
+    SurfaceInteraction siNeg = zUp();
+    siNeg.tangentSign = -1.0f;
+
+    const Vec3f wo(0, 0, 1);
+    const Vec3f nPos = mat.shadingNormal(wo, siPos);
+    const Vec3f nNeg = mat.shadingNormal(wo, siNeg);
+    EXPECT_GT(nPos.y, 0.4f);
+    EXPECT_LT(nNeg.y, -0.4f);
+    EXPECT_NEAR(nPos.y, -nNeg.y, 1e-4f);
+}
+
