@@ -6,12 +6,14 @@
 #include "samplers/sobol_sampler.h"
 #include "integrators/path_tracer.h"
 #include "integrators/path_guiding.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
 #include "geometry/triangle.h"
 #include "materials/disney.h"
 #include "materials/dielectric.h"
+#include "materials/hair_bsdf.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
 #include <algorithm>
@@ -55,6 +57,12 @@ Color3f primaryAlbedo(const SurfaceInteraction& si) {
         return glass->tint();
     if (const auto* mirror = dynamic_cast<const Mirror*>(si.material))
         return mirror->reflectance();
+    if (const auto* hair = dynamic_cast<const HairMaterial*>(si.material)) {
+        const Color3f& s = hair->sigmaA();
+        return Color3f(std::exp(-std::sqrt(std::max(0.0f, s.r))),
+                       std::exp(-std::sqrt(std::max(0.0f, s.g))),
+                       std::exp(-std::sqrt(std::max(0.0f, s.b))));
+    }
     return Color3f(0.5f);
 }
 
@@ -108,6 +116,8 @@ CryptoLookup buildCryptoLookup(const Scene& scene, RenderPassFilms& passes) {
             registerMat(sph->material());
         } else if (const auto* tri = dynamic_cast<const Triangle*>(shape.get())) {
             registerMat(tri->material());
+        } else if (const auto* hair = dynamic_cast<const HairCurves*>(shape.get())) {
+            registerMat(hair->material());
         }
     }
 
@@ -455,6 +465,7 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
     PathTracer integrator(settings.maxBounces, 3, settings.aoStrength, settings.shadowQuality);
     integrator.setClampIndirect(settings.clampIndirect);
     integrator.setEnableMnee(settings.enableMnee);
+    integrator.setSpectralMode(settings.spectralMode);
     const PixelFilterSampler filter(settings.filter);
     std::unique_ptr<ThreadPool> ownedPool;
     ThreadPool* pool = makePoolOverride(settings, ownedPool);

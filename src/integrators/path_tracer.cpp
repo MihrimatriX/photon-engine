@@ -6,6 +6,9 @@
 #include "integrators/mnee.h"
 #include "integrators/path_guiding.h"
 #include "materials/material.h"
+#include "materials/dielectric.h"
+#include "materials/disney.h"
+#include "materials/fresnel.h"
 #include "materials/lambertian.h"
 #include "lights/light.h"
 #include "lights/area_light.h"
@@ -342,6 +345,7 @@ bool PathTracer::randomWalkSubsurface(const Scene& scene, const SurfaceInteracti
 /// throughput λ'nın RGB ağırlığıyla çarpılır ve yolun geri kalanı bu λ ile izlenir.
 Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
                        LightPasses* passes) const {
+    if (m_spectralMode) return LiSpectral(ray, scene, sampler, primary, passes);
     Color3f L = Color3f::black();
     Color3f throughput = Color3f::white();
     Ray currentRay = ray;
@@ -1146,6 +1150,431 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
     }
 
     return L;
+}
+
+namespace {
+
+/// Malzemenin 4 örneklenmiş dalga boyundaki spektral BSDF değerlendirmesi.
+/// İnce film kaplamalı Disney malzemelerinde her λ_k için gerçek Airy girişimi hesaplanır;
+/// diğer malzemelerde Jakob & Hanika 2019 spektral yükseltmesi kullanılır.
+SampledSpectrum evalSpectralMaterial(const Material* mat, const Vec3f& wo, const Vec3f& wi,
+                                     const SurfaceInteraction& si, const SampledWavelengths& swl,
+                                     float& pdfOut, const Color3f* precomputedRgb = nullptr) {
+    const Color3f fRgb = precomputedRgb ? *precomputedRgb : mat->evalPdf(wo, wi, si, pdfOut);
+    if (fRgb.isBlack() || !fRgb.isFinite()) return SampledSpectrum(0.0f);
+
+    // İnce film girişimli Disney malzemesi: speküler Fresnel'i 4 dalga boyunda kesin Airy ile değerlendir.
+    if (const auto* d = dynamic_cast<const DisneyMaterial*>(mat); d && d->thinFilmThickness() > 0.0f) {
+        const auto sp = d->resolve(si, &wo);
+        const Vec3f hVec = wo + wi;
+        if (hVec.lengthSquared() > 1e-10f && sp.thinFilmThickness > 0.0f) {
+            const float cosD = std::clamp(std::abs(wo.dot(hVec.normalized())), 0.0f, 1.0f);
+            const float f0d = std::clamp(((sp.ior - 1.0f) / (sp.ior + 1.0f)) * ((sp.ior - 1.0f) / (sp.ior + 1.0f)) *
+                                             std::max(1.0f, 2.0f * sp.specular),
+                                         0.0f, 1.0f);
+            const float sd = std::sqrt(std::clamp(f0d, 0.0f, 0.99f));
+            const cfloat nDiel((1.0f + sd) / (1.0f - sd), 0.0f);
+            const cfloat diel3[3] = {nDiel, nDiel, nDiel};
+            const float wDiel = std::clamp(2.0f * sp.specular, 0.0f, 1.0f);
+            Color3f fRgbRef = thinFilmRGB(cosD, sp.thinFilmIor, diel3, sp.thinFilmThickness) * wDiel;
+            if (sp.metallic > 0.0f) {
+                cfloat met3[3];
+                for (int c = 0; c < 3; ++c) met3[c] = gulbrandsenIor(sp.baseColor[c], sp.edgeTint[c]);
+                fRgbRef = lerp(fRgbRef, thinFilmRGB(cosD, sp.thinFilmIor, met3, sp.thinFilmThickness), sp.metallic);
+            }
+            const SampledSpectrum baseSpec = rgbToAlbedoSpectrum(sp.baseColor, swl);
+            const SampledSpectrum edgeSpec = rgbToAlbedoSpectrum(sp.edgeTint, swl);
+            const SampledSpectrum fRefSpec = rgbToIlluminantSpectrum(fRgbRef, swl);
+            const SampledSpectrum fTotalSpec = rgbToIlluminantSpectrum(fRgb, swl);
+            // RGB Airy yerine 4 dalga boyundaki gerçek Airy oranıyla modüle et (tam metal/yalıtkan)
+            SampledSpectrum out;
+            for (int k = 0; k < SampledWavelengths::kN; ++k) {
+                const float rDiel =
+                    thinFilmReflectance(cosD, 1.0f, sp.thinFilmIor, nDiel, sp.thinFilmThickness, swl.lambda[k]) * wDiel;
+                float rSpec = rDiel;
+                if (sp.metallic > 0.0f) {
+                    const cfloat nMet = gulbrandsenIor(baseSpec.v[k], edgeSpec.v[k]);
+                    const float rMet =
+                        thinFilmReflectance(cosD, 1.0f, sp.thinFilmIor, nMet, sp.thinFilmThickness, swl.lambda[k]);
+                    rSpec = rDiel + (rMet - rDiel) * sp.metallic;
+                }
+                const float ratio = fRefSpec.v[k] > 1e-4f ? std::clamp(rSpec / fRefSpec.v[k], 0.0f, 8.0f) : 1.0f;
+                // Yalnız speküler ağırlıklı malzemelerde (metal veya düşük difüz) doğrudan modüle et
+                const float specBlend = std::clamp(sp.metallic + (1.0f - sp.metallic) * 0.5f, 0.0f, 1.0f);
+                out.v[k] = fTotalSpec.v[k] * (1.0f - specBlend + specBlend * ratio);
+            }
+            return out;
+        }
+    }
+
+    return rgbToIlluminantSpectrum(fRgb, swl);
+}
+
+} // namespace
+
+Color3f PathTracer::LiSpectral(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
+                               LightPasses* passes) const {
+    SampledWavelengths swl = sampleHeroWavelengths(sampler.get1D());
+    SampledSpectrum L(0.0f);
+    SampledSpectrum throughput(1.0f);
+
+    Ray currentRay = ray;
+    if (currentRay.visibilityMask == VisAll) currentRay.visibilityMask = VisCamera;
+    bool specularBounce = true;
+    float lastBsdfPdf = 0.0f;
+    Vec3f lastNormal(0.0f, 1.0f, 0.0f);
+    Vec3f lastPoint = ray.origin;
+    uint64_t prevReceiverUid = 0;
+    MediumStack media;
+    int mediumEvents = 0;
+    float rrEtaScale = 1.0f;
+    bool firstSegment = true;
+    int diffuseBounces = 0;
+    bool mneeFromNonSpecular = false;
+    int mneeCausticChain = 0;
+
+    const auto& lights = scene.lights();
+    const int explicitLights = static_cast<int>(lights.size());
+    const EnvironmentLight* env = scene.environment();
+    const int lightCount = explicitLights + (env ? 1 : 0);
+    const int shadowSamples = m_shadowQuality;
+    const LightSampler& lightSampler = scene.lightSampler();
+    LightSampler::Context picker;
+    bool cameraRay = true;
+    const Background& bg = scene.background();
+    const bool hasVolumes = scene.hasVolumes();
+    const bool hasLightLinks = scene.hasLightLinks();
+
+    auto terminateSecondaries = [&]() {
+        if (!swl.secondaryTerminated) {
+            swl.terminateSecondary();
+            throughput.v[0] *= static_cast<float>(SampledWavelengths::kN);
+            for (int k = 1; k < SampledWavelengths::kN; ++k) throughput.v[k] = 0.0f;
+        }
+    };
+
+    auto clampSpec = [&](const SampledSpectrum& c, bool indirect) -> SampledSpectrum {
+        if (!indirect || !(m_clampIndirect > 0.0f)) return c;
+        const float mx = c.maxComponent();
+        return mx > m_clampIndirect ? c * (m_clampIndirect / mx) : c;
+    };
+
+    for (int depth = 0; depth <= m_maxDepth; ++depth) {
+        const Vec3f segmentStart = currentRay.origin;
+        SurfaceInteraction isect;
+        bool hit = scene.intersect(currentRay, isect);
+        int invisibleHops = 0;
+        while (hit && ((cameraRay && scene.cameraInvisible(isect)) || passesCutout(isect, sampler)) &&
+               ++invisibleHops <= 32) {
+            currentRay = Ray(spawnOrigin(isect, currentRay.direction), currentRay.direction);
+            currentRay.time = ray.time;
+            currentRay.visibilityMask = cameraRay ? static_cast<uint8_t>(VisCamera) : currentRay.visibilityMask;
+            hit = scene.intersect(currentRay, isect);
+        }
+        if (firstSegment && primary) {
+            primary->hit = hit;
+            if (hit) primary->isect = isect;
+        }
+        firstSegment = false;
+
+        // Homojen ortam (cam içi Beer–Lambert soğurma / saçılma)
+        if (const Medium* med = media.current()) {
+            const float dirLen = currentRay.direction.length();
+            const float segment = hit ? (isect.point - segmentStart).length() : INFINITY_F;
+            if (med->scatters()) {
+                // Ortalama σ_t ile serbest uçuş + spektral geçirgenlik ağırlığı
+                const float stMean = std::max(1e-6f, (med->sigmaT().r + med->sigmaT().g + med->sigmaT().b) / 3.0f);
+                const float tSample = -std::log(std::max(1e-7f, 1.0f - sampler.get1D())) / stMean;
+                if (tSample < segment) {
+                    if (++mediumEvents > kMaxMediumEvents) break;
+                    const SampledSpectrum stSpec = rgbToIlluminantSpectrum(med->sigmaT(), swl);
+                    const SampledSpectrum ssSpec = rgbToIlluminantSpectrum(med->sigmaS, swl);
+                    const SampledSpectrum trSpec = stSpec.expNeg(tSample);
+                    const float pdfT = stMean * std::exp(-stMean * tSample);
+                    throughput *= (ssSpec * trSpec) / std::max(pdfT, 1e-8f);
+                    if (!throughput.isFinite() || throughput.isBlack()) break;
+                    const Vec3f d = currentRay.direction / dirLen;
+                    const Vec3f p = segmentStart + d * tSample;
+                    const Vec3f wiMed = sampleHenyeyGreenstein(d, med->g, sampler.get2D());
+                    const float phasePdf = henyeyGreenstein(d.dot(wiMed), med->g);
+                    currentRay = Ray(p, wiMed);
+                    currentRay.time = ray.time;
+                    currentRay.visibilityMask = VisDiffuse;
+                    cameraRay = false;
+                    lastBsdfPdf = phasePdf;
+                    lastNormal = Vec3f(0.0f);
+                    lastPoint = p;
+                    specularBounce = true;
+                    ++diffuseBounces;
+                    continue;
+                } else if (hit) {
+                    const SampledSpectrum stSpec = rgbToIlluminantSpectrum(med->sigmaT(), swl);
+                    const float survPdf = std::exp(-stMean * segment);
+                    throughput *= stSpec.expNeg(segment) / std::max(survPdf, 1e-8f);
+                } else {
+                    break;
+                }
+            } else if (hit) {
+                throughput *= rgbToAlbedoSpectrum(expNeg(med->sigmaA, segment), swl);
+            } else if (!med->sigmaA.isBlack()) {
+                break;
+            }
+            if (throughput.isBlack() || !throughput.isFinite()) break;
+        }
+
+        if (!hit) {
+            if (cameraRay && bg.mode != Background::Mode::Environment) {
+                if (bg.mode == Background::Mode::Color) L += throughput * rgbToIlluminantSpectrum(bg.color, swl);
+                break;
+            }
+            if (env) {
+                const bool envLinked = !hasLightLinks || prevReceiverUid == 0 || scene.isLightLinked(-1, prevReceiverUid);
+                if (cameraRay || envLinked) {
+                    const Color3f envRgb = env->eval(currentRay.direction);
+                    if (!envRgb.isBlack()) {
+                        float w = 1.0f;
+                        if (!cameraRay && !specularBounce && lightCount > 0) {
+                            const float lightPdf =
+                                picker.pmf(explicitLights) * env->pdfLi(currentRay.direction, lastNormal);
+                            w = powerHeuristic(1, lastBsdfPdf, shadowSamples, lightPdf);
+                        }
+                        L += clampSpec(throughput * rgbToIlluminantSpectrum(envRgb, swl) * w, diffuseBounces >= 2);
+                    }
+                }
+            }
+            break;
+        }
+
+        if (!isect.material) break;
+
+        // Yüzey yayımı (MIS ile)
+        const Color3f emitted = isect.material->emitted(isect);
+        if (!emitted.isBlack()) {
+            const int hitLightIdx = scene.emitterIndex(isect);
+            const bool linked =
+                cameraRay || !hasLightLinks || prevReceiverUid == 0 || hitLightIdx < 0 ||
+                scene.isLightLinked(hitLightIdx, prevReceiverUid);
+            const bool skipMneeDup = m_enableMnee && !cameraRay && mneeFromNonSpecular && mneeCausticChain > 0 &&
+                                     hitLightIdx >= 0 && !lights[static_cast<size_t>(hitLightIdx)]->isDelta();
+            if (linked && !skipMneeDup) {
+                float w = 1.0f;
+                if (!cameraRay && !specularBounce && hitLightIdx >= 0) {
+                    const float lightPdf =
+                        picker.pmf(hitLightIdx) * lights[static_cast<size_t>(hitLightIdx)]->pdfLiHit(lastPoint, isect);
+                    if (lightPdf > 0.0f && lastBsdfPdf > 0.0f) {
+                        w = powerHeuristic(1, lastBsdfPdf, shadowSamples, lightPdf);
+                    }
+                }
+                L += clampSpec(throughput * rgbToIlluminantSpectrum(emitted, swl) * w, diffuseBounces >= 2);
+            }
+        }
+
+        if (depth == m_maxDepth) break;
+
+        const Vec3f wo = (-currentRay.direction).normalized();
+
+        // İnce duvarlı ince film (sabun köpüğü / girişim zarı): 4 dalga boyunda kesin Airy R(λ_k) / T(λ_k) = 1 - R(λ_k).
+        if (const auto* diel = dynamic_cast<const Dielectric*>(isect.material);
+            diel && diel->thinWalled() && diel->thinFilmThickness() > 0.0f) {
+            const float absCos = std::clamp(std::abs(wo.dot(isect.normal)), 0.0f, 1.0f);
+            SampledSpectrum R;
+            for (int k = 0; k < SampledWavelengths::kN; ++k) {
+                R.v[k] = thinFilmReflectance(absCos, 1.0f, diel->ior(), cfloat(1.0f, 0.0f),
+                                             diel->thinFilmThickness(), swl.lambda[k]);
+            }
+            const float pRefl = std::clamp(R.average(), 0.05f, 0.95f);
+            const SampledSpectrum tintSpec = rgbToAlbedoSpectrum(diel->tint(), swl);
+            Vec3f wi;
+            if (sampler.get1D() < pRefl) {
+                wi = (isect.normal * (2.0f * wo.dot(isect.normal)) - wo).normalized();
+                throughput *= (R / pRefl) * tintSpec;
+            } else {
+                wi = -wo;
+                SampledSpectrum T(1.0f - R.v[0], 1.0f - R.v[1], 1.0f - R.v[2], 1.0f - R.v[3]);
+                throughput *= (T / (1.0f - pRefl)) * tintSpec;
+            }
+            if (!throughput.isFinite() || throughput.isBlack()) break;
+            cameraRay = false;
+            specularBounce = true;
+            lastBsdfPdf = 0.0f;
+            lastPoint = isect.point;
+            lastNormal = isect.normal;
+            currentRay = spawnRay(isect, wi);
+            currentRay.time = ray.time;
+            currentRay.visibilityMask = VisTransmission;
+            continue;
+        }
+
+        // Dispersif cam: hero dalga boyu λ_0 ile Cauchy n(λ_0) kırılması, ikinciller yansız sonlandırılır.
+        const bool hitDispersive = isect.material->isDispersive();
+        if (hitDispersive) {
+            terminateSecondaries();
+            isect.wavelength = swl.hero();
+        }
+
+        // Doğrudan ışık örneklemesi (NEE + isteğe bağlı MNEE)
+        const bool isDelta = isect.material->isDelta();
+        const uint64_t receiverUid = hasLightLinks ? scene.nodeUidOf(isect) : 0;
+        const Vec3f shadingN = isect.material->shadingNormal(wo, isect);
+        if (!isDelta && lightCount > 0) {
+            picker = lightSampler.prepare(isect.point, Vec3f(0.0f));
+            for (int s = 0; s < shadowSamples; ++s) {
+                float lightPmf = 0.0f;
+                const int li = picker.sample(sampler.get1D(), lightPmf);
+                const float uVol = hasVolumes ? sampler.get1D() : 0.0f;
+                if (li < 0 || !(lightPmf > 0.0f)) {
+                    sampler.get2D();
+                    continue;
+                }
+                const bool fromEnv = li >= explicitLights;
+                const LightSample ls = fromEnv ? env->sampleLi(isect, sampler.get2D())
+                                               : lights[static_cast<size_t>(li)]->sampleLi(isect, sampler.get2D());
+                if (!ls.isValid()) continue;
+                if (hasLightLinks && receiverUid != 0 && !scene.isLightLinked(fromEnv ? -1 : li, receiverUid)) continue;
+
+                Ray shadowRay;
+                if (!makeShadowRay(isect, ls, !fromEnv && !lights[static_cast<size_t>(li)]->isDelta(), ray.time,
+                                   shadowRay)) {
+                    continue;
+                }
+                const Color3f visRgb =
+                    shadowTransmittance(scene, shadowRay, fromEnv ? -1 : li,
+                                        VolumeSet::seedFrom(uVol, shadowRay.origin));
+                if (visRgb.isBlack()) {
+                    if (m_enableMnee && !fromEnv) {
+                        const MneeResult mr =
+                            evaluateMnee(scene, isect, wo, shadingN, *lights[static_cast<size_t>(li)], ls, li, ray.time);
+                        if (mr.valid) {
+                            const SampledSpectrum cMnee =
+                                throughput *
+                                rgbToIlluminantSpectrum(mr.contribution / (lightPmf * static_cast<float>(shadowSamples)),
+                                                        swl);
+                            L += clampSpec(cMnee, diffuseBounces >= 1);
+                        }
+                    }
+                    continue;
+                }
+
+                float bsdfPdf = 0.0f;
+                const SampledSpectrum fSpec = evalSpectralMaterial(isect.material, wo, ls.wi, isect, swl, bsdfPdf);
+                if (fSpec.isBlack()) continue;
+
+                const float cosTheta = std::abs(ls.wi.dot(shadingN));
+                if (!(cosTheta > 0.0f)) continue;
+                const float lightPdf = lightPmf * ls.pdf;
+                const bool deltaLight = !fromEnv && lights[static_cast<size_t>(li)]->isDelta();
+                const float w = deltaLight ? 1.0f : powerHeuristic(shadowSamples, lightPdf, 1, bsdfPdf);
+
+                const SampledSpectrum liSpec = rgbToIlluminantSpectrum(ls.Li, swl);
+                const SampledSpectrum visSpec = rgbToAlbedoSpectrum(visRgb, swl);
+                const SampledSpectrum contrib =
+                    throughput * fSpec * liSpec * visSpec * (cosTheta * w / (lightPdf * static_cast<float>(shadowSamples)));
+                L += clampSpec(contrib, diffuseBounces >= 1);
+            }
+        }
+
+        // BSDF örnekleme
+        BSDFSample bs;
+        if (!isect.material->sampleFull(wo, isect, sampler.get1D(), sampler.get2D(), bs)) break;
+        const Vec3f wi = bs.wi;
+
+        if (bs.subsurface) {
+            SubsurfaceCoeffs coeffs;
+            if (!isect.material->subsurfaceCoeffs(isect, coeffs)) break;
+            Color3f walkT = bs.weight;
+            SurfaceInteraction exitSi;
+            if (!randomWalkSubsurface(scene, isect, wi, coeffs, sampler, walkT, exitSi, ray.time)) break;
+            throughput *= rgbToIlluminantSpectrum(walkT, swl);
+            if (!throughput.isFinite() || throughput.isBlack()) break;
+            isect = exitSi;
+            isect.normal = -exitSi.normal;
+            isect.ng = -exitSi.ng;
+            const Frame ef(isect.normal);
+            const Vec3f nextDir = ef.toWorld(cosineSampleHemisphere(sampler.get2D())).normalized();
+            cameraRay = false;
+            specularBounce = false;
+            lastBsdfPdf = cosineHemispherePdf(std::max(0.0f, nextDir.dot(isect.normal)));
+            lastPoint = isect.point;
+            lastNormal = isect.normal;
+            ++diffuseBounces;
+            currentRay = spawnRay(isect, nextDir);
+            currentRay.time = ray.time;
+            currentRay.visibilityMask = VisDiffuse;
+            continue;
+        }
+
+        if (bs.delta) {
+            if (!(bs.pdf > 0.0f)) break;
+            const Vec3f effN = bs.shadingNormal.lengthSquared() > 0.0f ? bs.shadingNormal : shadingN;
+            const float cosTheta = std::abs(wi.dot(effN));
+            if (!(cosTheta > 0.0f)) break;
+            const Color3f wRgb = bs.f * (cosTheta / bs.pdf);
+            throughput *= rgbToIlluminantSpectrum(wRgb, swl);
+            specularBounce = true;
+            lastBsdfPdf = 0.0f;
+        } else {
+            if (!(bs.pdf > 0.0f)) break;
+            const Vec3f effN = bs.shadingNormal.lengthSquared() > 0.0f ? bs.shadingNormal : shadingN;
+            const float cosTheta = std::abs(wi.dot(effN));
+            if (!(cosTheta > 0.0f)) break;
+            float dummyPdf = bs.pdf;
+            const SampledSpectrum fSpec = evalSpectralMaterial(isect.material, wo, wi, isect, swl, dummyPdf, &bs.f);
+            throughput *= fSpec * (cosTheta / bs.pdf);
+            specularBounce = false;
+            lastBsdfPdf = bs.pdf;
+        }
+
+        if (!throughput.isFinite() || throughput.isBlack()) break;
+
+        if (bs.eta > 0.0f) rrEtaScale *= bs.eta * bs.eta;
+        const bool isCausticCrossing = isMneeCausticCaster(isect.material) && (bs.flags & BsdfTransmission) != 0;
+        if (isCausticCrossing) {
+            if (mneeFromNonSpecular) ++mneeCausticChain;
+        } else if (!bs.delta) {
+            mneeFromNonSpecular = true;
+            mneeCausticChain = 0;
+        } else {
+            mneeFromNonSpecular = false;
+            mneeCausticChain = 0;
+        }
+
+        if (!bs.delta && (bs.flags & (BsdfDiffuse | BsdfSubsurface))) ++diffuseBounces;
+        cameraRay = false;
+        lastNormal = isect.normal;
+        lastPoint = isect.point;
+        prevReceiverUid = receiverUid;
+
+        if (isect.material->isVolumeBoundary() && isect.ng.lengthSquared() > 0.0f) {
+            const float a = wo.dot(isect.ng);
+            const float b = wi.dot(isect.ng);
+            if (a * b < 0.0f) {
+                if (a > 0.0f) media.enter(isect.material);
+                else media.leave(isect.material);
+            }
+        }
+
+        uint8_t nextMask = VisDiffuse;
+        if (bs.flags & BsdfTransmission) nextMask = VisTransmission;
+        else if (bs.delta || (bs.flags & (BsdfGlossy | BsdfSpecular))) nextMask = VisGlossy;
+
+        currentRay = spawnRay(isect, wi);
+        currentRay.time = ray.time;
+        currentRay.visibilityMask = nextMask;
+
+        if (depth >= m_russianRouletteDepth && !media.current()) {
+            const float pSurv = std::min(throughput.maxComponent() * rrEtaScale, 0.95f);
+            if (!(pSurv > 0.0f)) break;
+            if (sampler.get1D() >= pSurv) break;
+            throughput *= (1.0f / pSurv);
+        }
+    }
+
+    Color3f rgb = spectrumToRGB(L, swl);
+    if (!rgb.isFinite()) rgb = Color3f::black();
+    if (passes) {
+        passes->c[static_cast<int>(LightPass::DiffuseDirect)] += rgb;
+    }
+    return rgb;
 }
 
 } // namespace photon

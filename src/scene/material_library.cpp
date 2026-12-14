@@ -2,6 +2,7 @@
 #include "scene/material_library.h"
 #include "scene/material_template.h"
 #include "materials/dielectric.h"
+#include "materials/hair_bsdf.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
 #include "core/platform/path.h"
@@ -83,6 +84,7 @@ bool MaterialLibrary::loadFile(const std::string& path) {
     p.metalnessMap = mapPath("metalness");
     p.opacityMap = mapPath("opacity");
     p.emissionMap = mapPath("emission");
+    p.displacementMap = mapPath("displacement");
     p.boxMapping = j.value("mapping", std::string("uv")) == "box";
     p.texScale = j.value("texScale", 1.0f);
     presetAdvancedFromJson(j, p);
@@ -162,6 +164,7 @@ std::shared_ptr<Material> MaterialLibrary::createMaterial(const MaterialPreset& 
         m->setEmissionMap(p.emissionMap);
         if (m->emission().isBlack()) m->setEmission(Color3f(1.0f));
     }
+    if (!p.displacementMap.empty()) m->setDisplacementMap(p.displacementMap);
     m->setTextureMapping(p.boxMapping ? DisneyMaterial::TextureMapping::Box : DisneyMaterial::TextureMapping::UV);
     m->setTextureScale(p.texScale);
     applyAdvanced(p, *m);
@@ -193,6 +196,10 @@ void MaterialLibrary::applyAdvanced(const MaterialPreset& p, Material& mat) {
         d->setEdgeTint(p.edgeTint);
         d->setThinFilm(p.thinFilmThickness, p.thinFilmIor);
         d->setFlakes(p.flakeDensity, p.flakeSize, p.flakeRoughness, p.flakeColor);
+        d->setDisplacementScale(p.displacementScale);
+        d->setDisplacementMidlevel(p.displacementMidlevel);
+        d->setDisplacementSubdivLevel(p.displacementSubdivLevel);
+        d->setDisplacementVector(p.displacementVector);
     }
 }
 
@@ -234,6 +241,12 @@ void presetAdvancedToJson(const MaterialPreset& p, json& j) {
     if (p.flakeDensity > 0.0f)
         j["flakes"] = {{"density", p.flakeDensity}, {"size", p.flakeSize}, {"roughness", p.flakeRoughness},
                        {"color", colJson(p.flakeColor)}};
+    if (std::abs(p.displacementScale) > 1e-8f || !p.displacementMap.empty()) {
+        j["displacement"] = {{"scale", p.displacementScale},
+                             {"midlevel", p.displacementMidlevel},
+                             {"subdivLevel", p.displacementSubdivLevel},
+                             {"vector", p.displacementVector}};
+    }
 }
 
 void presetAdvancedFromJson(const json& j, MaterialPreset& p) {
@@ -277,6 +290,12 @@ void presetAdvancedFromJson(const json& j, MaterialPreset& p) {
         p.flakeRoughness = f->value("roughness", p.flakeRoughness);
         p.flakeColor = readColor(*f, "color", p.flakeColor);
     }
+    if (auto dp = j.find("displacement"); dp != j.end() && dp->is_object()) {
+        p.displacementScale = dp->value("scale", p.displacementScale);
+        p.displacementMidlevel = dp->value("midlevel", p.displacementMidlevel);
+        p.displacementSubdivLevel = dp->value("subdivLevel", p.displacementSubdivLevel);
+        p.displacementVector = dp->value("vector", p.displacementVector);
+    }
 }
 
 bool presetMatchesSearch(const MaterialPreset& p, const std::string& query) {
@@ -308,7 +327,7 @@ std::string presetSignature(const MaterialPreset& p) {
     j["c"] = colJson(p.baseColor);
     j["v"] = {p.metallic, p.roughness, p.specular, p.clearCoat, p.clearCoatRoughness, p.anisotropy,
               p.sheen, p.diffuseTransmission, p.emissive, p.ior, p.texScale};
-    j["m"] = {p.albedoMap, p.normalMap, p.roughnessMap, p.opacityMap, p.metalnessMap, p.emissionMap};
+    j["m"] = {p.albedoMap, p.normalMap, p.roughnessMap, p.opacityMap, p.metalnessMap, p.emissionMap, p.displacementMap};
     j["b"] = p.boxMapping;
     presetAdvancedToJson(p, j);
     return j.dump();
@@ -355,12 +374,17 @@ MaterialPreset MaterialLibrary::presetFromMaterial(const Material& mat, const st
         p.flakeSize = d->flakeSize();
         p.flakeRoughness = d->flakeRoughness();
         p.flakeColor = d->flakeColor();
+        p.displacementScale = d->displacementScale();
+        p.displacementMidlevel = d->displacementMidlevel();
+        p.displacementSubdivLevel = d->displacementSubdivLevel();
+        p.displacementVector = d->displacementVector();
         p.albedoMap = d->albedoMap();
         p.normalMap = d->normalMap();
         p.roughnessMap = d->roughnessMap();
         p.metalnessMap = d->metalnessMap();
         p.opacityMap = d->opacityMap();
         p.emissionMap = d->emissionMap();
+        p.displacementMap = d->displacementMap();
         p.opacity = d->baseOpacity();
         p.boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
         p.texScale = d->textureScale();
@@ -411,6 +435,7 @@ bool MaterialLibrary::savePreset(MaterialPreset p, const std::string& dir) {
     if (!p.metalnessMap.empty()) maps["metalness"] = p.metalnessMap;
     if (!p.opacityMap.empty()) maps["opacity"] = p.opacityMap;
     if (!p.emissionMap.empty()) maps["emission"] = p.emissionMap;
+    if (!p.displacementMap.empty()) maps["displacement"] = p.displacementMap;
     if (!maps.empty()) {
         j["maps"] = maps;
         j["mapping"] = p.boxMapping ? "box" : "uv";
@@ -433,6 +458,7 @@ bool MaterialLibrary::savePreset(MaterialPreset p, const std::string& dir) {
 std::shared_ptr<Material> cloneMaterial(const Material& m) {
     if (const auto* d = dynamic_cast<const DisneyMaterial*>(&m)) return std::make_shared<DisneyMaterial>(*d);
     if (const auto* g = dynamic_cast<const Dielectric*>(&m)) return std::make_shared<Dielectric>(*g);
+    if (const auto* h = dynamic_cast<const HairMaterial*>(&m)) return std::make_shared<HairMaterial>(*h);
     if (const auto* l = dynamic_cast<const Lambertian*>(&m)) return std::make_shared<Lambertian>(*l);
     if (const auto* r = dynamic_cast<const Mirror*>(&m)) return std::make_shared<Mirror>(*r);
     return nullptr;

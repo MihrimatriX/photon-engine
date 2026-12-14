@@ -93,13 +93,21 @@ public:
     void setEnableMnee(bool enable) { m_enableMnee = enable; }
     bool enableMnee() const { return m_enableMnee; }
 
+    /// 4 kanallı hero dalga boylu tam spektral taşıma kipi.
+    void setSpectralMode(bool enable) { m_spectralMode = enable; }
+    bool spectralMode() const { return m_spectralMode; }
+
 private:
+    Color3f LiSpectral(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
+                       LightPasses* passes) const;
+
     float m_clampIndirect = 0.0f;
     int m_maxDepth;
     int m_russianRouletteDepth;
     float m_aoStrength;
     int m_shadowQuality;
     bool m_enableMnee = false;
+    bool m_spectralMode = false;
     const GuidingField* m_sampleGuiding = nullptr;
     GuidingField* m_trainGuiding = nullptr;
 };

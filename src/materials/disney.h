@@ -179,18 +179,30 @@ public:
     std::shared_ptr<const Image> roughnessImage() const { return m_roughnessTex; }
     std::shared_ptr<const Image> metalnessImage() const { return m_metalnessTex; }
     std::shared_ptr<const Image> emissionImage() const { return m_emissionTex; }
+    std::shared_ptr<const Image> displacementImage() const { return m_displacementTex; }
 
     const std::string& albedoMap() const { return m_albedoMap; }
     const std::string& normalMap() const { return m_normalMap; }
     const std::string& roughnessMap() const { return m_roughnessMap; }
     const std::string& metalnessMap() const { return m_metalnessMap; }
     const std::string& emissionMap() const { return m_emissionMap; }
+    const std::string& displacementMap() const { return m_displacementMap; }
     void setAlbedoMap(const std::string& p);
     void setNormalMap(const std::string& p);
     void setRoughnessMap(const std::string& p);
     void setMetalnessMap(const std::string& p);
     void setEmissionMap(const std::string& p);
     void setEmissionImage(std::shared_ptr<Image> image);
+    void setDisplacementMap(const std::string& p);
+    void setDisplacementImage(std::shared_ptr<Image> image) { m_displacementTex = std::move(image); }
+    float displacementScale() const { return m_displacementScale; }
+    float displacementMidlevel() const { return m_displacementMidlevel; }
+    int displacementSubdivLevel() const { return m_displacementSubdivLevel; }
+    bool displacementVector() const { return m_displacementVector; }
+    void setDisplacementScale(float v) { m_displacementScale = v; }
+    void setDisplacementMidlevel(float v) { m_displacementMidlevel = v; }
+    void setDisplacementSubdivLevel(int lvl) { m_displacementSubdivLevel = std::clamp(lvl, 0, 6); }
+    void setDisplacementVector(bool v) { m_displacementVector = v; }
 
     /// Resolved scalar/texture parameters at a shading point (for tests / debug).
     struct ShadingParams {
@@ -263,12 +275,18 @@ private:
     std::string m_metalnessMap;
     std::string m_opacityMap;
     std::string m_emissionMap;
+    std::string m_displacementMap;
     std::shared_ptr<Image> m_albedoTex;
     std::shared_ptr<Image> m_normalTex;
     std::shared_ptr<Image> m_roughnessTex;
     std::shared_ptr<Image> m_metalnessTex;
     std::shared_ptr<Image> m_opacityTex;
     std::shared_ptr<Image> m_emissionTex;
+    std::shared_ptr<Image> m_displacementTex;
+    float m_displacementScale = 0.0f;
+    float m_displacementMidlevel = 0.5f;
+    int m_displacementSubdivLevel = 2;
+    bool m_displacementVector = false;
     Color3f m_emissionTexAvg{1.0f};
     float m_opacity = 1.0f;
     TextureMapping m_mapping = TextureMapping::UV;

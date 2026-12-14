@@ -707,6 +707,11 @@ void DisneyMaterial::setMetalnessMap(const std::string& p) {
     m_metalnessTex = loadMap(p, TextureEncoding::Linear);
 }
 
+void DisneyMaterial::setDisplacementMap(const std::string& p) {
+    m_displacementMap = p;
+    m_displacementTex = loadMap(p, TextureEncoding::Linear);
+}
+
 void DisneyMaterial::setOpacityMap(const std::string& p) {
     m_opacityMap = p;
     m_opacityTex.reset();

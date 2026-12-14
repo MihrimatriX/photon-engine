@@ -95,6 +95,8 @@ public:
     /// Etiketli malzeme var mı (retainMaterial ile eklenen LabeledMaterial)? GPU yolu henüz etiket
     /// çizmez: deviceForScene böyle sahneleri CPU'ya yönlendirir.
     bool hasLabels() const { return m_hasLabels; }
+    /// Saç / kürk eğrileri var mı? GPU yolu henüz eğri izlemez: deviceForScene CPU'ya yönlendirir.
+    bool hasHair() const { return m_hasHair; }
 
     /// Gölge yakalayıcı yüzey (otomatik zemin). Kamera onu görmez; gölgesini görür.
     void setShadowCatcher(const void* shape) { m_shadowCatcher = shape; }
@@ -176,6 +178,7 @@ private:
     const void* m_shadowCatcher = nullptr;
     bool m_shadowTransmitters = false;
     bool m_hasLabels = false;
+    bool m_hasHair = false;
 
     std::vector<CompiledLightLink> m_lightLinks;
     bool m_hasLightLinks = false;

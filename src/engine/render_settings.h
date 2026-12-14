@@ -67,6 +67,7 @@ struct RenderSettings {
     float shutterAngle = 180.0f;       ///< Enstantane açısı (derece, 180° = kare süresinin yarısı)
     bool pathGuiding = false;          ///< SD-Tree yol kılavuzluğu (Müller 2017)
     bool enableMnee = false;           ///< Kırılma kostikleri için Manifold Next Event Estimation (Hanika 2015)
+    bool spectralMode = false;         ///< 4 kanallı hero dalga boylu tam spektral taşıma
     GpuMode gpuMode = GpuMode::Auto;   ///< GPU shader yürütme stratejisi
 };
 

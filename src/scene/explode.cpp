@@ -24,6 +24,7 @@ bool hasOwnGeometry(const SceneNode& n) {
         case SceneNodeType::Mesh: return n.mesh != nullptr;
         case SceneNodeType::Sphere: return n.sphereRadius > 0.0f;
         case SceneNodeType::Volume: return n.volume != nullptr;
+        case SceneNodeType::Hair: return n.hair != nullptr && n.hair->segmentCount() > 0;
         default: return false;
     }
 }
@@ -50,6 +51,8 @@ AABB ownWorldBox(const SceneNode& n, const Transform& world) {
     if (n.type == SceneNodeType::Mesh && n.mesh) return world.transformAABB(n.mesh->bounds());
     if (n.type == SceneNodeType::Sphere && n.sphereRadius > 0.0f)
         return world.transformAABB(AABB(Vec3f(-n.sphereRadius), Vec3f(n.sphereRadius)));
+    if (n.type == SceneNodeType::Hair && n.hair && n.hair->segmentCount() > 0)
+        return world.transformAABB(n.hair->bounds());
     if (n.type == SceneNodeType::Volume && n.volume) {
         const AABB b = volumeObjectBounds(*n.volume, n.volumeParams);
         if (validBox(b)) return world.transformAABB(b);

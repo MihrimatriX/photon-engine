@@ -20,8 +20,10 @@
 #include "scene/material_library.h"
 #include "materials/disney.h"
 #include "materials/dielectric.h"
+#include "materials/hair_bsdf.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "core/platform/path.h"
 
@@ -167,6 +169,7 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         if (!d->metalnessMap().empty()) maps["metalness"] = paths(d->metalnessMap());
         if (!d->opacityMap().empty()) maps["opacity"] = paths(d->opacityMap());
         if (!d->emissionMap().empty()) maps["emission"] = paths(d->emissionMap());
+        if (!d->displacementMap().empty()) maps["displacement"] = paths(d->displacementMap());
         if (!maps.empty()) j["maps"] = maps;
         j["mapping"] = d->textureMapping() == DisneyMaterial::TextureMapping::Box ? "box" : "uv";
         j["texScale"] = d->textureScale();
@@ -177,6 +180,13 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         j["tint"] = col3(g->tint());
         j["roughness"] = g->roughness();
         presetAdvancedToJson(MaterialLibrary::presetFromMaterial(mat, ""), j);
+    } else if (const auto* h = dynamic_cast<const HairMaterial*>(&mat)) {
+        j["type"] = "hair";
+        j["sigmaA"] = col3(h->sigmaA());
+        j["betaM"] = h->betaM();
+        j["betaN"] = h->betaN();
+        j["alphaDeg"] = h->alphaDeg();
+        j["ior"] = h->ior();
     } else if (const auto* l = dynamic_cast<const Lambertian*>(&mat)) {
         j["type"] = "lambert";
         j["albedo"] = col3(l->albedo());
@@ -214,6 +224,11 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
         applyAdvanced(*g);
         return g;
     }
+    if (type == "hair") {
+        return std::make_shared<HairMaterial>(readCol3(j, "sigmaA", Color3f(0.2f, 0.35f, 0.7f)),
+                                              j.value("betaM", 0.3f), j.value("betaN", 0.3f),
+                                              j.value("alphaDeg", 2.0f), j.value("ior", 1.55f));
+    }
     if (type == "lambert") {
         return std::make_shared<Lambertian>(readCol3(j, "albedo", Color3f(0.8f)),
                                             readCol3(j, "emission", Color3f::black()));
@@ -239,6 +254,8 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
         if (maps->contains("metalness")) d->setMetalnessMap(resolvePath((*maps)["metalness"].get<std::string>(), base));
         if (maps->contains("opacity")) d->setOpacityMap(resolvePath((*maps)["opacity"].get<std::string>(), base));
         if (maps->contains("emission")) d->setEmissionMap(resolvePath((*maps)["emission"].get<std::string>(), base));
+        if (maps->contains("displacement"))
+            d->setDisplacementMap(resolvePath((*maps)["displacement"].get<std::string>(), base));
     }
     applyAdvanced(*d);
     return d;
@@ -318,6 +335,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
         case SceneNodeType::Sphere: j["type"] = "sphere"; break;
         case SceneNodeType::Light: j["type"] = "light"; break;
         case SceneNodeType::Volume: j["type"] = "volume"; break;
+        case SceneNodeType::Hair: j["type"] = "hair"; break;
     }
     if (n.material) j["material"] = ctx.materialId(n.material);
     // Paketleme: her mesh ikili saklanır, kaynak dosya bağı yazılmaz (paket kendi kendine yeter).
@@ -345,6 +363,26 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
                         {"keepGround", e.keepGround}};
     }
     if (n.type == SceneNodeType::Sphere) j["radius"] = n.sphereRadius;
+    if (n.type == SceneNodeType::Hair && n.hair && n.hair->segmentCount() > 0) {
+        json strands = json::array();
+        const auto& pts = n.hair->points();
+        const auto& segs = n.hair->segmentStarts();
+        const auto& sids = n.hair->strandIds();
+        size_t s = 0;
+        while (s < segs.size()) {
+            const uint32_t sid = sids[s];
+            json st = json::array();
+            const Vec4f& pFirst = pts[segs[s]];
+            st.push_back(pFirst.x); st.push_back(pFirst.y); st.push_back(pFirst.z); st.push_back(pFirst.w);
+            while (s < segs.size() && sids[s] == sid) {
+                const Vec4f& pNext = pts[segs[s] + 1];
+                st.push_back(pNext.x); st.push_back(pNext.y); st.push_back(pNext.z); st.push_back(pNext.w);
+                ++s;
+            }
+            strands.push_back(std::move(st));
+        }
+        j["hair"] = {{"strands", std::move(strands)}};
+    }
     if (n.type == SceneNodeType::Volume) {
         // .vdb yolu proje klasörüne göreli (paketlemede dosya pakete alınır).
         if (!n.volumePath.empty()) j["vdb"] = ctx.paths(n.volumePath);
@@ -540,6 +578,26 @@ std::unique_ptr<SceneNode> nodeFromJson(const json& j, LoadCtx& ctx) {
         n = std::make_unique<SceneNode>("Küre", SceneNodeType::Sphere);
         applyCommon(*n, j, ctx);
         n->sphereRadius = j.value("radius", 1.0f);
+    } else if (type == "hair") {
+        n = std::make_unique<SceneNode>("Saç", SceneNodeType::Hair);
+        applyCommon(*n, j, ctx);
+        auto hair = std::make_shared<HairCurves>(n->material.get());
+        if (auto hj = j.find("hair"); hj != j.end() && hj->is_object()) {
+            if (auto sj = hj->find("strands"); sj != hj->end() && sj->is_array()) {
+                for (const auto& st : *sj) {
+                    if (!st.is_array() || st.size() < 8) continue;
+                    std::vector<Vec3f> pos;
+                    std::vector<float> rad;
+                    for (size_t i = 0; i + 3 < st.size(); i += 4) {
+                        pos.emplace_back(st[i].get<float>(), st[i + 1].get<float>(), st[i + 2].get<float>());
+                        rad.push_back(st[i + 3].get<float>());
+                    }
+                    if (pos.size() >= 2) hair->addStrand(pos, rad);
+                }
+            }
+        }
+        hair->build();
+        n->hair = std::move(hair);
     } else if (type == "volume") {
         // Dosya bulunamazsa düğüm (yolu ve ayarlarıyla) yine kurulur: yeniden kayıt onu kaybetmez.
         n = std::make_unique<SceneNode>("Hacim", SceneNodeType::Volume);

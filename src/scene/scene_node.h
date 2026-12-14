@@ -7,6 +7,7 @@
 
 #include "core/math/ray.h"
 #include "core/math/transform.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "materials/material.h"
 #include "scene/transform_animation.h"
@@ -19,7 +20,7 @@
 
 namespace photon {
 
-enum class SceneNodeType { Group, Mesh, Sphere, Light, Volume };
+enum class SceneNodeType { Group, Mesh, Sphere, Light, Volume, Hair };
 
 /// Patlatılmış görünüm ayarları (montaj grubunda; bkz. scene/explode.h). amount 0 = birleşik.
 struct ExplodeSettings {
@@ -45,6 +46,7 @@ struct SceneNode {
     Transform localTransform;
     std::vector<std::unique_ptr<SceneNode>> children;
     std::shared_ptr<TriangleMesh> mesh;      ///< Değişmez geometri; kopyalar paylaşır
+    std::shared_ptr<HairCurves> hair;        ///< Saç / kürk eğri topluluğu
     std::shared_ptr<Material> material;
     float sphereRadius = 0.0f;
     std::shared_ptr<const VolumeAsset> volume; ///< Hacim düğümü: .vdb ızgaraları (kopyalar paylaşır; dosya yoksa boş)

@@ -48,6 +48,7 @@ struct MaterialPreset {
     std::string metalnessMap; ///< B kanalı (glTF kuralı); gri dokuda hepsi aynı
     std::string opacityMap;  ///< Maske: alfa ya da gri (yaprak, file, etiket)
     std::string emissionMap; ///< Dokulu ışık yayma haritası (ekran, LED panel; sRGB)
+    std::string displacementMap; ///< Yükseklik / vektör yer değiştirme haritası (doğrusal)
     float opacity = 1.0f;    ///< Doku varsa onunla çarpılır
     bool boxMapping = false; ///< UV yerine kutu (triplanar) eşleme
     float texScale = 1.0f;
@@ -79,6 +80,10 @@ struct MaterialPreset {
     float flakeSize = 0.004f;      ///< sahne birimi
     float flakeRoughness = 0.3f;   ///< pul yönlerinin dağınıklığı
     Color3f flakeColor{0.9f};
+    float displacementScale = 0.0f;
+    float displacementMidlevel = 0.5f;
+    int displacementSubdivLevel = 2;
+    bool displacementVector = false;
     float roundEdges = 0.0f;       ///< yuvarlatılmış kenar yarıçapı (her tür)
     bool thinWalled = false;       ///< cam: ince duvar (pencere, köpük); film kalınlığı thinFilmThickness
 };

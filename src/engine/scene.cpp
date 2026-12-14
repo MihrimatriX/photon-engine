@@ -2,6 +2,7 @@
 #include "engine/scene.h"
 #include "geometry/cylinder.h"
 #include "geometry/disk.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
@@ -25,6 +26,7 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
 
     auto inst = std::dynamic_pointer_cast<MeshInstance>(shape);
     auto mesh = std::dynamic_pointer_cast<TriangleMesh>(shape);
+    if (std::dynamic_pointer_cast<HairCurves>(shape)) m_hasHair = true;
     m_shapes.push_back(std::move(shape));
 
     if (inst) {
@@ -244,6 +246,7 @@ void Scene::reset() {
     m_shadowCatcher = nullptr;
     m_shadowTransmitters = false;
     m_hasLabels = false;
+    m_hasHair = false;
     m_background = Background{};
     m_lightLinks.clear();
     m_hasLightLinks = false;

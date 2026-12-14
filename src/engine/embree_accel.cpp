@@ -1,6 +1,7 @@
 // embree_accel.cpp — Sahne şekillerini Embree 4 geometrilerine çevirme (BLAS/TLAS instancing,
 // ışın görünürlük maskesi, çok adımlı nesne hareket bulanıklığı) ve ışın sorguları.
 #include "engine/embree_accel.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/triangle.h"
@@ -39,6 +40,7 @@ struct GeomInfo {
     const TriangleMesh* mesh = nullptr;       ///< Doğrudan üçgen mesh
     const MeshInstance* instance = nullptr;   ///< TLAS örneği (paylaşılan BLAS + dönüşüm/hareket)
     const Triangle* triangle = nullptr;       ///< Tek üçgen (alan ışığı dörtgenleri)
+    const HairCurves* hair = nullptr;         ///< Saç / kürk yuvarlatılmış doğrusal eğrileri
     const Shape* shape = nullptr;             ///< Diğer şekiller (küre): kullanıcı geometrisi
 };
 
@@ -215,7 +217,7 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
                 fillRowMajor3x4(inst->transform0(), xf);
                 rtcSetGeometryTransform(ig, 0, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, xf);
             }
-            attach(ig, mask, GeomInfo{nullptr, inst, nullptr, nullptr});
+            attach(ig, mask, GeomInfo{nullptr, inst, nullptr, nullptr, nullptr});
         } else if (const auto* mesh = dynamic_cast<const TriangleMesh*>(s.get())) {
             const auto& pos = mesh->positions();
             const auto& idx = mesh->indices();
@@ -244,7 +246,7 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
             auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
                                                                       3 * sizeof(uint32_t), idx.size() / 3));
             std::memcpy(ib, idx.data(), (idx.size() / 3) * 3 * sizeof(uint32_t));
-            attach(g, mask, GeomInfo{mesh, nullptr, nullptr, nullptr});
+            attach(g, mask, GeomInfo{mesh, nullptr, nullptr, nullptr, nullptr});
         } else if (const auto* tri = dynamic_cast<const Triangle*>(s.get())) {
             RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_TRIANGLE);
             auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
@@ -260,7 +262,24 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
             ib[0] = 0;
             ib[1] = 1;
             ib[2] = 2;
-            attach(g, mask, GeomInfo{nullptr, nullptr, tri, nullptr});
+            attach(g, mask, GeomInfo{nullptr, nullptr, tri, nullptr, nullptr});
+        } else if (const auto* hair = dynamic_cast<const HairCurves*>(s.get())) {
+            const auto& pts = hair->points();
+            const auto& segs = hair->segmentStarts();
+            if (pts.size() < 2 || segs.empty()) continue;
+            RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE);
+            auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4,
+                                                                  4 * sizeof(float), pts.size()));
+            for (size_t i = 0; i < pts.size(); ++i) {
+                v[i * 4 + 0] = pts[i].x;
+                v[i * 4 + 1] = pts[i].y;
+                v[i * 4 + 2] = pts[i].z;
+                v[i * 4 + 3] = pts[i].w;
+            }
+            auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT,
+                                                                      sizeof(uint32_t), segs.size()));
+            std::memcpy(ib, segs.data(), segs.size() * sizeof(uint32_t));
+            attach(g, mask, GeomInfo{nullptr, nullptr, nullptr, hair, nullptr});
         } else {
             RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_USER);
             rtcSetGeometryUserPrimitiveCount(g, 1);
@@ -268,7 +287,7 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
             rtcSetGeometryBoundsFunction(g, userBounds, nullptr);
             rtcSetGeometryIntersectFunction(g, userIntersect);
             rtcSetGeometryOccludedFunction(g, userOccluded);
-            attach(g, mask, GeomInfo{nullptr, nullptr, nullptr, s.get()});
+            attach(g, mask, GeomInfo{nullptr, nullptr, nullptr, nullptr, s.get()});
         }
     }
     rtcCommitScene(scene);
@@ -312,6 +331,9 @@ bool EmbreeAccel::intersect(Ray& ray, SurfaceInteraction& isect) const {
     } else if (g.triangle) {
         g.triangle->fillHit(ray, t, rh.hit.u, rh.hit.v, isect);
         isect.hitObject = g.triangle;
+    } else if (g.hair) {
+        g.hair->shadeSegment(rh.hit.primID, ray, t, rh.hit.u, Vec3f(rh.hit.Ng_x, rh.hit.Ng_y, rh.hit.Ng_z), isect);
+        isect.hitObject = g.hair;
     } else if (g.shape) {
         // Kullanıcı geometrisi: tam yüzey verisi için şeklin kendi testini tekrarla.
         Ray r = ray;

@@ -1095,10 +1095,11 @@ void Application::drawMaterialProps() {
         }
     }
     if (ui::Section(ICON_IMAGE, "Dokular",
-                    !d->albedoMap().empty() || !d->normalMap().empty() || !d->emissionMap().empty())) {
+                    !d->albedoMap().empty() || !d->normalMap().empty() || !d->emissionMap().empty() ||
+                        !d->displacementMap().empty())) {
         if (ui::BeginProps("tex", 0.34f)) {
             std::string a = d->albedoMap(), nm = d->normalMap(), r = d->roughnessMap(), m = d->metalnessMap(),
-                        o = d->opacityMap(), em = d->emissionMap();
+                        o = d->opacityMap(), em = d->emissionMap(), disp = d->displacementMap();
             if (textureSlot("Taban rengi", a)) { pushUndo(); editLive([&] { d->setAlbedoMap(a); }); }
             if (textureSlot("Normal", nm)) { pushUndo(); editLive([&] { d->setNormalMap(nm); }); }
             if (textureSlot("Pürüzlülük", r)) { pushUndo(); editLive([&] { d->setRoughnessMap(r); }); }
@@ -1115,6 +1116,44 @@ void Application::drawMaterialProps() {
                     if (!em.empty() && d->emission().isBlack()) d->setEmission(Color3f(1.0f));
                 });
                 markDocumentChanged(true);
+            }
+            if (textureSlot("Yer değiştirme", disp)) {
+                pushUndo();
+                editLive([&] {
+                    d->setDisplacementMap(disp);
+                    if (!disp.empty() && d->displacementScale() == 0.0f) d->setDisplacementScale(0.05f);
+                });
+                markDocumentChanged(true);
+            }
+            if (!d->displacementMap().empty() || d->displacementImage()) {
+                float ds = d->displacementScale();
+                ui::Prop("Genlik", "Yerel birim cinsinden yer değiştirme yüksekliği (0 = kapalı)");
+                if (ui::SliderF("##ds", &ds, -1.0f, 1.0f, "%.3f")) {
+                    undoPoint(*this, ImGui::GetID("ds"));
+                    editLive([&] { d->setDisplacementScale(ds); });
+                    markDocumentChanged(true);
+                }
+                float dm = d->displacementMidlevel();
+                ui::Prop("Orta düzey", "Sıfır yer değiştirmeye karşılık gelen piksel değeri (genelde 0.5)");
+                if (ui::SliderF("##dm", &dm, 0.0f, 1.0f, "%.2f")) {
+                    undoPoint(*this, ImGui::GetID("dm"));
+                    editLive([&] { d->setDisplacementMidlevel(dm); });
+                    markDocumentChanged(true);
+                }
+                int dl = d->displacementSubdivLevel();
+                ui::Prop("Alt-bölüm", "Yer değiştirme öncesi üçgen alt-bölümleme seviyesi (0..5)");
+                if (ImGui::SliderInt("##dl", &dl, 0, 5)) {
+                    pushUndo();
+                    editLive([&] { d->setDisplacementSubdivLevel(dl); });
+                    markDocumentChanged(true);
+                }
+                bool dv = d->displacementVector();
+                ui::Prop("Vektör haritası", "Teğet uzayı RGB vektör yer değiştirmesi");
+                if (ui::Toggle("dvec", &dv)) {
+                    pushUndo();
+                    editLive([&] { d->setDisplacementVector(dv); });
+                    markDocumentChanged(true);
+                }
             }
             ui::EndProps();
         }
