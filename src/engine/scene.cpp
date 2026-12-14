@@ -7,6 +7,7 @@
 #include "geometry/sphere.h"
 #include "geometry/triangle.h"
 #include "lights/area_light.h"
+#include "lights/emitter_overlap.h"
 #include "lights/shape_lights.h"
 #include "materials/lambertian.h"
 #include "materials/labeled_material.h"
@@ -154,6 +155,24 @@ void Scene::setPreferOwnBvh(bool own) {
 void Scene::buildAccelerator() {
     m_lightSampler.build(m_lightPtrs, m_environment.get());
 
+    // ── Uyarılar ──
+    m_warnings.clear();
+    if (!m_degenerateNodes.empty()) {
+        std::string names;
+        for (size_t i = 0; i < m_degenerateNodes.size() && i < 3; ++i)
+            names += (i ? ", " : "") + m_degenerateNodes[i];
+        if (m_degenerateNodes.size() > 3) names += ", …";
+        m_warnings.push_back(std::to_string(m_degenerateNodes.size()) +
+                             " nesne sıfır ölçekli olduğu için render edilmedi (" + names +
+                             "). Ölçeğini Nesne sekmesinden düzeltin.");
+    }
+    if (const size_t pairs = countOverlappingEmitters(m_lightPtrs); pairs > 0) {
+        m_warnings.push_back(std::to_string(pairs) +
+                             " yayıcı yüzey çifti aynı düzlemde üst üste biniyor (ör. üst üste kopyalanmış "
+                             "LED'ler ya da ışıklar): bu bölgelerde ışık eksik hesaplanır. Çakışan kopyaları "
+                             "silin ya da aralarında boşluk bırakın.");
+    }
+
     // ── Light Linking & Shadow Linking tabloları ──
     m_lightLinks.clear();
     m_lightLinks.resize(m_lightPtrs.size());
@@ -230,6 +249,8 @@ void Scene::reset() {
     m_materials.clear();
     m_shapeOwner.clear();
     m_shapeNames.clear();
+    m_warnings.clear();
+    m_degenerateNodes.clear();
     m_materialNames.clear();
     m_emitterOfShape.clear();
     m_meshEmitterBase.clear();

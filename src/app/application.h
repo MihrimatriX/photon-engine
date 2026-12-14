@@ -113,6 +113,7 @@ private:
     void uploadViewportFrame();
     bool takeScreenshot(const std::string& path);
     void setStatus(const std::string& msg, bool error = false);
+    std::string m_lastSceneWarning; ///< son gösterilen sahne uyarısı (aynısı her derlemede yinelenmez)
 
     /// Arka plan işi: @p work başka bir thread'de çalışır ve UI thread'inde çalıştırılacak
     /// bir "tamamlama" fonksiyonu döndürür (belge yalnız UI thread'inde değişir).

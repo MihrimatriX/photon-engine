@@ -650,7 +650,15 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
             }
             const Mat4f next = fromColumnMajor(model);
             const Mat4f delta = next * m_gizmoPivot.inverse();
-            if (light) {
+            // Ölçek tutamacı sıfıra (ya da ters yüz olurken sıfırdan geçerek) çekilirse dönüşümün
+            // tersi kalmaz: o kare uygulanmaz, nesne son geçerli hâlinde kalır (F1.41).
+            bool degenerate = !Transform(next).isInvertible();
+            if (!light && !degenerate)
+                for (SceneNode* n : nodes)
+                    if (!Transform(delta * n->worldTransform().matrix()).isInvertible()) degenerate = true;
+            if (degenerate) {
+                setStatus("Ölçek sıfır olamaz", true);
+            } else if (light) {
                 const Vec4f p = delta * Vec4f(light->position.x, light->position.y, light->position.z, 1.0f);
                 light->position = Vec3f(p.x, p.y, p.z);
             } else {
@@ -659,7 +667,7 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
                     n->localTransform = Transform(n->parent->worldTransform().inverseMatrix() * world);
                 }
             }
-            m_gizmoPivot = next;
+            if (!degenerate) m_gizmoPivot = next;
             markDocumentChanged(true);
         }
     }

@@ -375,6 +375,7 @@ int main(int argc, char** argv) {
 
     EnvironmentCache cache;
     auto scene = buildRenderScene(graph, data.lights, data.environment, cache, false);
+    for (const std::string& w : scene->warnings()) std::cerr << "Uyarı: " << w << std::endl;
     const auto tLoad = std::chrono::steady_clock::now();
 
     RenderSettings rs;
