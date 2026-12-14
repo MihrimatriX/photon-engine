@@ -57,7 +57,11 @@ LightSample DiskLight::sampleLi(const SurfaceInteraction& si, const Vec2f& sampl
     ls.distance = std::sqrt(distSq);
     ls.wi = toLight / ls.distance;
     ls.pdf = areaToSolidAngle(distSq, std::abs(ls.wi.dot(m_normal)), m_area);
-    if (ls.pdf > 0.0f) ls.Li = m_radiance;
+    if (ls.pdf > 0.0f) {
+        ls.Li = m_radiance;
+        ls.lightNormal = m_normal;
+        ls.twoSided = m_twoSided;
+    }
     return ls;
 }
 
@@ -139,6 +143,8 @@ LightSample SphereLight::sampleLi(const SurfaceInteraction& si, const Vec2f& sam
     ls.wi = toLight / ls.distance;
     ls.Li = m_radiance;
     ls.pdf = 1.0f / (TWO_PI * oneMinusCosMax);
+    ls.lightNormal = nLight;
+    ls.twoSided = false;
     return ls;
 }
 
@@ -216,7 +222,11 @@ LightSample CylinderLight::sampleLi(const SurfaceInteraction& si, const Vec2f& s
     ls.wi = toLight / ls.distance;
     const float cosL = -ls.wi.dot(nLight);
     ls.pdf = areaToSolidAngle(distSq, cosL, 2.0f * alpha * m_radius * 2.0f * m_halfLength);
-    if (ls.pdf > 0.0f) ls.Li = m_radiance;
+    if (ls.pdf > 0.0f) {
+        ls.Li = m_radiance;
+        ls.lightNormal = nLight;
+        ls.twoSided = false;
+    }
     return ls;
 }
 

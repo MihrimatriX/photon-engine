@@ -89,12 +89,17 @@ public:
         m_trainGuiding = trainField;
     }
 
+    /// Kırılma kostikleri için Manifold Next Event Estimation (MNEE, Hanika 2015).
+    void setEnableMnee(bool enable) { m_enableMnee = enable; }
+    bool enableMnee() const { return m_enableMnee; }
+
 private:
     float m_clampIndirect = 0.0f;
     int m_maxDepth;
     int m_russianRouletteDepth;
     float m_aoStrength;
     int m_shadowQuality;
+    bool m_enableMnee = false;
     const GuidingField* m_sampleGuiding = nullptr;
     GuidingField* m_trainGuiding = nullptr;
 };

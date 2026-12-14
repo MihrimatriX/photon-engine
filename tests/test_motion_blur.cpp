@@ -232,3 +232,71 @@ TEST(Instancing, BlasTlasEmbreeMatchesOwnBvhAndMirroredTransform) {
     EXPECT_LT(meanDiff, 1e-3) << "Embree BLAS/TLAS sonucu yerleşik BVH ile birebir örtüşmeli";
     EXPECT_LT(maxDiff, 0.05);
 }
+
+// Faz 10: Deformasyon hareket bulanıklığı — köşeleri enstantane boyunca yer değiştiren mesh
+// hem Embree 4 hem yerleşik BVH'de aynı yumuşak hareket şeridini üretmeli.
+TEST(MotionBlur, DeformingMeshStreaksOnEmbreeAndOwnBvh) {
+    auto renderDeform = [](bool ownBvh, bool deform) {
+        Scene::setPreferOwnBvh(ownBvh);
+        Scene scene;
+        auto emitMat = std::make_shared<Lambertian>(Color3f::black(), Color3f(1.0f));
+        scene.retainMaterial(emitMat);
+
+        std::vector<Vec3f> p0 = {
+            Vec3f(-0.9f, -0.35f, 0.0f),
+            Vec3f(-0.2f, -0.35f, 0.0f),
+            Vec3f(-0.2f,  0.35f, 0.0f),
+            Vec3f(-0.9f,  0.35f, 0.0f),
+        };
+        std::vector<Vec3f> n0(4, Vec3f(0, 0, 1));
+        std::vector<Vec2f> uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3};
+        auto mesh = std::make_shared<TriangleMesh>(p0, n0, uv, idx, emitMat.get());
+        if (deform) {
+            // Sağ iki köşe t = 1'de +1.1 sağa esner (katı dönüşüm değil, gerçek deformasyon!).
+            std::vector<Vec3f> p1 = p0;
+            p1[1].x += 1.1f;
+            p1[2].x += 1.1f;
+            mesh->setDeformation(p1);
+        }
+        scene.addShape(mesh);
+        scene.buildAccelerator();
+
+        PerspectiveCamera cam(Vec3f(0.0f, 0.0f, 4.0f), Vec3f(0.0f, 0.0f, 0.0f),
+                              Vec3f(0.0f, 1.0f, 0.0f), 45.0f, 1.0f);
+        RenderSettings rs;
+        rs.width = 64;
+        rs.height = 32;
+        rs.samplesPerPixel = 64;
+        rs.maxBounces = 1;
+        rs.numThreads = 1;
+        rs.motionBlur = true;
+        rs.filter.type = PixelFilterType::Box;
+        rs.filter.width = 1.0f;
+
+        Renderer renderer;
+        return renderer.render(scene, cam, rs);
+    };
+
+    Image embreeStill = renderDeform(false, false);
+    Image embreeDef = renderDeform(false, true);
+    Image bvhDef = renderDeform(true, true);
+    Scene::setPreferOwnBvh(false);
+
+    int stillLit = 0, defLit = 0, partial = 0;
+    double meanDiff = 0.0;
+    const int midY = 16;
+    for (int x = 0; x < 64; ++x) {
+        const float s = embreeStill.getPixel(x, midY).luminance();
+        const float e = embreeDef.getPixel(x, midY).luminance();
+        const float b = bvhDef.getPixel(x, midY).luminance();
+        if (s > 0.05f) ++stillLit;
+        if (e > 0.05f) ++defLit;
+        if (e > 0.1f && e < 0.85f) ++partial;
+        meanDiff += std::abs(e - b);
+    }
+    meanDiff /= 64.0;
+    EXPECT_GT(defLit, stillLit + 6);
+    EXPECT_GT(partial, 6);
+    EXPECT_LT(meanDiff, 0.02) << "Embree ve yerleşik BVH deformasyon bulanıklığında eşleşmeli";
+}

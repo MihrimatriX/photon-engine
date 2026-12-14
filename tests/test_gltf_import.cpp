@@ -873,3 +873,40 @@ TEST(GltfImport, ImportsExplicitVertexTangentsAndHandedness) {
     EXPECT_LT(si.tangentSign, 0.0f);
 }
 
+// F7.20: glTF emissiveTexture ortalanmadan doğrudan emissionMap'e bağlanmalı.
+TEST(GltfImport, EmissiveTexturePreservedWithoutAveraging) {
+    // 2×1 PNG: sol piksel yeşil (0,255,0), sağ piksel siyah (0,0,0)
+    Image img(2, 1);
+    img.setPixel(0, 0, Color3f(0.0f, 1.0f, 0.0f));
+    img.setPixel(1, 0, Color3f(0.0f, 0.0f, 0.0f));
+    const fs::path pngPath = testDir() / "emit_split.png";
+    ASSERT_TRUE(saveImagePNG(img, pngPath.string(), ToneMapOperator::Linear, 0.0f, true));
+
+    Gltf g;
+    nlohmann::json prim = unitTriangle(g);
+    prim["material"] = 0;
+    const std::string path = g.write("emit_tex", {
+        {"images", {{{"uri", "emit_split.png"}}}},
+        {"textures", {{{"source", 0}}}},
+        {"materials", {{{"emissiveFactor", {2.0, 2.0, 2.0}},
+                        {"emissiveTexture", {{"index", 0}}}}}},
+        {"nodes", {{{"name", "Screen"}, {"mesh", 0}}}},
+        {"meshes", {{{"primitives", {prim}}}}},
+    });
+    const ImportedModel m = loadOk(path);
+    ASSERT_EQ(m.meshes.size(), 1u);
+    const auto* d = dynamic_cast<const DisneyMaterial*>(m.meshes[0].material.get());
+    ASSERT_NE(d, nullptr);
+    EXPECT_FALSE(d->emissionMap().empty());
+    EXPECT_TRUE(d->hasTexturedEmission());
+
+    SurfaceInteraction siL, siR;
+    siL.uv = Vec2f(0.25f, 0.5f);
+    siR.uv = Vec2f(0.75f, 0.5f);
+    const Color3f eL = d->emitted(siL);
+    const Color3f eR = d->emitted(siR);
+    EXPECT_GT(eL.g, 1.9f);
+    EXPECT_LT(eR.g, 0.05f);
+}
+
+

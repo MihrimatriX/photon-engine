@@ -12,6 +12,7 @@
 #include "integrators/path_tracer.h"
 #include "lights/environment_light.h"
 #include "lights/area_light.h"
+#include "lights/point_light.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
 #include "samplers/independent_sampler.h"
@@ -447,4 +448,22 @@ TEST(Spectral, TinyAbbeNeverGivesIorBelowOne) {
         si.wavelength = l;
         EXPECT_GE(g.iorAt(si), 1.0f);
     }
+}
+
+// Faz 10: Cam/sıvı içindeki saçılan homojen ortamda doğrudan ışık örneklemesi (NEE + faz MIS).
+// 1. Ortam içindeki nokta ışık (delta): NEE olmadan 0 olurdu; şimdi tek/çoklu saçılımla parlar.
+// 2. Ortam içindeki küçük alan ışığı (SphereLight) + kapalı beyaz fırın: çift sayım olmadan tutarlı.
+TEST(Media, InternalPointLightIlluminatesScatteringMediumViaNee) {
+    Scene scene;
+    auto fog = std::make_shared<Dielectric>(1.0f, Color3f(1.0f));
+    fog->setScattering(0.6f, Color3f(0.9f), 0.0f);
+    scene.addShape(makeBox(Vec3f(-3, -3, -3), Vec3f(3, 3, 3), fog.get()));
+    scene.addLight(std::make_shared<PointLight>(Vec3f(0.0f, 0.0f, 0.0f), Color3f(25.0f)));
+    scene.buildAccelerator();
+
+    PathTracer pt(8, 16);
+    // Işın nokta ışığın yanından geçer (z = 1.0): yalnız ortam saçılımı + NEE ile aydınlanır.
+    const Color3f L = averageLi(pt, scene, Ray(Vec3f(0.0f, 1.0f, 5.0f), Vec3f(0, 0, -1)), 8000, 42);
+    EXPECT_GT(L.g, 0.05f);
+    EXPECT_LT(L.g, 5.0f);
 }

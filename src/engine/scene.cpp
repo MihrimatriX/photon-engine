@@ -31,17 +31,26 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
         const Material* mat = inst->material();
         if (!mat || !inst->mesh()) return;
         if (mat->transmitsShadows()) m_shadowTransmitters = true;
-        SurfaceInteraction si;
-        const Color3f emission = mat->emitted(si);
-        if (emission.isBlack()) return;
+        if (!mat->hasEmission()) return;
+        const Color3f avgEmit = mat->averageEmission();
+        if (avgEmit.isBlack()) return;
+        const bool textured = mat->hasTexturedEmission();
         m_meshEmitterBase[inst.get()] = static_cast<int>(m_lightPtrs.size());
         const Transform& xf = inst->transform0();
         const TriangleMesh& m = *inst->mesh();
         for (size_t i = 0; i < m.numTriangles(); ++i) {
             Vec3f p0, p1, p2;
             m.triangleVertices(i, p0, p1, p2);
-            auto light = std::make_shared<TriangleLight>(xf.transformPoint(p0), xf.transformPoint(p1),
-                                                         xf.transformPoint(p2), emission);
+            std::shared_ptr<TriangleLight> light;
+            if (textured) {
+                Vec2f uv0, uv1, uv2;
+                m.triangleUVs(i, uv0, uv1, uv2);
+                light = std::make_shared<TriangleLight>(xf.transformPoint(p0), xf.transformPoint(p1),
+                                                        xf.transformPoint(p2), avgEmit, uv0, uv1, uv2, mat);
+            } else {
+                light = std::make_shared<TriangleLight>(xf.transformPoint(p0), xf.transformPoint(p1),
+                                                        xf.transformPoint(p2), avgEmit);
+            }
             m_lights.push_back(light);
             m_lightPtrs.push_back(light.get());
         }
@@ -54,14 +63,23 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
     // Emisyonlu mesh (ör. LED panel malzemesi) → her üçgeni bir ışık; ışık BVH'si yakın ve bize
     // bakan üçgenleri seçer. Alan ışığı dörtgenleri mesh değil Triangle olduğu için iki kez
     // kaydedilmez. Sıfır alanlı üçgenler de yer tutar ki sıra = base + primIndex kalsın.
-    SurfaceInteraction si;
-    Color3f emission = mesh->material()->emitted(si);
-    if (emission.isBlack()) return;
+    const Material* mat = mesh->material();
+    if (!mat->hasEmission()) return;
+    const Color3f avgEmit = mat->averageEmission();
+    if (avgEmit.isBlack()) return;
+    const bool textured = mat->hasTexturedEmission();
     m_meshEmitterBase[mesh.get()] = static_cast<int>(m_lightPtrs.size());
     for (size_t i = 0; i < mesh->numTriangles(); ++i) {
         Vec3f p0, p1, p2;
         mesh->triangleVertices(i, p0, p1, p2);
-        auto light = std::make_shared<TriangleLight>(p0, p1, p2, emission);
+        std::shared_ptr<TriangleLight> light;
+        if (textured) {
+            Vec2f uv0, uv1, uv2;
+            mesh->triangleUVs(i, uv0, uv1, uv2);
+            light = std::make_shared<TriangleLight>(p0, p1, p2, avgEmit, uv0, uv1, uv2, mat);
+        } else {
+            light = std::make_shared<TriangleLight>(p0, p1, p2, avgEmit);
+        }
         m_lights.push_back(light);
         m_lightPtrs.push_back(light.get());
     }

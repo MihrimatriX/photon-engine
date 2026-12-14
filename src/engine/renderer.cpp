@@ -454,6 +454,7 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
     std::unique_ptr<Sampler> baseSampler = createRenderSampler(settings, w, h, 12345);
     PathTracer integrator(settings.maxBounces, 3, settings.aoStrength, settings.shadowQuality);
     integrator.setClampIndirect(settings.clampIndirect);
+    integrator.setEnableMnee(settings.enableMnee);
     const PixelFilterSampler filter(settings.filter);
     std::unique_ptr<ThreadPool> ownedPool;
     ThreadPool* pool = makePoolOverride(settings, ownedPool);

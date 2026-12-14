@@ -195,6 +195,23 @@ public:
         return Color3f::black();
     }
 
+    /// Malzeme en az bir noktada ışık yayıyor mu? Dokulu emisyonda emitted(defaultSi) 0
+    /// dönebilir; sahne derleyicisi üçgen ışıklarını bu bayrakla kaydeder.
+    virtual bool hasEmission() const {
+        SurfaceInteraction si;
+        return !emitted(si).isBlack();
+    }
+
+    /// Emisyon yüzey boyunca (dokuyla) değişiyor mu? Öyleyse TriangleLight örneklemede
+    /// malzemeyi noktada değerlendirir; değilse sabit radiance hızlı yolu kullanılır.
+    virtual bool hasTexturedEmission() const { return false; }
+
+    /// Işık ağacı (LightBVH) güç tahmini ve taban ağırlığı için ortalama ışık yayımı.
+    virtual Color3f averageEmission() const {
+        SurfaceInteraction si;
+        return emitted(si);
+    }
+
     /// Kesişim noktasında gerçekte hangi malzemenin geçerli olduğu. Scene::intersect her isabette
     /// çağırır; etiketli malzeme (LabeledMaterial) noktayı bir etikete ya da alttaki malzemeye atar
     /// ve gerekirse @p si'nin doku koordinatını etiketinkiyle değiştirir. Varsayılan: kendisi.

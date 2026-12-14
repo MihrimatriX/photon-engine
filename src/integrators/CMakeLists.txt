@@ -3,6 +3,7 @@
 add_library(photon_integrators STATIC
     path_tracer.cpp
     path_guiding.cpp
+    mnee.cpp
 )
 
 target_link_libraries(photon_integrators PUBLIC

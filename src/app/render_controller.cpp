@@ -119,7 +119,8 @@ void RenderController::setSettings(const RenderSettings& rs) {
                   rs.adaptiveSampling != m_settings.adaptiveSampling ||
                   rs.noiseThreshold != m_settings.noiseThreshold || rs.clampIndirect != m_settings.clampIndirect ||
                   rs.motionBlur != m_settings.motionBlur || rs.shutterAngle != m_settings.shutterAngle ||
-                  rs.pathGuiding != m_settings.pathGuiding || rs.gpuMode != m_settings.gpuMode ||
+                  rs.pathGuiding != m_settings.pathGuiding || rs.enableMnee != m_settings.enableMnee ||
+                  rs.gpuMode != m_settings.gpuMode ||
                   rs.samplingPattern != m_settings.samplingPattern ||
                   !(rs.filter == m_settings.filter);
         m_settings = rs;

@@ -57,12 +57,24 @@ RTCScene buildMeshBlas(RTCDevice dev, const TriangleMesh& mesh) {
     rtcSetSceneFlags(blas, RTC_SCENE_FLAG_ROBUST);
     rtcSetSceneBuildQuality(blas, RTC_BUILD_QUALITY_MEDIUM);
     RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_TRIANGLE);
-    auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
-                                                          3 * sizeof(float), pos.size()));
+    const bool deform = mesh.hasDeformation();
+    if (deform) rtcSetGeometryTimeStepCount(g, 2);
+    auto* v0 = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
+                                                           3 * sizeof(float), pos.size()));
     for (size_t i = 0; i < pos.size(); ++i) {
-        v[i * 3 + 0] = pos[i].x;
-        v[i * 3 + 1] = pos[i].y;
-        v[i * 3 + 2] = pos[i].z;
+        v0[i * 3 + 0] = pos[i].x;
+        v0[i * 3 + 1] = pos[i].y;
+        v0[i * 3 + 2] = pos[i].z;
+    }
+    if (deform) {
+        const auto& pos1 = mesh.positionsT1();
+        auto* v1 = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 1, RTC_FORMAT_FLOAT3,
+                                                               3 * sizeof(float), pos1.size()));
+        for (size_t i = 0; i < pos1.size(); ++i) {
+            v1[i * 3 + 0] = pos1[i].x;
+            v1[i * 3 + 1] = pos1[i].y;
+            v1[i * 3 + 2] = pos1[i].z;
+        }
     }
     auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
                                                               3 * sizeof(uint32_t), idx.size() / 3));
@@ -209,6 +221,8 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
             const auto& idx = mesh->indices();
             if (pos.empty() || idx.size() < 3) continue;
             RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_TRIANGLE);
+            const bool deform = mesh->hasDeformation();
+            if (deform) rtcSetGeometryTimeStepCount(g, 2);
             // Embree tamponları kendisi ayırır (SSE yükleri için sonda dolgu ister); kopyalanır.
             auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
                                                                   3 * sizeof(float), pos.size()));
@@ -216,6 +230,16 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
                 v[i * 3 + 0] = pos[i].x;
                 v[i * 3 + 1] = pos[i].y;
                 v[i * 3 + 2] = pos[i].z;
+            }
+            if (deform) {
+                const auto& pos1 = mesh->positionsT1();
+                auto* v1 = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 1, RTC_FORMAT_FLOAT3,
+                                                                       3 * sizeof(float), pos1.size()));
+                for (size_t i = 0; i < pos1.size(); ++i) {
+                    v1[i * 3 + 0] = pos1[i].x;
+                    v1[i * 3 + 1] = pos1[i].y;
+                    v1[i * 3 + 2] = pos1[i].z;
+                }
             }
             auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
                                                                       3 * sizeof(uint32_t), idx.size() / 3));

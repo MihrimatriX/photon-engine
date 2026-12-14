@@ -160,22 +160,37 @@ public:
     bool transmitsShadows() const override { return m_opacity < 1.0f || m_opacityTex != nullptr; }
     Color3f shadowTransmittance(const SurfaceInteraction& si, const Vec3f& dir) const override;
 
-    Color3f emitted(const SurfaceInteraction&) const override { return m_emission; }
+    const Color3f& emission() const { return m_emission; }
+    Color3f emitted(const SurfaceInteraction& si) const override;
+    bool hasEmission() const override {
+        return !m_emission.isBlack() && (!m_emissionTex || !m_emissionTexAvg.isBlack());
+    }
+    bool hasTexturedEmission() const override {
+        return !m_emission.isBlack() && m_emissionTex != nullptr && !m_emissionTexAvg.isBlack();
+    }
+    Color3f averageEmission() const override {
+        if (m_emission.isBlack()) return Color3f::black();
+        return m_emissionTex ? (m_emission * m_emissionTexAvg) : m_emission;
+    }
 
     /// Yüklü doku görüntüleri (gerçek zamanlı mod GPU'ya yükler); yoksa nullptr.
     std::shared_ptr<const Image> albedoImage() const { return m_albedoTex; }
     std::shared_ptr<const Image> normalImage() const { return m_normalTex; }
     std::shared_ptr<const Image> roughnessImage() const { return m_roughnessTex; }
     std::shared_ptr<const Image> metalnessImage() const { return m_metalnessTex; }
+    std::shared_ptr<const Image> emissionImage() const { return m_emissionTex; }
 
     const std::string& albedoMap() const { return m_albedoMap; }
     const std::string& normalMap() const { return m_normalMap; }
     const std::string& roughnessMap() const { return m_roughnessMap; }
     const std::string& metalnessMap() const { return m_metalnessMap; }
+    const std::string& emissionMap() const { return m_emissionMap; }
     void setAlbedoMap(const std::string& p);
     void setNormalMap(const std::string& p);
     void setRoughnessMap(const std::string& p);
     void setMetalnessMap(const std::string& p);
+    void setEmissionMap(const std::string& p);
+    void setEmissionImage(std::shared_ptr<Image> image);
 
     /// Resolved scalar/texture parameters at a shading point (for tests / debug).
     struct ShadingParams {
@@ -247,11 +262,14 @@ private:
     std::string m_roughnessMap;
     std::string m_metalnessMap;
     std::string m_opacityMap;
+    std::string m_emissionMap;
     std::shared_ptr<Image> m_albedoTex;
     std::shared_ptr<Image> m_normalTex;
     std::shared_ptr<Image> m_roughnessTex;
     std::shared_ptr<Image> m_metalnessTex;
     std::shared_ptr<Image> m_opacityTex;
+    std::shared_ptr<Image> m_emissionTex;
+    Color3f m_emissionTexAvg{1.0f};
     float m_opacity = 1.0f;
     TextureMapping m_mapping = TextureMapping::UV;
     float m_texScale = 1.0f;

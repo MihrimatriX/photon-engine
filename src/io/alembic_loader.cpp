@@ -53,6 +53,8 @@ struct Attr {
 
 struct Context {
     AG::ISampleSelector sel;
+    AG::ISampleSelector sel1;
+    bool hasShutterEnd = false;
     ImportedModel model;
     int skippedTopologyChanges = 0;
 };
@@ -67,12 +69,30 @@ void convertMesh(const std::string& name, Schema& schema, ImportedNode& owner, C
     const auto counts = samp.getFaceCounts();
     if (!P || !indices || !counts || P->size() == 0) return;
 
+    typename Schema::Sample samp1;
+    Alembic::Abc::P3fArraySamplePtr P1;
+    bool hasDeform = false;
+    if (ctx.hasShutterEnd) {
+        schema.get(samp1, ctx.sel1);
+        P1 = samp1.getPositions();
+        const auto indices1 = samp1.getFaceIndices();
+        const auto counts1 = samp1.getFaceCounts();
+        hasDeform = P1 && indices1 && counts1 && P1->size() == P->size() &&
+                    indices1->size() == indices->size() && counts1->size() == counts->size();
+        if (!hasDeform) ++ctx.skippedTopologyChanges;
+    }
+
     Attr<AG::IN3fGeomParam::Sample> normals;
+    Attr<AG::IN3fGeomParam::Sample> normals1;
     if constexpr (std::is_same_v<Schema, AG::IPolyMeshSchema>) {
         AG::IN3fGeomParam np = schema.getNormalsParam();
         if (np.valid()) {
             normals.sample = np.getExpandedValue(ctx.sel);
             normals.valid = true;
+            if (hasDeform) {
+                normals1.sample = np.getExpandedValue(ctx.sel1);
+                normals1.valid = true;
+            }
         }
     }
     Attr<AG::IV2fGeomParam::Sample> uvs;
@@ -101,6 +121,8 @@ void convertMesh(const std::string& name, Schema& schema, ImportedNode& owner, C
     const int nParts = static_cast<int>(setNames.size()) + 1; // son = kümesiz yüzler
 
     std::vector<MeshBuilder> builders(static_cast<size_t>(nParts));
+    std::vector<std::vector<Vec3f>> deformPos1(static_cast<size_t>(nParts));
+    std::vector<std::vector<Vec3f>> deformNrm1(static_cast<size_t>(nParts));
     size_t corner = 0;
     std::vector<size_t> polyCorners;
     for (size_t f = 0; f < nFaces; ++f) {
@@ -125,6 +147,16 @@ void convertMesh(const std::string& name, Schema& schema, ImportedNode& owner, C
             Vec2f uv(0.0f);
             if (auto t = uvs.template at<Imath::V2f>(static_cast<size_t>(pi), c, f)) uv = Vec2f(t->x, 1.0f - t->y);
             builders[static_cast<size_t>(part)].addCorner(Vec3f(p.x, p.y, p.z), n, uv);
+            if (hasDeform) {
+                const Imath::V3f p1 = (*P1)[static_cast<size_t>(pi)];
+                deformPos1[static_cast<size_t>(part)].emplace_back(p1.x, p1.y, p1.z);
+                Vec3f n1(0.0f);
+                if (auto v1 = normals1.template at<Imath::V3f>(static_cast<size_t>(pi), c, f)) {
+                    n1 = Vec3f(v1->x, v1->y, v1->z);
+                    if (n1.lengthSquared() > 0.0f) n1 = n1.normalized();
+                }
+                deformNrm1[static_cast<size_t>(part)].push_back(n1);
+            }
         };
         for (size_t k = 1; k + 1 < polyCorners.size(); ++k) {
             emit(polyCorners[0]);
@@ -135,6 +167,11 @@ void convertMesh(const std::string& name, Schema& schema, ImportedNode& owner, C
     for (int s = 0; s < nParts; ++s) {
         auto mesh = builders[static_cast<size_t>(s)].build(nullptr);
         if (!mesh) continue;
+        if (hasDeform && deformPos1[static_cast<size_t>(s)].size() == mesh->positions().size()) {
+            const bool anyN1 = normals1.valid && deformNrm1[static_cast<size_t>(s)].size() == mesh->positions().size();
+            mesh->setDeformation(std::move(deformPos1[static_cast<size_t>(s)]),
+                                 anyN1 ? std::move(deformNrm1[static_cast<size_t>(s)]) : std::vector<Vec3f>{});
+        }
         ImportedMesh im;
         im.mesh = mesh;
         im.name = s < static_cast<int>(setNames.size()) ? name + " · " + setNames[static_cast<size_t>(s)] : name;
@@ -186,7 +223,8 @@ bool visit(const Alembic::Abc::IObject& obj, ImportedNode& node, Context& ctx) {
 
 bool AlembicLoader::available() { return true; }
 
-ImportedModel AlembicLoader::load(const std::string& path, std::string* error, double timeSeconds, float unitMeters) {
+ImportedModel AlembicLoader::load(const std::string& path, std::string* error, double timeSeconds, float unitMeters,
+                                  double shutterEndSeconds) {
     // Akışla açılır: Windows'ta Türkçe karakterli yollar dar (char) dosya API'sinde bozulur.
     std::ifstream stream(pathFromUtf8(path), std::ios::binary);
     if (!stream) {
@@ -206,7 +244,12 @@ ImportedModel AlembicLoader::load(const std::string& path, std::string* error, d
         double start = 0.0, end = 0.0;
         Alembic::Abc::GetArchiveStartAndEndTime(archive, start, end);
         if (start == DBL_MAX) start = 0.0;
-        ctx.sel = AG::ISampleSelector(timeSeconds >= 0.0 ? timeSeconds : start);
+        const double t0 = timeSeconds >= 0.0 ? timeSeconds : start;
+        ctx.sel = AG::ISampleSelector(t0);
+        if (shutterEndSeconds >= 0.0 && shutterEndSeconds != t0) {
+            ctx.sel1 = AG::ISampleSelector(shutterEndSeconds);
+            ctx.hasShutterEnd = true;
+        }
 
         visit(archive.getTop(), ctx.model.root, ctx);
         ctx.model.root.name = pathToUtf8(pathFromUtf8(path).stem());

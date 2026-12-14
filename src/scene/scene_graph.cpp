@@ -156,7 +156,23 @@ std::shared_ptr<TriangleMesh> SceneGraph::bakeMesh(const TriangleMesh& mesh, con
         for (size_t i = 0; i + 2 < indices.size(); i += 3) std::swap(indices[i + 1], indices[i + 2]);
     }
     const Material* mat = material ? material : mesh.material();
-    return std::make_shared<TriangleMesh>(positions, normals, mesh.uvs(), indices, mat);
+    auto baked = std::make_shared<TriangleMesh>(positions, normals, mesh.uvs(), indices, mat);
+    if (mesh.hasDeformation()) {
+        std::vector<Vec3f> pos1;
+        pos1.reserve(mesh.positionsT1().size());
+        for (const auto& p : mesh.positionsT1()) pos1.push_back(xform.transformPoint(p));
+        std::vector<Vec3f> nrm1;
+        if (!mesh.normalsT1().empty()) {
+            nrm1.reserve(mesh.normalsT1().size());
+            for (const auto& n : mesh.normalsT1()) {
+                Vec3f tn = xform.transformNormal(n);
+                if (tn.lengthSquared() > 0.0f) tn = tn.normalized();
+                nrm1.push_back(tn);
+            }
+        }
+        baked->setDeformation(std::move(pos1), std::move(nrm1));
+    }
+    return baked;
 }
 
 GroundQuad placeGroundUnder(const AABB& box) {

@@ -79,6 +79,9 @@ public:
     float opacity(const SurfaceInteraction& si) const override { return m_base->opacity(si); }
     bool isDelta() const override { return m_base->isDelta(); }
     Color3f emitted(const SurfaceInteraction& si) const override { return m_base->emitted(si); }
+    bool hasEmission() const override { return m_base->hasEmission(); }
+    bool hasTexturedEmission() const override { return m_base->hasTexturedEmission(); }
+    Color3f averageEmission() const override { return m_base->averageEmission(); }
 
 private:
     struct Projection {

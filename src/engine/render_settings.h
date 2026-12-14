@@ -66,6 +66,7 @@ struct RenderSettings {
     bool motionBlur = false;           ///< Kamera ve nesne hareket bulanıklığı (t ∈ [0, 1])
     float shutterAngle = 180.0f;       ///< Enstantane açısı (derece, 180° = kare süresinin yarısı)
     bool pathGuiding = false;          ///< SD-Tree yol kılavuzluğu (Müller 2017)
+    bool enableMnee = false;           ///< Kırılma kostikleri için Manifold Next Event Estimation (Hanika 2015)
     GpuMode gpuMode = GpuMode::Auto;   ///< GPU shader yürütme stratejisi
 };
 

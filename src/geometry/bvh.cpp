@@ -46,8 +46,10 @@ void BVH::build(std::vector<std::shared_ptr<Shape>> primitives) {
                                         &totalNodes, orderedPrims, refs);
     m_prims = std::move(orderedPrims);
     m_tris.resize(m_prims.size());
+    m_hasDeformation = false;
     for (size_t i = 0; i < m_prims.size(); ++i) {
         if (!m_prims[i].mesh) continue;
+        if (m_prims[i].mesh->hasDeformation()) m_hasDeformation = true;
         Vec3f p0, p1, p2;
         m_prims[i].mesh->triangleVertices(m_prims[i].tri, p0, p1, p2);
         m_tris[i] = TriAccel{p0, p1, p2};
@@ -64,6 +66,7 @@ void BVH::buildMesh(const TriangleMesh& mesh) {
     m_nodes.clear();
     m_prims.clear();
     m_tris.clear();
+    m_hasDeformation = mesh.hasDeformation();
 
     const uint32_t n = static_cast<uint32_t>(mesh.numTriangles());
     if (n == 0) return;
@@ -285,6 +288,14 @@ constexpr int kStackCapacity = 96;
 
 // Woop 2013 su geçirmez üçgen kesişimi (F6.3): aday testi yalnız (t, u, v) döner.
 bool BVH::hitTriangleLean(uint32_t i, const Ray& r, float& t, float& u, float& v) const {
+    if (m_hasDeformation && r.time > 0.0f) {
+        const PrimRef& p = m_prims[i];
+        if (p.mesh && p.mesh->hasDeformation()) {
+            Vec3f v0, v1, v2;
+            p.mesh->triangleVerticesAt(p.tri, r.time, v0, v1, v2);
+            return watertightTriangleIntersect(r, v0, v1, v2, t, u, v);
+        }
+    }
     const TriAccel& T = m_tris[i];
     return watertightTriangleIntersect(r, T.v0, T.v1, T.v2, t, u, v);
 }

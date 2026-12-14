@@ -872,17 +872,32 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
         }
     }
 
-    // Emisyon: faktör × güç; doku ortalaması (motor emisyonu sabittir).
-    Color3f emit = colorInput(color3(m->emissive_factor), m->emissive_texture, "emisyon", ctx);
-    if (m->has_emissive_strength) emit = emit * std::max(0.0f, m->emissive_strength.emissive_strength);
+    // Emisyon: doku varsa doğrudan emissionMap'e bağlanır (F7.20); faktör × güç çarpan olarak kalır.
+    Color3f emitFactor = color3(m->emissive_factor);
+    if (m->has_emissive_strength) emitFactor = emitFactor * std::max(0.0f, m->emissive_strength.emissive_strength);
+    const std::string emitFile = viewFile(m->emissive_texture, ctx);
+    if (!emitFile.empty() && !emitFactor.isBlack()) {
+        d->setEmission(emitFactor);
+        d->setEmissionMap(emitFile);
+    } else if (!emitFactor.isBlack()) {
+        d->setEmission(emitFactor);
+    }
     if (m->unlit) {
-        // Işıktan etkilenmeyen yüzey: rengini kendisi yayar (arka planlar, etiketler).
-        emit = emit + (baseView ? colorInput(base, *baseView, "aydınlatmasız taban rengi", ctx) : base);
+        // Işıktan etkilenmeyen yüzey: dokusu varsa emisyon haritası olarak bağlanır (etiket, ekran).
         d->setBaseColor(Color3f(0.0f));
         d->setSpecular(0.0f);
+        if (emitFile.empty()) {
+            if (!baseFile.empty() && emitFactor.isBlack()) {
+                d->setEmission(Color3f(1.0f));
+                d->setEmissionMap(baseColorMap(baseFile, base));
+            } else {
+                const Color3f unlitEmit =
+                    emitFactor + (baseView ? colorInput(base, *baseView, "aydınlatmasız taban rengi", ctx) : base);
+                if (!unlitEmit.isBlack()) d->setEmission(unlitEmit);
+            }
+        }
         ctx.approximated.insert("KHR_materials_unlit");
     }
-    if (!emit.isBlack()) d->setEmission(emit);
 
     if (m->has_ior && ior > 0.0f) d->setIor(ior);
     if (m->has_transmission) {

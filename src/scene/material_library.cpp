@@ -82,6 +82,7 @@ bool MaterialLibrary::loadFile(const std::string& path) {
     p.roughnessMap = mapPath("roughness");
     p.metalnessMap = mapPath("metalness");
     p.opacityMap = mapPath("opacity");
+    p.emissionMap = mapPath("emission");
     p.boxMapping = j.value("mapping", std::string("uv")) == "box";
     p.texScale = j.value("texScale", 1.0f);
     presetAdvancedFromJson(j, p);
@@ -157,6 +158,10 @@ std::shared_ptr<Material> MaterialLibrary::createMaterial(const MaterialPreset& 
     if (!p.roughnessMap.empty()) m->setRoughnessMap(p.roughnessMap);
     if (!p.metalnessMap.empty()) m->setMetalnessMap(p.metalnessMap);
     if (!p.opacityMap.empty()) m->setOpacityMap(p.opacityMap);
+    if (!p.emissionMap.empty()) {
+        m->setEmissionMap(p.emissionMap);
+        if (m->emission().isBlack()) m->setEmission(Color3f(1.0f));
+    }
     m->setTextureMapping(p.boxMapping ? DisneyMaterial::TextureMapping::Box : DisneyMaterial::TextureMapping::UV);
     m->setTextureScale(p.texScale);
     applyAdvanced(p, *m);
@@ -303,7 +308,7 @@ std::string presetSignature(const MaterialPreset& p) {
     j["c"] = colJson(p.baseColor);
     j["v"] = {p.metallic, p.roughness, p.specular, p.clearCoat, p.clearCoatRoughness, p.anisotropy,
               p.sheen, p.diffuseTransmission, p.emissive, p.ior, p.texScale};
-    j["m"] = {p.albedoMap, p.normalMap, p.roughnessMap, p.opacityMap, p.metalnessMap};
+    j["m"] = {p.albedoMap, p.normalMap, p.roughnessMap, p.opacityMap, p.metalnessMap, p.emissionMap};
     j["b"] = p.boxMapping;
     presetAdvancedToJson(p, j);
     return j.dump();
@@ -331,8 +336,7 @@ MaterialPreset MaterialLibrary::presetFromMaterial(const Material& mat, const st
         p.anisotropy = d->anisotropy();
         p.sheen = d->sheen();
         p.diffuseTransmission = d->diffuseTransmission();
-        SurfaceInteraction si;
-        const Color3f e = d->emitted(si);
+        const Color3f e = d->emission();
         const float m = std::max(e.r, std::max(e.g, e.b));
         if (m > 0.0f) {
             p.emissive = m;
@@ -356,6 +360,7 @@ MaterialPreset MaterialLibrary::presetFromMaterial(const Material& mat, const st
         p.roughnessMap = d->roughnessMap();
         p.metalnessMap = d->metalnessMap();
         p.opacityMap = d->opacityMap();
+        p.emissionMap = d->emissionMap();
         p.opacity = d->baseOpacity();
         p.boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
         p.texScale = d->textureScale();
@@ -405,6 +410,7 @@ bool MaterialLibrary::savePreset(MaterialPreset p, const std::string& dir) {
     if (!p.roughnessMap.empty()) maps["roughness"] = p.roughnessMap;
     if (!p.metalnessMap.empty()) maps["metalness"] = p.metalnessMap;
     if (!p.opacityMap.empty()) maps["opacity"] = p.opacityMap;
+    if (!p.emissionMap.empty()) maps["emission"] = p.emissionMap;
     if (!maps.empty()) {
         j["maps"] = maps;
         j["mapping"] = p.boxMapping ? "box" : "uv";

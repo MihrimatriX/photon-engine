@@ -74,6 +74,7 @@ private:
         Vec3f v0, v1, v2;
     };
     std::vector<TriAccel> m_tris;
+    bool m_hasDeformation = false;
     bool hitTriangleLean(uint32_t primIndex, const Ray& ray, float& t, float& u, float& v) const;
     std::vector<BVHNode> m_nodes;
 

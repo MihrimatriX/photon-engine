@@ -1071,10 +1071,9 @@ void Application::drawMaterialProps() {
         }
     }
     {
-        SurfaceInteraction si;
-        const Color3f e = d->emitted(si);
+        const Color3f e = d->emission();
         const float strength = std::max(e.r, std::max(e.g, e.b));
-        if (ui::Section(ICON_LIGHTBULB, "Işık yayma", strength > 0.0f)) {
+        if (ui::Section(ICON_LIGHTBULB, "Işık yayma", strength > 0.0f || !d->emissionMap().empty())) {
             Color3f ec = strength > 0.0f ? e / strength : Color3f(1.0f);
             float s = strength;
             bool changed = false;
@@ -1095,10 +1094,11 @@ void Application::drawMaterialProps() {
             }
         }
     }
-    if (ui::Section(ICON_IMAGE, "Dokular", !d->albedoMap().empty() || !d->normalMap().empty())) {
+    if (ui::Section(ICON_IMAGE, "Dokular",
+                    !d->albedoMap().empty() || !d->normalMap().empty() || !d->emissionMap().empty())) {
         if (ui::BeginProps("tex", 0.34f)) {
             std::string a = d->albedoMap(), nm = d->normalMap(), r = d->roughnessMap(), m = d->metalnessMap(),
-                        o = d->opacityMap();
+                        o = d->opacityMap(), em = d->emissionMap();
             if (textureSlot("Taban rengi", a)) { pushUndo(); editLive([&] { d->setAlbedoMap(a); }); }
             if (textureSlot("Normal", nm)) { pushUndo(); editLive([&] { d->setNormalMap(nm); }); }
             if (textureSlot("Pürüzlülük", r)) { pushUndo(); editLive([&] { d->setRoughnessMap(r); }); }
@@ -1106,6 +1106,14 @@ void Application::drawMaterialProps() {
             if (textureSlot("Opaklık", o)) {
                 pushUndo();
                 editLive([&] { d->setOpacityMap(o); });
+                markDocumentChanged(true);
+            }
+            if (textureSlot("Emisyon", em)) {
+                pushUndo();
+                editLive([&] {
+                    d->setEmissionMap(em);
+                    if (!em.empty() && d->emission().isBlack()) d->setEmission(Color3f(1.0f));
+                });
                 markDocumentChanged(true);
             }
             ui::EndProps();

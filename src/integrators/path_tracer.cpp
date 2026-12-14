@@ -3,6 +3,7 @@
 // Rus ruleti, NaN/Inf koruması ve isteğe bağlı kontak AO da burada.
 
 #include "integrators/path_tracer.h"
+#include "integrators/mnee.h"
 #include "integrators/path_guiding.h"
 #include "materials/material.h"
 #include "materials/lambertian.h"
@@ -384,6 +385,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
     // köşeden görülen ışık) korur; cam ve ayna zinciri doğrudanlığı bozmaz.
     int diffuseBounces = 0;
     int passThroughs = 0;
+    bool mneeFromNonSpecular = false;
+    int mneeCausticChain = 0;
     // Dolaylı katkı: ışığa ikinci ya da sonraki köşeden ulaşan yol (isteğe bağlı kırpma).
     auto accumulateIndirect = [&](const Color3f& c) -> Color3f {
         if (m_clampIndirect > 0.0f) {
@@ -517,11 +520,65 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                     if (sampleFreeFlight(med->sigmaT(), med->sigmaS, segment, endsAtPoint, throughput, sampler, throughput, t)) {
                         if (++mediumEvents > kMaxMediumEvents || !throughput.isFinite()) break;
                         const Vec3f d = currentRay.direction / dirLen;
-                        currentRay = Ray(segmentStart + d * t, sampleHenyeyGreenstein(d, med->g, sampler.get2D()));
+                        const Vec3f p = segmentStart + d * t;
+                        const bool canMedNee = lightCount > 0;
+                        if (canMedNee) {
+                            picker = lightSampler.prepare(p, Vec3f(0.0f));
+                            SurfaceInteraction msi;
+                            msi.point = p;
+                            const Color3f st = med->sigmaT();
+                            for (int s = 0; s < shadowSamples; ++s) {
+                                float lightPmf = 0.0f;
+                                const int li = picker.sample(sampler.get1D(), lightPmf);
+                                const float uVol = hasVolumes ? sampler.get1D() : 0.0f;
+                                if (li < 0 || !(lightPmf > 0.0f)) {
+                                    sampler.get2D();
+                                    continue;
+                                }
+                                const bool fromEnv = li >= explicitLights;
+                                const LightSample ls = fromEnv ? env->sampleLi(msi, sampler.get2D())
+                                                               : lights[static_cast<size_t>(li)]->sampleLi(msi, sampler.get2D());
+                                if (!ls.isValid()) continue;
+                                const bool finite = ls.distance < 1e29f;
+                                Color3f medTr;
+                                for (int k = 0; k < 3; ++k) {
+                                    medTr[k] = finite ? std::exp(-st[k] * ls.distance) : (st[k] > 0.0f ? 0.0f : 1.0f);
+                                }
+                                if (medTr.isBlack()) continue;
+                                Ray sh(p, ls.wi, 0.0f, finite ? ls.distance * (1.0f - 1e-4f) : 1e30f);
+                                sh.time = ray.time;
+                                sh.visibilityMask = VisShadow;
+                                const Color3f vis =
+                                    shadowTransmittance(scene, sh, fromEnv ? -1 : li, VolumeSet::seedFrom(uVol, p)) * medTr;
+                                if (vis.isBlack()) continue;
+                                const float phase = henyeyGreenstein(d.dot(ls.wi), med->g);
+                                const float lightPdf = lightPmf * ls.pdf;
+                                const bool delta = !fromEnv && lights[static_cast<size_t>(li)]->isDelta();
+                                const float w = delta ? 1.0f : powerHeuristic(shadowSamples, lightPdf, 1, phase);
+                                const Color3f neeLocal =
+                                    ls.Li * vis * (phase * w / (lightPdf * static_cast<float>(shadowSamples)));
+                                const Color3f c = throughput * neeLocal;
+                                const Color3f added = diffuseBounces >= 1 ? accumulateIndirect(c) : accumulate(c);
+                                if (passes && !added.isBlack()) {
+                                    creditGroup(fromEnv ? envGroupIdx : scene.lightGroupIndex(li), added);
+                                    creditPath(added, depth == 0);
+                                }
+                            }
+                        }
+                        const Vec3f wiMed = sampleHenyeyGreenstein(d, med->g, sampler.get2D());
+                        const float phasePdf = henyeyGreenstein(d.dot(wiMed), med->g);
+                        currentRay = Ray(p, wiMed);
                         currentRay.time = ray.time;
                         currentRay.visibilityMask = VisDiffuse;
                         cameraRay = false;
-                        specularBounce = true; // içeride NEE yok → bulunan yayım tam ağırlık
+                        lastBsdfPdf = phasePdf;
+                        lastNormal = Vec3f(0.0f);
+                        lastPoint = p;
+                        prevReceiverUid = 0;
+                        specularBounce = !canMedNee;
+                        mneeFromNonSpecular = false;
+                        mneeCausticChain = 0;
+                        ++diffuseBounces;
                         if (mediumEvents > 8 && !russianRoulette(throughput, sampler, rrEtaScale)) break;
                         continue;
                     }
@@ -610,6 +667,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 lastPoint = p;
                 prevReceiverUid = volUid;
                 specularBounce = !canNee; // NEE yoksa bulunan yayım tam ağırlık alır
+                mneeFromNonSpecular = false;
+                mneeCausticChain = 0;
                 ++diffuseBounces;
                 cameraRay = false;
                 const float nextW = currentRay.coneWidth + currentRay.coneSpread * volumeT;
@@ -722,7 +781,11 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                     // BSDF çarpması da sıfırlanır (kamera ışınları depth==0 her zaman görür).
                     const bool linked = (depth == 0) || (li < 0) || !scene.hasLightLinks() ||
                                         scene.isLightLinked(li, prevReceiverUid);
-                    if (linked) {
+                    // MNEE çift sayım koruması: açık bir alan ışığına kırıcı kostik zinciriyle ulaşan
+                    // BSDF yolu MNEE tarafından doğrudan hesaplanmıştır.
+                    const bool suppressedByMnee = m_enableMnee && li >= 0 && mneeFromNonSpecular &&
+                                                  mneeCausticChain >= 1 && mneeCausticChain <= 4;
+                    if (linked && !suppressedByMnee) {
                         float weight = 1.0f;
                         if (!specularBounce) {
                             // Diffuse/glossy hit of an emissive quad: complement of NEE's weight.
@@ -851,6 +914,31 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                             }
                         }
                     }
+                } else if (m_enableMnee && !fromEnv) {
+                    // Düz gölge ışını kırıcı bir yüzeye takıldıysa MNEE ile kostik yolu ara.
+                    const MneeResult mnee = evaluateMnee(scene, isect, wo, shadingN, *lights[lightIndex], ls,
+                                                         lightIndex, ray.time);
+                    if (mnee.valid) {
+                        const Color3f neeLocal = mnee.contribution / (lightPmf * static_cast<float>(shadowSamples));
+                        if (m_trainGuiding && neeLocal.isFinite()) stepNee += neeLocal;
+                        const Color3f c = throughput * neeLocal;
+                        const Color3f added = diffuseBounces >= 1 ? accumulateIndirect(c) : accumulate(c);
+                        if (passes && !added.isBlack()) {
+                            creditGroup(scene.lightGroupIndex(lightIndex), added);
+                            if (depth == 0) {
+                                const LobeSplit sp = isect.material->evalSplit(wo, mnee.wi, isect);
+                                const Color3f* parts[3] = {&sp.diffuse, &sp.glossy, &sp.transmission};
+                                const Color3f sum = sp.diffuse + sp.glossy + sp.transmission;
+                                for (int k = 0; k < 3; ++k) {
+                                    Color3f frac;
+                                    for (int ch = 0; ch < 3; ++ch) frac[ch] = sum[ch] > 0.0f ? (*parts[k])[ch] / sum[ch] : (k == 0 ? 1.0f : 0.0f);
+                                    passes->c[passAt(k, true)] += added * frac;
+                                }
+                            } else {
+                                creditPath(added, false);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -920,6 +1008,8 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
             isect = exitSi;
             pendingExit = true;
             cameraRay = false;
+            mneeFromNonSpecular = false;
+            mneeCausticChain = 0;
             continue;
         }
 
@@ -991,6 +1081,15 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
         lastPoint = isect.point;
         prevReceiverUid = receiverUid;
         specularBounce = bs.delta;
+        if (!bs.delta && !isMneeCausticCaster(isect.material)) {
+            mneeFromNonSpecular = true;
+            mneeCausticChain = 0;
+        } else if (mneeFromNonSpecular && refracted && isMneeCausticCaster(isect.material)) {
+            ++mneeCausticChain;
+        } else {
+            mneeFromNonSpecular = false;
+            mneeCausticChain = 0;
+        }
         if (!bs.delta) ++diffuseBounces;
         cameraRay = cameraRay && bs.delta && wi.dot(isect.normal) < 0.0f; // yalnız delta kırılma
 

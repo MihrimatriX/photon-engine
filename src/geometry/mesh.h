@@ -37,6 +37,15 @@ public:
     AABB triangleBounds(size_t index) const;
     float triangleArea(size_t index) const;
     void triangleVertices(size_t index, Vec3f& p0, Vec3f& p1, Vec3f& p2) const;
+    void triangleVerticesAt(size_t index, float time, Vec3f& p0, Vec3f& p1, Vec3f& p2) const;
+    void triangleUVs(size_t index, Vec2f& uv0, Vec2f& uv1, Vec2f& uv2) const;
+
+    /// Deformasyon hareket bulanıklığı (Faz 10): enstantane sonundaki (t = 1) köşe konumları ve
+    /// (isteğe bağlı) normalleri. Topoloji t = 0 ile aynı olmalıdır; eksik normaller hesaplanır.
+    void setDeformation(std::vector<Vec3f> positionsT1, std::vector<Vec3f> normalsT1 = {});
+    bool hasDeformation() const { return m_positionsT1.size() == m_positions.size() && !m_positionsT1.empty(); }
+    const std::vector<Vec3f>& positionsT1() const { return m_positionsT1; }
+    const std::vector<Vec3f>& normalsT1() const { return m_normalsT1; }
 
     /// Get individual triangle shape for acceleration structures
     std::shared_ptr<Triangle> getTriangle(size_t index) const;
@@ -56,6 +65,8 @@ private:
 
     std::vector<Vec3f> m_positions;
     std::vector<Vec3f> m_normals;
+    std::vector<Vec3f> m_positionsT1;
+    std::vector<Vec3f> m_normalsT1;
     std::vector<Vec2f> m_uvs;
     std::vector<Vec4f> m_tangents;
     std::vector<uint32_t> m_indices;
@@ -65,6 +76,8 @@ private:
     std::shared_ptr<BlasCache> m_blas;
 
     void calculateNormals();
+    static std::vector<Vec3f> computeVertexNormals(const std::vector<Vec3f>& positions,
+                                                   const std::vector<uint32_t>& indices);
 };
 
 } // namespace photon

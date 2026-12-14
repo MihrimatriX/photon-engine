@@ -20,9 +20,10 @@ public:
     static bool available();
 
     /// @p timeSeconds < 0 → arşivin başlangıç zamanı. @p unitMeters > 0 → 1 birim kaç metre
-    /// (0 = yazan uygulamadan tahmin). Başarısızsa boş model ve @p error dolar.
+    /// (0 = yazan uygulamadan tahmin). @p shutterEndSeconds >= 0 → enstantane sonundaki (t = 1)
+    /// köşeler de okunur (deformasyon hareket bulanıklığı). Başarısızsa boş model ve @p error dolar.
     static ImportedModel load(const std::string& path, std::string* error = nullptr, double timeSeconds = -1.0,
-                              float unitMeters = 0.0f);
+                              float unitMeters = 0.0f, double shutterEndSeconds = -1.0);
 };
 
 } // namespace photon

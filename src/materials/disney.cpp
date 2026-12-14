@@ -714,6 +714,37 @@ void DisneyMaterial::setOpacityMap(const std::string& p) {
     if (auto mask = loadOpacityImage(p)) m_opacityTex = std::make_shared<Image>(std::move(*mask));
 }
 
+namespace {
+
+Color3f computeTextureAverage(const Image* img) {
+    if (!img || img->width() <= 0 || img->height() <= 0) return Color3f(1.0f);
+    double sr = 0.0, sg = 0.0, sb = 0.0;
+    const int w = img->width(), h = img->height();
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const Color3f c = img->getPixel(x, y);
+            if (std::isfinite(c.r) && c.r > 0.0f) sr += c.r;
+            if (std::isfinite(c.g) && c.g > 0.0f) sg += c.g;
+            if (std::isfinite(c.b) && c.b > 0.0f) sb += c.b;
+        }
+    }
+    const double inv = 1.0 / (static_cast<double>(w) * static_cast<double>(h));
+    return Color3f(static_cast<float>(sr * inv), static_cast<float>(sg * inv), static_cast<float>(sb * inv));
+}
+
+} // namespace
+
+void DisneyMaterial::setEmissionMap(const std::string& p) {
+    m_emissionMap = p;
+    m_emissionTex = loadMap(p, TextureEncoding::SRGB);
+    m_emissionTexAvg = computeTextureAverage(m_emissionTex.get());
+}
+
+void DisneyMaterial::setEmissionImage(std::shared_ptr<Image> image) {
+    m_emissionTex = std::move(image);
+    m_emissionTexAvg = computeTextureAverage(m_emissionTex.get());
+}
+
 float DisneyMaterial::opacity(const SurfaceInteraction& si) const {
     if (!m_opacityTex) return m_opacity;
     const Vec2f uv = textureCoord(si);
@@ -751,6 +782,13 @@ Color3f sampleTex(const Image& img, const Vec2f& uv, const SurfaceInteraction& s
 }
 
 } // namespace
+
+Color3f DisneyMaterial::emitted(const SurfaceInteraction& si) const {
+    if (m_emission.isBlack()) return Color3f::black();
+    if (!m_emissionTex) return m_emission;
+    const Vec2f uv = textureCoord(si);
+    return m_emission * sampleTex(*m_emissionTex, uv, si, m_texScale);
+}
 
 DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& si, const Vec3f* wo) const {
     ShadingParams p;

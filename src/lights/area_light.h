@@ -77,6 +77,8 @@ private:
     bool m_visibleToCamera = true;
 };
 
+class Material;
+
 /// Işık yayan tek bir üçgen (yayıcı mesh'lerin her üçgeni ayrı bir ışık olur). Böylece ışık
 /// BVH'si büyük bir yayıcı mesh'te (LED şerit, neon, ekran) noktaya yakın ve ona bakan
 /// üçgenleri seçer; eskiden tüm mesh alan oranıyla örneklenir, uzaktaki üçgen yakındaki kadar
@@ -84,6 +86,10 @@ private:
 class TriangleLight : public Light {
 public:
     TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Color3f& radiance);
+    /// Dokulu emisyonlu üçgen: örnekleme anında UV enterpolasyonu ile malzemeden gerçek emisyon
+    /// okunur; güç/sınır tahmini tabanlıdır ki küçük parlak pikseller ışık ağacında hiç budanmasın.
+    TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Color3f& fallbackRadiance,
+                  const Vec2f& uv0, const Vec2f& uv1, const Vec2f& uv2, const Material* material);
 
     LightSample sampleLi(const SurfaceInteraction& si, const Vec2f& sample) const override;
     bool isDelta() const override { return false; }
@@ -104,6 +110,8 @@ private:
     Vec3f m_p0, m_p1, m_p2;
     Vec3f m_normal;
     Color3f m_radiance;
+    Vec2f m_uv0{0.0f}, m_uv1{0.0f}, m_uv2{0.0f};
+    const Material* m_material = nullptr;
     float m_area = 0.0f;
 };
 

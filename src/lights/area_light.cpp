@@ -3,6 +3,7 @@
 #include "core/math/constants.h"
 #include "core/math/frame.h"
 #include "core/sampling/sampling.h"
+#include "materials/material.h"
 #include <algorithm>
 #include <cmath>
 
@@ -127,6 +128,8 @@ LightSample AreaLight::sampleLi(const SurfaceInteraction& si, const Vec2f& sampl
             ls.wi = toLight / dist;
             ls.Li = m_radiance;
             ls.pdf = 1.0f / r.solidAngle; // katı açıda düzgün
+            ls.lightNormal = m_normal;
+            ls.twoSided = m_twoSided;
             return ls;
         }
     }
@@ -151,6 +154,8 @@ LightSample AreaLight::sampleLi(const SurfaceInteraction& si, const Vec2f& sampl
             // Area PDF = 1 / Area
             // Convert to solid angle PDF: PDF_solid = PDF_area * dist^2 / |cos|
             ls.pdf = pdf;
+            ls.lightNormal = m_normal;
+            ls.twoSided = m_twoSided;
         } else {
             ls.Li = Color3f::black();
             ls.pdf = 0.0f;
@@ -208,6 +213,38 @@ TriangleLight::TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, 
     m_normal = len > 0.0f ? n / len : Vec3f(0, 1, 0);
 }
 
+TriangleLight::TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Color3f& fallbackRadiance,
+                             const Vec2f& uv0, const Vec2f& uv1, const Vec2f& uv2, const Material* material)
+    : m_p0(p0), m_p1(p1), m_p2(p2), m_radiance(fallbackRadiance), m_uv0(uv0), m_uv1(uv1), m_uv2(uv2),
+      m_material(material) {
+    const Vec3f n = (p1 - p0).cross(p2 - p0);
+    const float len = n.length();
+    m_area = 0.5f * len;
+    m_normal = len > 0.0f ? n / len : Vec3f(0, 1, 0);
+    if (m_material && m_area > 0.0f) {
+        // 4 iç noktada emisyon kestirimi + küçük taban (0.05 × ortalama): büyük siyah üçgendeki
+        // küçük bir LED pikseli LightBVH tarafından sıfırlanmaz → MIS %100 yansız kalır.
+        static constexpr float kBary[4][3] = {
+            {1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f},
+            {0.6f, 0.2f, 0.2f},
+            {0.2f, 0.6f, 0.2f},
+            {0.2f, 0.2f, 0.6f},
+        };
+        Color3f avg(0.0f);
+        for (const auto& b : kBary) {
+            SurfaceInteraction lsi;
+            lsi.point = m_p0 * b[0] + m_p1 * b[1] + m_p2 * b[2];
+            lsi.normal = m_normal;
+            lsi.ng = m_normal;
+            lsi.uv = m_uv0 * b[0] + m_uv1 * b[1] + m_uv2 * b[2];
+            avg += m_material->emitted(lsi);
+        }
+        avg *= 0.25f;
+        const Color3f floorEmit = fallbackRadiance * 0.05f;
+        m_radiance = Color3f(std::max(avg.r, floorEmit.r), std::max(avg.g, floorEmit.g), std::max(avg.b, floorEmit.b));
+    }
+}
+
 float TriangleLight::importance(const Vec3f& p, const Vec3f& n) const {
     const Vec3f d = (m_p0 + m_p1 + m_p2) * (1.0f / 3.0f) - p;
     const float dist2 = d.lengthSquared();
@@ -239,11 +276,14 @@ float TriangleLight::pdfLiHit(const Vec3f& ref, const SurfaceInteraction& hit) c
 
 LightSample TriangleLight::sampleLi(const SurfaceInteraction& si, const Vec2f& sample) const {
     LightSample ls;
-    if (!(m_area > 0.0f) || m_radiance.isBlack()) return ls;
+    if (!(m_area > 0.0f) || (!m_material && m_radiance.isBlack())) return ls;
     // Üçgende düzgün örnek (PBRT-v3 §13.6.5): b = (1 − √u, v·√u). Karekök olmadan noktalar
     // bir köşede yığılırdı. p = b0·p0 + b1·p1 + b2·p2.
     const Vec2f b = uniformSampleTriangle(sample);
-    const Vec3f pLight = m_p0 * (1.0f - b.x - b.y) + m_p1 * b.x + m_p2 * b.y;
+    const float b0 = 1.0f - b.x - b.y;
+    const float b1 = b.x;
+    const float b2 = b.y;
+    const Vec3f pLight = m_p0 * b0 + m_p1 * b1 + m_p2 * b2;
     const Vec3f toLight = pLight - si.point;
     const float distSq = toLight.lengthSquared();
     ls.distance = std::sqrt(distSq);
@@ -251,8 +291,20 @@ LightSample TriangleLight::sampleLi(const SurfaceInteraction& si, const Vec2f& s
     ls.wi = toLight / ls.distance;
     const float pdf = areaSolidAnglePdf(distSq, std::abs(ls.wi.dot(m_normal)), m_area);
     if (!(pdf > 0.0f)) return ls;
-    ls.Li = m_radiance;
+    if (m_material) {
+        SurfaceInteraction lsi;
+        lsi.point = pLight;
+        lsi.normal = m_normal;
+        lsi.ng = m_normal;
+        lsi.uv = m_uv0 * b0 + m_uv1 * b1 + m_uv2 * b2;
+        ls.Li = m_material->emitted(lsi);
+        if (ls.Li.isBlack()) return ls;
+    } else {
+        ls.Li = m_radiance;
+    }
     ls.pdf = pdf;
+    ls.lightNormal = m_normal;
+    ls.twoSided = true;
     return ls;
 }
 
