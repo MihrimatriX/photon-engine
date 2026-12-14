@@ -601,6 +601,40 @@ void DisneyMaterial::setOpacityMap(const std::string& p) {
     if (auto mask = loadOpacityImage(p)) m_opacityTex = std::make_shared<Image>(std::move(*mask));
 }
 
+void DisneyMaterial::setEmissionMap(const std::string& p) {
+    m_emissionMap = p;
+    setEmissionImage(p.empty() ? nullptr : loadMap(p, TextureEncoding::SRGB));
+}
+
+void DisneyMaterial::setEmissionImage(std::shared_ptr<Image> image) {
+    m_emissionTex = std::move(image);
+    m_emissionTexMean = Color3f(1.0f);
+    if (!m_emissionTex || m_emissionTex->width() <= 0 || m_emissionTex->height() <= 0) {
+        m_emissionTex.reset();
+        return;
+    }
+    // Ortalama bir kez hesaplanır: ışık kaydı kararı, GPU ve gerçek zamanlı yol bunu kullanır.
+    double sum[3] = {0.0, 0.0, 0.0};
+    const int w = m_emissionTex->width(), h = m_emissionTex->height();
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const Color3f c = m_emissionTex->getPixel(x, y);
+            sum[0] += c.r;
+            sum[1] += c.g;
+            sum[2] += c.b;
+        }
+    const double inv = 1.0 / (static_cast<double>(w) * static_cast<double>(h));
+    m_emissionTexMean = Color3f(static_cast<float>(sum[0] * inv), static_cast<float>(sum[1] * inv),
+                                static_cast<float>(sum[2] * inv));
+}
+
+Color3f DisneyMaterial::emitted(const SurfaceInteraction& si) const {
+    if (!m_emissionTex || m_emission.isBlack()) return m_emission;
+    const Vec2f uv = textureCoord(si);
+    const Color3f t = m_emissionTex->sampleBilinear(uv.x, uv.y);
+    return m_emission * Color3f(std::max(t.r, 0.0f), std::max(t.g, 0.0f), std::max(t.b, 0.0f));
+}
+
 float DisneyMaterial::opacity(const SurfaceInteraction& si) const {
     if (!m_opacityTex) return m_opacity;
     const Vec2f uv = textureCoord(si);
@@ -660,6 +694,7 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     p.diffuseTransmission = m_diffuseTransmission;
     p.subsurface = m_subsurface;
     p.normal = si.normal;
+    p.baseNormal = si.normal;
     p.tangent = si.tangent;
     p.frontFace = si.frontFace;
     const Vec2f uv = (m_albedoTex || m_roughnessTex || m_metalnessTex || m_normalTex) ? textureCoord(si) : si.uv;
@@ -692,6 +727,7 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
         }
         p.normal = (T * nTs.x + B * nTs.y + si.normal * nTs.z).normalized();
         if (p.normal.dot(si.normal) < 0.0f) p.normal = -p.normal;
+        p.normalMapped = true;
     }
     p.edgeTint = m_edgeTint;
     p.thinFilmThickness = m_thinFilmThickness;
@@ -701,9 +737,42 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     return p;
 }
 
+namespace {
+
+// Normal haritası tutarlılığı (F5.3, [materials-5]). BSDF çerçevesi haritanın büktüğü normalle
+// kurulur, integratör ise kosinüsü bükülmemiş gölgelendirme normaline göre alır. İki düzeltme:
+//
+// 1) Bakış yönü bükülmüş normalin ALTINDA kalıyorsa (sıyırma açısı + güçlü harita) BSDF tanımsızdır
+//    ve piksel siyah kalırdı. Normal, bakışa doğru en az kadar eğilir: n' = n + wo·(ε − n·wo), yani
+//    n'·wo = ε. Blender'ın "ensure_valid_reflection"ıyla aynı fikir; haritanın görünen kısmı değişmez.
+// 2) Lambert'in kosinüsü bükülmüş normale göre olmalı (kabartmanın ışığa dönük yüzü aydınlanır).
+//    f, cos(n', wi) / cos(n, wi) ile çarpılır; integratörün cos(n, wi) çarpanıyla birlikte doğru
+//    kosinüs elde edilir. pdf katı açıdadır, değişmez. wi iki normale göre farklı taraftaysa
+//    (gerçek yüzeyin altından gelen ışık) katkı sıfırdır: ışık sızmaz.
+constexpr float kMinViewCos = 0.02f;
+
+void bendNormalTowardView(DisneyMaterial::ShadingParams& p, const Vec3f& wo) {
+    if (!p.normalMapped) return;
+    const float c = p.normal.dot(wo);
+    if (c >= kMinViewCos || wo.dot(p.baseNormal) <= 0.0f) return;
+    const Vec3f bent = p.normal + wo * (kMinViewCos - c);
+    if (bent.lengthSquared() > 1e-12f) p.normal = bent.normalized();
+}
+
+float normalMapCosScale(const DisneyMaterial::ShadingParams& p, const Vec3f& wi) {
+    if (!p.normalMapped) return 1.0f;
+    const float cosBase = wi.dot(p.baseNormal);
+    const float cosBent = wi.dot(p.normal);
+    if (cosBase * cosBent <= 0.0f || std::abs(cosBase) < 1e-6f) return 0.0f;
+    return cosBent / cosBase;
+}
+
+} // namespace
+
 bool DisneyMaterial::sample(const Vec3f& wo, const SurfaceInteraction& si, const Vec2f& sample,
                             Vec3f& wi, Color3f& brdf, float& pdf) const {
     ShadingParams p = resolve(si);
+    bendNormalTowardView(p, wo);
     Frame frame = shadingFrame(p.normal, p.tangent);
     Vec3f woLocal = frame.toLocal(wo);
 
@@ -743,23 +812,33 @@ bool DisneyMaterial::sample(const Vec3f& wo, const SurfaceInteraction& si, const
     }
 
     wi = frame.toWorld(wiLocal).normalized();
-    brdf = evalLobes(wo, wi, p);
+    brdf = evalLobes(wo, wi, p) * normalMapCosScale(p, wi);
     pdf = pdfLobes(wo, wi, p);
     return pdf > 0.0f;
 }
 
 Color3f DisneyMaterial::eval(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
-    return evalLobes(wo, wi, resolve(si));
+    ShadingParams p = resolve(si);
+    bendNormalTowardView(p, wo);
+    return evalLobes(wo, wi, p) * normalMapCosScale(p, wi);
 }
 
 LobeSplit DisneyMaterial::evalSplit(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
     LobeSplit split;
-    evalLobes(wo, wi, resolve(si), &split);
+    ShadingParams p = resolve(si);
+    bendNormalTowardView(p, wo);
+    evalLobes(wo, wi, p, &split);
+    const float scale = normalMapCosScale(p, wi);
+    split.diffuse *= scale;
+    split.glossy *= scale;
+    split.transmission *= scale;
     return split;
 }
 
 float DisneyMaterial::pdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
-    return pdfLobes(wo, wi, resolve(si));
+    ShadingParams p = resolve(si);
+    bendNormalTowardView(p, wo);
+    return pdfLobes(wo, wi, p);
 }
 
 } // namespace photon
@@ -769,9 +848,10 @@ namespace photon {
 // NEE için: parametreler (dokular dahil) bir kez çözülür, eval ve pdf ikisi de kullanır.
 Color3f DisneyMaterial::evalPdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si,
                                 float& pdfOut) const {
-    const ShadingParams p = resolve(si);
+    ShadingParams p = resolve(si);
+    bendNormalTowardView(p, wo);
     pdfOut = pdfLobes(wo, wi, p);
-    return evalLobes(wo, wi, p);
+    return evalLobes(wo, wi, p) * normalMapCosScale(p, wi);
 }
 
 } // namespace photon
@@ -783,7 +863,8 @@ bool DisneyMaterial::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, f
     out.delta = false;
     out.subsurface = false;
     out.passThrough = false;
-    const ShadingParams p = resolve(si);
+    ShadingParams p = resolve(si);
+    bendNormalTowardView(p, wo);
     const Frame frame = shadingFrame(p.normal, p.tangent);
     const Vec3f woLocal = frame.toLocal(wo);
     if (woLocal.z <= 0.0f) return false;
@@ -825,7 +906,7 @@ bool DisneyMaterial::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, f
         wiLocal.z = -wiLocal.z;
     }
     out.wi = frame.toWorld(wiLocal).normalized();
-    out.f = evalLobes(wo, out.wi, p);
+    out.f = evalLobes(wo, out.wi, p) * normalMapCosScale(p, out.wi);
     out.pdf = pdfLobes(wo, out.wi, p);
     return out.pdf > 0.0f;
 }

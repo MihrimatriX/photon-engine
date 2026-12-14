@@ -129,6 +129,20 @@ Transform Transform::inverse() const {
     return Transform(m_inverse, m_matrix);
 }
 
+bool Transform::isInvertible() const {
+    const Vec3f x(m_matrix.data[0][0], m_matrix.data[1][0], m_matrix.data[2][0]);
+    const Vec3f y(m_matrix.data[0][1], m_matrix.data[1][1], m_matrix.data[2][1]);
+    const Vec3f z(m_matrix.data[0][2], m_matrix.data[1][2], m_matrix.data[2][2]);
+    const float lx = x.length(), ly = y.length(), lz = z.length();
+    // Karşılaştırmalar NaN'da da false verecek biçimde yazıldı.
+    if (!(lx > 1e-12f && ly > 1e-12f && lz > 1e-12f)) return false;
+    if (!std::isfinite(lx) || !std::isfinite(ly) || !std::isfinite(lz)) return false;
+    for (int r = 0; r < 3; ++r)
+        if (!std::isfinite(m_matrix.data[r][3])) return false;
+    const float volume = std::abs(x.cross(y).dot(z));
+    return volume > 1e-9f * lx * ly * lz;
+}
+
 // ─────────────────────────────────────────────────────────────
 // Static factory methods
 // ─────────────────────────────────────────────────────────────

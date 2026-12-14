@@ -27,10 +27,12 @@ std::string userTemplateDir(const std::string& userDir) {
     return pathToUtf8(pathFromUtf8(userDir) / "material_templates");
 }
 
-const char* kFields[] = {"Her ad", "Parça adı", "Malzeme adı"};
+const char* kFields[] = {"Her ad", "Parça adı", "Malzeme adı", "Renk"};
 const char* kFieldTips[] = {"Parça adı, üst grupları ve kaynak dosyadaki malzeme adı",
                             "Yalnız parçanın kendi adı",
-                            "Yalnız kaynak dosyadaki malzeme adı (CAD'de renk: #RRGGBB)"};
+                            "Yalnız kaynak dosyadaki malzeme adı (CAD'de renk: #RRGGBB)",
+                            "Parçanın rengi (CAD'deki renk, yoksa şimdiki malzemenin rengi) yazılan renklere "
+                            "yakınsa. Renkler #RRGGBB, virgülle ayrılır; yakınlık Eşleşme sütunundaki toleranstır"};
 const char* kMatches[] = {"Kelime", "İçerir", "Tam", "İle başlar"};
 
 } // namespace
@@ -249,6 +251,27 @@ void Application::drawMaterialTemplatesWindow() {
             addAndSelect(std::move(t));
         }
         ImGui::SameLine();
+        if (ui::GhostButton(ICON_SCAN_EYE "  Sahneden öğren")) {
+            // Seçili grup (yoksa tüm sahne) içindeki kütüphane atamalarından şablon.
+            SceneNode* from = u.target ? m_s.graph.findByUid(u.target) : nullptr;
+            if (!from) from = m_s.graph.root();
+            int skipped = 0;
+            MaterialTemplate t = learnTemplate(*from, m_s.materials, from == m_s.graph.root() ? "Sahneden öğrenilen"
+                                                                                             : from->name + " şablonu",
+                                               &skipped);
+            if (t.rules.empty()) {
+                setStatus("Öğrenilecek atama yok: parçalara önce kütüphaneden malzeme atayın", true);
+            } else {
+                const size_t n = t.rules.size();
+                addAndSelect(std::move(t));
+                setStatus(std::to_string(n) + " kural öğrenildi" +
+                          (skipped ? " (" + std::to_string(skipped) + " parça atlandı: kütüphane dışı malzeme ya da ayırt edici ad yok)"
+                                   : std::string()));
+            }
+        }
+        ui::Tooltip("Hedefteki (aşağıda: tüm sahne ya da seçim) parçalara elle atadığınız kütüphane malzemelerinden "
+                    "kurallar üretir; aynı ürünün sonraki sürümlerine tek tıkla uygulanır");
+        ImGui::SameLine();
         if (ui::GhostButton(ICON_COPY "  Çoğalt")) {
             MaterialTemplate t = m_s.templates[static_cast<size_t>(u.sel)];
             t.name += " (kopya)";
@@ -346,24 +369,45 @@ void Application::drawMaterialTemplatesWindow() {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputTextWithHint("##pat", "vida, screw, cıvata", &r.pattern)) changed = true;
+            const bool byColor = r.field == MaterialRule::Field::Color;
+            if (byColor) {
+                // Renk kuralı: ilk rengin seçicisi + elle yazılabilen liste.
+                Color3f first(0.5f);
+                parseHexColor(r.pattern.substr(0, r.pattern.find(',')), first);
+                float rgb[3] = {first.r, first.g, first.b};
+                if (ImGui::ColorEdit3("##col", rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+                    const size_t comma = r.pattern.find(',');
+                    r.pattern = hexColor(Color3f(rgb[0], rgb[1], rgb[2])) +
+                                (comma == std::string::npos ? std::string() : r.pattern.substr(comma));
+                    changed = true;
+                }
+                ImGui::SameLine(0, 4);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+            }
+            if (ImGui::InputTextWithHint("##pat", byColor ? "#C81E1E, #A01010" : "vida, screw, cıvata", &r.pattern))
+                changed = true;
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-FLT_MIN);
             int field = static_cast<int>(r.field);
-            if (ImGui::Combo("##field", &field, kFields, 3)) {
+            if (ImGui::Combo("##field", &field, kFields, 4)) {
                 r.field = static_cast<MaterialRule::Field>(field);
                 changed = true;
             }
             ui::Tooltip(kFieldTips[static_cast<int>(r.field)]);
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            int match = static_cast<int>(r.match);
-            if (ImGui::Combo("##match", &match, kMatches, 4)) {
-                r.match = static_cast<MaterialRule::Match>(match);
-                changed = true;
+            if (byColor) {
+                if (ImGui::SliderFloat("##tol", &r.tolerance, 0.0f, 50.0f, "±%.0f")) changed = true;
+                ui::Tooltip("Renk toleransı (CIELAB ΔE): 2 zor fark edilir, 10 aynı rengin tonları, 25 aynı renk ailesi");
+            } else {
+                int match = static_cast<int>(r.match);
+                if (ImGui::Combo("##match", &match, kMatches, 4)) {
+                    r.match = static_cast<MaterialRule::Match>(match);
+                    changed = true;
+                }
+                ui::Tooltip("Kelime: bütün kelime (\"cam\" Camera'yı değil Cam_Kapak'ı bulur; çoğul ve iyelik ekleri "
+                            "sayılır). İçerir: adın herhangi bir yerinde. Tam: adın tamamı. * her parça demektir");
             }
-            ui::Tooltip("Kelime: bütün kelime (\"cam\" Camera'yı değil Cam_Kapak'ı bulur; çoğul ve iyelik ekleri "
-                        "sayılır). İçerir: adın herhangi bir yerinde. Tam: adın tamamı. * her parça demektir");
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (libraryMaterialCombo("##mat", r.materialId)) changed = true;

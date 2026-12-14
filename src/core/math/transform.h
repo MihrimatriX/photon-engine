@@ -71,6 +71,12 @@ public:
     /// Return the inverse transform (swaps matrix and inverse).
     Transform inverse() const;
 
+    /// Dönüşüm bir hacmi koruyor mu (F1.41)? Sıfır/çok küçük ölçekte, bir ekseni yassılmış ya da
+    /// sonlu olmayan matriste false. Böyle bir dönüşümün tersi yoktur: m_inverse birim matristir ve
+    /// onu kullanan ışın dönüşümleri anlamsız sonuç verir. Ölçüt görelidir (eksenlerin oluşturduğu
+    /// hacim / eksen uzunluklarının çarpımı), yani küçük ama düzgün ölçekli (mm'lik) modeller geçer.
+    bool isInvertible() const;
+
     // ── Static factory methods ───────────────────────────────
 
     static Transform translate(const Vec3f& delta);

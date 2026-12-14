@@ -14,6 +14,8 @@
 
 namespace photon {
 
+class Material;
+
 /// @brief Rectangular area light. Radiance leaves the side the normal u × v points to, or both
 /// sides when two-sided (the engine's historical default; KeyShot/V-Ray/Cycles lights are one-sided).
 class AreaLight : public Light {
@@ -84,6 +86,11 @@ private:
 class TriangleLight : public Light {
 public:
     TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Color3f& radiance);
+    /// Dokulu yayıcı (F7.20): ışınım seçilen noktada @p emitter'dan (UV ile) okunur. Üçgenin
+    /// ortalaması kurucuda birkaç noktadan kestirilir; yalnız ışık seçiminin önem ağırlığıdır,
+    /// tahmincinin değerini etkilemez (yansızlık örnek noktasındaki gerçek değerden gelir).
+    TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Material* emitter,
+                  const Vec2f& uv0, const Vec2f& uv1, const Vec2f& uv2);
 
     LightSample sampleLi(const SurfaceInteraction& si, const Vec2f& sample) const override;
     bool isDelta() const override { return false; }
@@ -101,10 +108,15 @@ public:
     const Vec3f& normal() const { return m_normal; }
 
 private:
+    /// Yayıcı malzemenin (b1, b2) barisentrik noktasındaki ışınımı.
+    Color3f texturedRadiance(float b1, float b2) const;
+
     Vec3f m_p0, m_p1, m_p2;
     Vec3f m_normal;
-    Color3f m_radiance;
+    Color3f m_radiance; ///< sabit ışınım; dokulu yayıcıda üçgen ortalaması
     float m_area = 0.0f;
+    const Material* m_emitter = nullptr; ///< dokulu yayıcı (yoksa sabit ışınım)
+    Vec2f m_uv0, m_uv1, m_uv2;
 };
 
 } // namespace photon

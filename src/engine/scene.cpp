@@ -7,6 +7,7 @@
 #include "geometry/sphere.h"
 #include "geometry/triangle.h"
 #include "lights/area_light.h"
+#include "lights/emitter_overlap.h"
 #include "lights/shape_lights.h"
 #include "materials/lambertian.h"
 #include "materials/labeled_material.h"
@@ -18,6 +19,21 @@ namespace photon {
 namespace {
 const std::string kEmptyName;
 constexpr int kMaxSceneLightGroups = 16;
+
+/// Yayıcı mesh'in bir üçgeni için ışık: emisyon dokusu varsa UV'leriyle dokulu, yoksa sabit ışınımlı.
+std::shared_ptr<TriangleLight> makeEmitterTriangle(const TriangleMesh& mesh, size_t tri, const Vec3f& p0,
+                                                   const Vec3f& p1, const Vec3f& p2, const Material* mat,
+                                                   const Color3f& constant) {
+    if (!mat->hasEmissionTexture()) return std::make_shared<TriangleLight>(p0, p1, p2, constant);
+    Vec2f uv0(0.0f), uv1(0.0f), uv2(0.0f);
+    if (mesh.uvs().size() == mesh.positions().size()) {
+        const auto& idx = mesh.indices();
+        uv0 = mesh.uvs()[idx[tri * 3]];
+        uv1 = mesh.uvs()[idx[tri * 3 + 1]];
+        uv2 = mesh.uvs()[idx[tri * 3 + 2]];
+    }
+    return std::make_shared<TriangleLight>(p0, p1, p2, mat, uv0, uv1, uv2);
+}
 } // namespace
 
 void Scene::addShape(std::shared_ptr<Shape> shape) {
@@ -31,8 +47,7 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
         const Material* mat = inst->material();
         if (!mat || !inst->mesh()) return;
         if (mat->transmitsShadows()) m_shadowTransmitters = true;
-        SurfaceInteraction si;
-        const Color3f emission = mat->emitted(si);
+        const Color3f emission = mat->averageEmission();
         if (emission.isBlack()) return;
         m_meshEmitterBase[inst.get()] = static_cast<int>(m_lightPtrs.size());
         const Transform& xf = inst->transform0();
@@ -40,8 +55,8 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
         for (size_t i = 0; i < m.numTriangles(); ++i) {
             Vec3f p0, p1, p2;
             m.triangleVertices(i, p0, p1, p2);
-            auto light = std::make_shared<TriangleLight>(xf.transformPoint(p0), xf.transformPoint(p1),
-                                                         xf.transformPoint(p2), emission);
+            auto light = makeEmitterTriangle(m, i, xf.transformPoint(p0), xf.transformPoint(p1),
+                                             xf.transformPoint(p2), mat, emission);
             m_lights.push_back(light);
             m_lightPtrs.push_back(light.get());
         }
@@ -54,14 +69,13 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
     // Emisyonlu mesh (ör. LED panel malzemesi) → her üçgeni bir ışık; ışık BVH'si yakın ve bize
     // bakan üçgenleri seçer. Alan ışığı dörtgenleri mesh değil Triangle olduğu için iki kez
     // kaydedilmez. Sıfır alanlı üçgenler de yer tutar ki sıra = base + primIndex kalsın.
-    SurfaceInteraction si;
-    Color3f emission = mesh->material()->emitted(si);
+    const Color3f emission = mesh->material()->averageEmission();
     if (emission.isBlack()) return;
     m_meshEmitterBase[mesh.get()] = static_cast<int>(m_lightPtrs.size());
     for (size_t i = 0; i < mesh->numTriangles(); ++i) {
         Vec3f p0, p1, p2;
         mesh->triangleVertices(i, p0, p1, p2);
-        auto light = std::make_shared<TriangleLight>(p0, p1, p2, emission);
+        auto light = makeEmitterTriangle(*mesh, i, p0, p1, p2, mesh->material(), emission);
         m_lights.push_back(light);
         m_lightPtrs.push_back(light.get());
     }
@@ -141,6 +155,24 @@ void Scene::setPreferOwnBvh(bool own) {
 void Scene::buildAccelerator() {
     m_lightSampler.build(m_lightPtrs, m_environment.get());
 
+    // ── Uyarılar ──
+    m_warnings.clear();
+    if (!m_degenerateNodes.empty()) {
+        std::string names;
+        for (size_t i = 0; i < m_degenerateNodes.size() && i < 3; ++i)
+            names += (i ? ", " : "") + m_degenerateNodes[i];
+        if (m_degenerateNodes.size() > 3) names += ", …";
+        m_warnings.push_back(std::to_string(m_degenerateNodes.size()) +
+                             " nesne sıfır ölçekli olduğu için render edilmedi (" + names +
+                             "). Ölçeğini Nesne sekmesinden düzeltin.");
+    }
+    if (const size_t pairs = countOverlappingEmitters(m_lightPtrs); pairs > 0) {
+        m_warnings.push_back(std::to_string(pairs) +
+                             " yayıcı yüzey çifti aynı düzlemde üst üste biniyor (ör. üst üste kopyalanmış "
+                             "LED'ler ya da ışıklar): bu bölgelerde ışık eksik hesaplanır. Çakışan kopyaları "
+                             "silin ya da aralarında boşluk bırakın.");
+    }
+
     // ── Light Linking & Shadow Linking tabloları ──
     m_lightLinks.clear();
     m_lightLinks.resize(m_lightPtrs.size());
@@ -217,6 +249,8 @@ void Scene::reset() {
     m_materials.clear();
     m_shapeOwner.clear();
     m_shapeNames.clear();
+    m_warnings.clear();
+    m_degenerateNodes.clear();
     m_materialNames.clear();
     m_emitterOfShape.clear();
     m_meshEmitterBase.clear();

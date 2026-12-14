@@ -869,9 +869,13 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
         }
     }
 
-    // Emisyon: faktör × güç; doku ortalaması (motor emisyonu sabittir).
-    Color3f emit = colorInput(color3(m->emissive_factor), m->emissive_texture, "emisyon", ctx);
+    // Emisyon: faktör × güç × doku (F7.20: doku artık ortalanmaz, yüzeyde okunur ve ışık olarak
+    // örneklenir). Aydınlatmasız (unlit) malzemede taban rengiyle toplandığı için ortalama kalır.
+    const std::string emitFile = m->unlit ? std::string() : viewFile(m->emissive_texture, ctx);
+    Color3f emit = emitFile.empty() ? colorInput(color3(m->emissive_factor), m->emissive_texture, "emisyon", ctx)
+                                    : color3(m->emissive_factor);
     if (m->has_emissive_strength) emit = emit * std::max(0.0f, m->emissive_strength.emissive_strength);
+    if (!emitFile.empty() && !emit.isBlack()) d->setEmissionMap(emitFile);
     if (m->unlit) {
         // Işıktan etkilenmeyen yüzey: rengini kendisi yayar (arka planlar, etiketler).
         emit = emit + (baseView ? colorInput(base, *baseView, "aydınlatmasız taban rengi", ctx) : base);

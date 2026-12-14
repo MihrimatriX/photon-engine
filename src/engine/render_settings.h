@@ -61,6 +61,11 @@ struct RenderSettings {
     /// örnek; sınırsız ilerlemeli render için güvenli). RenderSession, örnek sayısı baştan belli
     /// olan son render'da bunu hedef örnek sayısına çeker; bütçeyi aşan örnekler Owen-Sobol'dur.
     int blueNoiseBudget = 0;
+    /// Örnekleme tohumu: aynı tohum aynı görüntüyü verir (bit bit). Animasyon, turntable ve
+    /// patlatma karelerinde kare numarasıdır: desen kareler arasında sabit kalırsa gürültü
+    /// görüntünün üstünde duran bir "kirli cam" gibi görünür ve zamansal gürültü giderme onu
+    /// ayrıntı sanar (F5.16). Tek karede 0 kalır ki sonuç yinelenebilir olsun.
+    uint32_t seed = 0;
 
     // ── Prodüksiyon özellikleri (v0.4 / v0.5) ──
     bool motionBlur = false;           ///< Kamera ve nesne hareket bulanıklığı (t ∈ [0, 1])

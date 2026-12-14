@@ -17,6 +17,8 @@ add_executable(photon_tests
     test_product.cpp
     test_stratified.cpp
     test_mesh_light.cpp
+    test_textured_emission.cpp
+    test_scene_warnings.cpp
     test_import.cpp
     test_ortho.cpp
     test_loader_limits.cpp

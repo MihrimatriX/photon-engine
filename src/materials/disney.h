@@ -88,6 +88,16 @@ public:
     /// Thin-surface diffuse transmission. Burley random-walk SSS does not fit this BRDF.
     void setDiffuseTransmission(float v) { m_diffuseTransmission = std::clamp(v, 0.0f, 1.0f); }
     void setEmission(const Color3f& e) { m_emission = e; }
+    /// Yayım rengi × gücü (dokusuz değer; doku varsa onunla çarpılır, glTF'teki gibi).
+    const Color3f& emissionColor() const { return m_emission; }
+    /// Emisyon dokusu (sRGB): ekran görüntüsü, LED matrisi, ışıklı tabela. emitted(si) noktadaki
+    /// değeri verir; yayıcı üçgenler ışık olarak bu dokuyla örneklenir.
+    void setEmissionMap(const std::string& p);
+    void setEmissionImage(std::shared_ptr<Image> image);
+    const std::string& emissionMap() const { return m_emissionMap; }
+    std::shared_ptr<const Image> emissionImage() const { return m_emissionTex; }
+    bool hasEmissionTexture() const override { return m_emissionTex != nullptr; }
+    Color3f averageEmission() const override { return m_emission * m_emissionTexMean; }
 
     /// Yüzey altı saçılımı (Blender 4 Principled ile aynı anlam): difüz lobun bu oranı
     /// cismin İÇİNDE rastgele yürüyüşle taşınır (mum, yeşim, deri, sabun, süt, meyve).
@@ -159,7 +169,7 @@ public:
     bool transmitsShadows() const override { return m_opacity < 1.0f || m_opacityTex != nullptr; }
     Color3f shadowTransmittance(const SurfaceInteraction& si, const Vec3f& dir) const override;
 
-    Color3f emitted(const SurfaceInteraction&) const override { return m_emission; }
+    Color3f emitted(const SurfaceInteraction& si) const override;
 
     /// Yüklü doku görüntüleri (gerçek zamanlı mod GPU'ya yükler); yoksa nullptr.
     std::shared_ptr<const Image> albedoImage() const { return m_albedoTex; }
@@ -205,6 +215,9 @@ public:
         Vec3f normal{0, 1, 0};
         Vec3f tangent{1, 0, 0};
         bool frontFace = true;
+        /// Normal haritası uygulanmadan önceki gölgelendirme normali (integratörün kosinüsü buna göre).
+        Vec3f baseNormal{0, 1, 0};
+        bool normalMapped = false;    ///< normal haritası p.normal'i baseNormal'den ayırdı mı
     };
     ShadingParams resolve(const SurfaceInteraction& si) const;
 
@@ -245,6 +258,9 @@ private:
     std::string m_roughnessMap;
     std::string m_metalnessMap;
     std::string m_opacityMap;
+    std::string m_emissionMap;
+    std::shared_ptr<Image> m_emissionTex;
+    Color3f m_emissionTexMean{1.0f}; ///< dokunun ortalaması (doku yoksa 1)
     std::shared_ptr<Image> m_albedoTex;
     std::shared_ptr<Image> m_normalTex;
     std::shared_ptr<Image> m_roughnessTex;

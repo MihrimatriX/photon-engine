@@ -2,6 +2,11 @@
 // konumlara uygulanması ve OBJ/MTL Kd renginin Lambertian malzemeye atanması.
 // Küçük dosyalar geçici klasöre yazılıp yüklenir.
 #include <gtest/gtest.h>
+#include <cmath>
+#include "core/image/image_io.h"
+#include "core/image/image.h"
+#include "materials/dielectric.h"
+#include "materials/disney.h"
 #include "io/gltf_loader.h"
 #include "io/obj_loader.h"
 #include "materials/lambertian.h"
@@ -79,10 +84,83 @@ TEST(ObjLoader, MtlDiffuseIsAssigned) {
     fs::remove_all(dir);
     ASSERT_EQ(loaded.meshes.size(), 1u);
     ASSERT_EQ(loaded.materials.size(), 1u);
-    auto* lambert = dynamic_cast<Lambertian*>(loaded.materials[0].get());
-    ASSERT_NE(lambert, nullptr);
-    EXPECT_NEAR(lambert->albedo().r, 0.2f, 1e-4f);
-    EXPECT_NEAR(lambert->albedo().g, 0.8f, 1e-4f);
-    EXPECT_NEAR(lambert->albedo().b, 0.1f, 1e-4f);
+    // Yalnız Kd verilmiş: speküleri kapalı (Ks = 0) saf difüz, düzenlenebilir malzeme.
+    auto* d = dynamic_cast<DisneyMaterial*>(loaded.materials[0].get());
+    ASSERT_NE(d, nullptr);
+    EXPECT_NEAR(d->baseColor().r, 0.2f, 1e-4f);
+    EXPECT_NEAR(d->baseColor().g, 0.8f, 1e-4f);
+    EXPECT_NEAR(d->baseColor().b, 0.1f, 1e-4f);
+    EXPECT_NEAR(d->specular(), 0.0f, 1e-6f);
+    EXPECT_NEAR(d->metallic(), 0.0f, 1e-6f);
     EXPECT_EQ(loaded.meshes[0]->numTriangles(), 1u);
+}
+
+// F4.17: MTL'nin tamamı eşlenir (parlaklık, PBR uzantısı, dokular, saydamlık, ışıma, cam) ve aynı
+// malzemeyi kullanan parçalar onu paylaşır.
+TEST(ObjLoader, MtlMapsToEditableMaterials) {
+    namespace fs = std::filesystem;
+    fs::path dir = fs::temp_directory_path() / "photon_obj_mtl_full";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "tex");
+    {
+        Image albedo(4, 4), normal(4, 4), bump(4, 4);
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) {
+                albedo.setPixel(x, y, Color3f(0.9f, 0.1f, 0.1f));
+                normal.setPixel(x, y, Color3f(0.5f, 0.5f, 1.0f));
+                bump.setPixel(x, y, Color3f(0.5f));
+            }
+        ASSERT_TRUE(saveImagePNG(albedo, (dir / "tex" / "wood.png").string(), ToneMapOperator::Linear, 0.0f));
+        ASSERT_TRUE(saveImagePNG(normal, (dir / "tex" / "wood_n.png").string(), ToneMapOperator::Linear, 0.0f));
+        ASSERT_TRUE(saveImagePNG(bump, (dir / "tex" / "gray_bump.png").string(), ToneMapOperator::Linear, 0.0f));
+    }
+    {
+        std::ofstream mtl(dir / "m.mtl");
+        mtl << "newmtl phong\nKd 0.5 0.4 0.3\nKs 0.5 0.5 0.5\nNs 198\n"
+               // Windows'tan taşınmış mutlak yol: dosya adı OBJ'nin yanındaki tex/ altında değil,
+               // ama göreli yol ters eğik çizgiyle yazılmış olan bulunur.
+               "map_Kd tex\\wood.png\nmap_Bump tex/wood_n.png\n"
+               "newmtl pbr\nKd 0.9 0.9 0.9\nPr 0.35\nPm 1.0\nPc 0.6\nPcr 0.1\nmap_Bump tex/gray_bump.png\n"
+               "newmtl glass\nKd 0.2 0.6 0.3\nNi 1.45\nNs 900\nillum 7\n"
+               "newmtl ghost\nKd 0.7 0.7 0.7\nd 0.25\nKe 2 1 0.5\n";
+    }
+    {
+        std::ofstream obj(dir / "m.obj");
+        obj << "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n"
+               "o a\nusemtl phong\nf 1/1 2/2 3/3\n"
+               "o b\nusemtl pbr\nf 2/1 4/2 3/3\n"
+               "o c\nusemtl glass\nf 1/1 2/2 4/3\n"
+               "o d\nusemtl ghost\nf 1/1 4/2 3/3\n"
+               "o e\nusemtl phong\nf 4/1 2/2 3/3\n";
+    }
+    auto loaded = ObjLoader::load((dir / "m.obj").string(), nullptr);
+    ASSERT_EQ(loaded.materials.size(), 5u);
+
+    auto* phong = dynamic_cast<DisneyMaterial*>(loaded.materials[0].get());
+    ASSERT_NE(phong, nullptr);
+    EXPECT_NEAR(phong->specular(), 0.5f, 1e-3f);
+    EXPECT_NEAR(phong->roughness(), std::pow(2.0f / 200.0f, 0.25f), 1e-3f); // α = √(2/(Ns+2)) = 0.1
+    EXPECT_FALSE(phong->albedoMap().empty());
+    EXPECT_NEAR(phong->baseColor().r, 1.0f, 1e-6f); // doku rengin kendisi
+    EXPECT_FALSE(phong->normalMap().empty()) << "mavimsi map_Bump normal haritasıdır";
+    EXPECT_EQ(loaded.materials[4].get(), loaded.materials[0].get()) << "aynı usemtl aynı malzemeyi paylaşır";
+
+    auto* pbr = dynamic_cast<DisneyMaterial*>(loaded.materials[1].get());
+    ASSERT_NE(pbr, nullptr);
+    EXPECT_NEAR(pbr->roughness(), 0.35f, 1e-4f);
+    EXPECT_NEAR(pbr->metallic(), 1.0f, 1e-4f);
+    EXPECT_NEAR(pbr->clearCoat(), 0.6f, 1e-4f);
+    EXPECT_TRUE(pbr->normalMap().empty()) << "gri kabartma haritası normal haritası sanılmaz";
+
+    auto* glass = dynamic_cast<Dielectric*>(loaded.materials[2].get());
+    ASSERT_NE(glass, nullptr);
+    EXPECT_NEAR(glass->ior(), 1.45f, 1e-4f);
+    EXPECT_NEAR(glass->tint().g, 0.6f, 1e-4f);
+
+    auto* ghost = dynamic_cast<DisneyMaterial*>(loaded.materials[3].get());
+    ASSERT_NE(ghost, nullptr);
+    EXPECT_NEAR(ghost->baseOpacity(), 0.25f, 1e-4f);
+    EXPECT_NEAR(ghost->emissionColor().r, 2.0f, 1e-4f);
+    EXPECT_NEAR(ghost->emissionColor().b, 0.5f, 1e-4f);
+    fs::remove_all(dir);
 }
