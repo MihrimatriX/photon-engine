@@ -1740,7 +1740,7 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         gm.sheenR_dTrans = gpu::Vec4{0.3f, 0.0f, 0.0f, 0.0f};
 
         if (const auto* d = dynamic_cast<const DisneyMaterial*>(mat)) {
-            const Color3f emit = d->emitted(dummySi);
+            const Color3f emit = d->averageEmission(); // GPU çekirdeği emisyon dokusunu okumaz: ortalama
             uint32_t mf = 0u;
             if (d->textureMapping() == DisneyMaterial::TextureMapping::Box) mf |= 2u;
             if (d->transmitsShadows()) mf |= 4u;

@@ -3,6 +3,7 @@
 #include "core/math/constants.h"
 #include "core/math/frame.h"
 #include "core/sampling/sampling.h"
+#include "materials/material.h"
 #include <algorithm>
 #include <cmath>
 
@@ -208,6 +209,34 @@ TriangleLight::TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, 
     m_normal = len > 0.0f ? n / len : Vec3f(0, 1, 0);
 }
 
+TriangleLight::TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Material* emitter,
+                             const Vec2f& uv0, const Vec2f& uv1, const Vec2f& uv2)
+    : TriangleLight(p0, p1, p2, Color3f::black()) {
+    m_emitter = emitter;
+    m_uv0 = uv0;
+    m_uv1 = uv1;
+    m_uv2 = uv2;
+    if (!m_emitter) return;
+    // Üçgen ortalaması: 8×8 katmanlı nokta (hücre ortaları, üçgene eşlenmiş).
+    constexpr int kGrid = 8;
+    Color3f sum = Color3f::black();
+    for (int j = 0; j < kGrid; ++j)
+        for (int i = 0; i < kGrid; ++i) {
+            const Vec2f b = uniformSampleTriangle(Vec2f((i + 0.5f) / kGrid, (j + 0.5f) / kGrid));
+            sum += texturedRadiance(b.x, b.y);
+        }
+    m_radiance = sum * (1.0f / (kGrid * kGrid));
+}
+
+Color3f TriangleLight::texturedRadiance(float b1, float b2) const {
+    SurfaceInteraction hit;
+    const float b0 = 1.0f - b1 - b2;
+    hit.point = m_p0 * b0 + m_p1 * b1 + m_p2 * b2;
+    hit.normal = hit.ng = m_normal;
+    hit.uv = m_uv0 * b0 + m_uv1 * b1 + m_uv2 * b2;
+    return m_emitter->emitted(hit);
+}
+
 float TriangleLight::importance(const Vec3f& p, const Vec3f& n) const {
     const Vec3f d = (m_p0 + m_p1 + m_p2) * (1.0f / 3.0f) - p;
     const float dist2 = d.lengthSquared();
@@ -251,7 +280,7 @@ LightSample TriangleLight::sampleLi(const SurfaceInteraction& si, const Vec2f& s
     ls.wi = toLight / ls.distance;
     const float pdf = areaSolidAnglePdf(distSq, std::abs(ls.wi.dot(m_normal)), m_area);
     if (!(pdf > 0.0f)) return ls;
-    ls.Li = m_radiance;
+    ls.Li = m_emitter ? texturedRadiance(b.x, b.y) : m_radiance;
     ls.pdf = pdf;
     return ls;
 }

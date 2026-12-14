@@ -159,13 +159,14 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         j["anisotropy"] = d->anisotropy();
         j["sheen"] = d->sheen();
         j["diffuseTransmission"] = d->diffuseTransmission();
-        j["emission"] = col3(d->emitted(si));
+        j["emission"] = col3(d->emissionColor());
         json maps = json::object();
         if (!d->albedoMap().empty()) maps["albedo"] = paths(d->albedoMap());
         if (!d->normalMap().empty()) maps["normal"] = paths(d->normalMap());
         if (!d->roughnessMap().empty()) maps["roughness"] = paths(d->roughnessMap());
         if (!d->metalnessMap().empty()) maps["metalness"] = paths(d->metalnessMap());
         if (!d->opacityMap().empty()) maps["opacity"] = paths(d->opacityMap());
+        if (!d->emissionMap().empty()) maps["emission"] = paths(d->emissionMap());
         if (!maps.empty()) j["maps"] = maps;
         j["mapping"] = d->textureMapping() == DisneyMaterial::TextureMapping::Box ? "box" : "uv";
         j["texScale"] = d->textureScale();
@@ -237,6 +238,7 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
         if (maps->contains("roughness")) d->setRoughnessMap(resolvePath((*maps)["roughness"].get<std::string>(), base));
         if (maps->contains("metalness")) d->setMetalnessMap(resolvePath((*maps)["metalness"].get<std::string>(), base));
         if (maps->contains("opacity")) d->setOpacityMap(resolvePath((*maps)["opacity"].get<std::string>(), base));
+        if (maps->contains("emission")) d->setEmissionMap(resolvePath((*maps)["emission"].get<std::string>(), base));
     }
     applyAdvanced(*d);
     return d;

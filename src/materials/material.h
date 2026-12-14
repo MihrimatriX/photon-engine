@@ -172,6 +172,17 @@ public:
         return Color3f::black();
     }
 
+    /// Yayım yüzey üzerinde değişiyor mu (emisyon dokusu: ekran, LED panel, neon tabela)? Öyleyse
+    /// sahne her yayıcı üçgene malzemeyi ve UV'leri verir; ışık örneklemesi seçilen noktadaki
+    /// gerçek değeri okur (F7.20). Değilse emitted() her yerde aynıdır.
+    virtual bool hasEmissionTexture() const { return false; }
+    /// Yüzey ortalaması yayım: ışık kaydı kararı ve doku okuyamayan yollar (GPU, gerçek zamanlı
+    /// önizleme) için. Varsayılan: sabit yayım.
+    virtual Color3f averageEmission() const {
+        SurfaceInteraction si;
+        return emitted(si);
+    }
+
     /// Kesişim noktasında gerçekte hangi malzemenin geçerli olduğu. Scene::intersect her isabette
     /// çağırır; etiketli malzeme (LabeledMaterial) noktayı bir etikete ya da alttaki malzemeye atar
     /// ve gerekirse @p si'nin doku koordinatını etiketinkiyle değiştirir. Varsayılan: kendisi.

@@ -47,6 +47,7 @@ struct MaterialPreset {
     std::string roughnessMap;
     std::string metalnessMap; ///< B kanalı (glTF kuralı); gri dokuda hepsi aynı
     std::string opacityMap;  ///< Maske: alfa ya da gri (yaprak, file, etiket)
+    std::string emissionMap; ///< Emisyon dokusu (ekran, LED panel); yayım = baseColor × emissive × doku
     float opacity = 1.0f;    ///< Doku varsa onunla çarpılır
     bool boxMapping = false; ///< UV yerine kutu (triplanar) eşleme
     float texScale = 1.0f;
