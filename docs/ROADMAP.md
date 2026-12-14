@@ -4,7 +4,7 @@ Tarih: 2026-12-13.
 
 Rakiplerle (V-Ray, Octane, Corona, Arnold, RenderMan) aradaki en büyük fark özellik sayısı değil, hız ve kanıttır: bu yüzden sıra 1 → 2 → 3, diğer aşamalar araya serpiştirilir.
 
-Görev listesinde 57 açık ve 7 yarım madde var; bu belge onları hedefe göre yedi aşamaya dizer. Madde kimlikleri (F9.11 gibi) [`memory-bank/01-gorevler.md`](../memory-bank/01-gorevler.md) dosyasına gider; her maddenin ayrıntısı ve kanıtı oradadır. Efor sütunu tahmindir, ölçülmedi: K birkaç gün, O 1–2 hafta, B 3 hafta ve üstü.
+Görev listesinde 54 açık ve 7 yarım madde var (2026-12-14: F5.3, F1.41 ve F4.17 kapandı; F7.20, F4.27 ve F5.16'nın birer parçası yapıldı); bu belge onları hedefe göre yedi aşamaya dizer. Madde kimlikleri (F9.11 gibi) [`memory-bank/01-gorevler.md`](../memory-bank/01-gorevler.md) dosyasına gider; her maddenin ayrıntısı ve kanıtı oradadır. Efor sütunu tahmindir, ölçülmedi: K birkaç gün, O 1–2 hafta, B 3 hafta ve üstü.
 
 ```mermaid
 flowchart TB
@@ -66,9 +66,8 @@ Bitiş ölçütü, her madde için bir referans karşılaştırması ya da fır�
 | --- | --- | --- |
 | Faz 10 | Kostikler: yol kılavuzluğunu varsayılan yapmak ya da cam arkası için MNEE | O |
 | Yeni bulgu | Pürüzlü camda sıyırma açısında %12 enerji kaybı (çoklu saçılma telafisi yok) | O |
-| F5.3 | Normal haritasında siyah lekeler (gölgelendirme normali tutarlılığı) | K |
 | F7.7 | Normal haritası dikişleri (MikkTSpace teğetleri) | K |
-| F7.20 | Dokulu emisyon (ekran, LED panel); şimdi dokunun ortalaması alınıyor | O |
+| F7.20 | Dokulu emisyon CPU'da yapıldı (2026-12-14); GPU çekirdeklerinde hâlâ dokunun ortalaması | K |
 | Faz 10 | Cam içindeki bulanık sıvıda doğrudan ışık örneklemesi | O |
 | Faz 10 | Deformasyon hareket bulanıklığı | O |
 | F5.2, F5.12 | BSDF arayüzünün sadeleşmesi, albedoya göre lob seçimi | O |

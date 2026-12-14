@@ -261,4 +261,9 @@ Kaynak bağlantılarının çoğu 2026-10-02'de yeniden doğrulanmadı; ilk kull
   - **Bu bulut makinesinde GPU testleri koşturulabiliyor:** `VK_ICD_FILENAMES=/opt/swiftshader-llvm-fast/vk_swiftshader_icd.json` (SwiftShader; megakernel, wavefront ve ray query yolları, 8 test ~3 dk). OpenUSD de `scripts/build_usd.sh` ile ~75 dk'da (3 iş) derlendi; USD + GPU ile 401 test geçiyor.
   - Düzeltme: geçen notta "Yenile USD/Rhino/Alembic'te birimi sıfırlayabilir" denmişti; yanlış. Üç yükleyici de birimi kök dönüşüme yazıyor, Yenile kök dönüşümü koruyor.
 - **2026-12-13 (oturum 23 sonu):** PR #24 birleşti, ana dal yeşil. `docs/ROADMAP.md` açık 57 + yarım 7 maddeyi yedi aşamaya dizen güncel yol haritası oldu (sıra: hız → gerçekçilik → kanıt; diğerleri araya). Üç karar kullanıcıda: GPU donanımı geldi mi, displacement / saç / spektral alınacak mı, ticari hedef.
-
+- **2026-12-14 (oturum 24, bulut, dal `claude/dreamy-faraday-26bxoy`, PR açılmadı):** Yol haritasından bu makinede doğrulanabilen maddeler alındı (gerçek GPU yok → 2., 5. ve 6. aşama).
+  - Kapandı: **F5.3** (normal haritası: bükülmüş normal + kosinüs düzeltmesi), **F1.41** (tersi olmayan dönüşümler + `Scene::warnings()`; eş düzlemli örtüşen yayıcı uyarısı da aynı kanalda), **F4.17** (MTL → Disney/cam).
+  - Parça: **F7.20** dokulu emisyon (CPU; üçgen başına dokulu ışık), **F4.27** renk toleranslı kural + "Sahneden öğren", **F5.16** kare başına tohum (`--seed`).
+  - Doğrulama: USD/OCCT/OpenVDB'siz derlemede 371 test geçiyor, 16 atlanıyor. **Koşmayanlar:** USD ve Rhino testleri (bu oturumda USD derlenmedi), Windows/MSVC derlemesi, arayüz değişikliklerinin gözle kontrolü (özellikler paneli "Işıma" yuvası, şablon penceresi, gizmo uyarısı). PR açılırsa önce CI'a bakılacak.
+  - Bilinen eksik: GPU çekirdekleri dokulu emisyonu ve tohumu bilmiyor (ortalama emisyon, sabit tohum); CPU ile GPU bu iki durumda ayrışır.
+  - Sıradaki küçükler: F6.3 (su geçirmez üçgen), F7.7 (MikkTSpace), F2.10–F2.11 testleri, pürüzlü cam çoklu saçılma telafisi.

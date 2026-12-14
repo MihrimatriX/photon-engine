@@ -1282,8 +1282,9 @@ Dosya güvenilmez girdi sayılır: boyut sınırları, indeks doğrulaması ve s
 ### `src/io/obj_loader.h`
 
 obj_loader.h — Wavefront OBJ (+ MTL) model yükleyicisinin arayüzü.
-Her OBJ şekli malzeme kimliğine göre ayrı TriangleMesh'lere bölünür; MTL'deki Kd
-(dağınık renk) Lambertian malzemeye dönüşür. Sahne katmanındaki içe aktarma bunu çağırır.
+Her OBJ şekli malzeme kimliğine göre ayrı TriangleMesh'lere bölünür; MTL malzemeleri
+(renk, parlaklık, PBR uzantısı, dokular, saydamlık, ışıma) motorun düzenlenebilir malzemelerine
+çevrilir: DisneyMaterial, cam için Dielectric. Sahne katmanındaki içe aktarma bunu çağırır.
 
 ### `src/io/rhino_loader.cpp`
 
@@ -1362,6 +1363,19 @@ directional_light.cpp — Yönlü ışığın örneklenmesi.
 
 directional_light.h — Yönlü (güneş benzeri) ışık: sonsuz uzakta, paralel ışınlar.
 Delta ışıktır: tek bir yönden gelir, konumu yoktur; gölge ışınları sonsuza kadar uzanır.
+
+### `src/lights/emitter_overlap.cpp`
+
+emitter_overlap.cpp — Eş düzlemli örtüşen yayıcıların bulunması: düzleme göre kovalama, düzlem
+içinde süpürme (sweep) ve iki boyutlu ayırıcı eksen testi (SAT).
+
+### `src/lights/emitter_overlap.h`
+
+emitter_overlap.h — Aynı düzlemde üst üste binen yayıcı yüzeyleri sayar.
+Eş düzlemli örtüşen yayıcılarda (CAD'de üst üste kopyalanmış LED'ler, aynı yere iki kez konmuş
+alan ışığı) BSDF ışını yalnız birine çarpar, ışık örneklemesi ise her birini ayrı sayar: MIS
+tutarsızlaşır ve enerji kaybolur (bulgu [lighting-2026-12-12]). Render bunu düzeltemez; kullanıcı
+uyarılır.
 
 ### `src/lights/environment_light.cpp`
 
@@ -1499,6 +1513,7 @@ Ek seçenekler: --threads N, --no-denoise, --bounces N, --stats stats.json,
   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
   --sampler blue-noise|sobol (örnekleme deseni; varsayılan mavi gürültü),
+  --seed N (örnekleme tohumu; aynı tohum aynı görüntü, kare dizisinde kare numarası),
   --fnumber 8 --shutter-speed 1/125 --iso 100 (fotoğrafik pozlama; bu üçlü 0 EV'dir),
   --passes (çok katmanlı EXR: ışık geçişleri, derinlik, konum, ID'ler, albedo, normal),
   --device auto|cpu|cuda:0 (render cihazı), --list-devices (makinedeki cihazlar)
