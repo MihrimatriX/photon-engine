@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include "engine/render_device.h"
 #include "engine/scene.h"
+#include "geometry/hair_curves.h"
 #include "scene/model_import.h"
 #include "scene/project_io.h"
 #include "scene/scene_graph.h"
@@ -446,8 +447,8 @@ TEST(VolumeScene, ImportSaveLoadRoundTrip) {
     std::filesystem::remove_all(dir);
 }
 
-// GPU cihazları hacmi henüz render etmez: hacimli sahnede GPU isteği CPU'ya çevrilir (sessizce
-// kaybolmasın), hacimsiz sahnede istek olduğu gibi kalır.
+// Hacimli sahneler artık Vulkan GPU'da (F7.22) doğrudan render edilir; yalnızca saç/kürk
+// eğrileri (HairCurves) GPU'da desteklenmediği için CPU'ya düşer.
 TEST(VolumeScene, GpuRequestFallsBackToCpu) {
     Scene empty;
     EXPECT_EQ(deviceForScene("vulkan:0", &empty), "vulkan:0");
@@ -458,11 +459,25 @@ TEST(VolumeScene, GpuRequestFallsBackToCpu) {
     withVolume.addVolume(std::make_shared<GridVolume>(constantAsset(4, 0.25f), VolumeParams{}, Transform()));
     ASSERT_TRUE(withVolume.hasVolumes());
     std::string note;
-    EXPECT_EQ(deviceForScene("vulkan:0", &withVolume, &note), "cpu");
-    EXPECT_FALSE(note.empty());
-    EXPECT_EQ(deviceForScene("hybrid", &withVolume), "cpu");
-    EXPECT_EQ(deviceForScene("auto", &withVolume), "cpu");
-    note.clear();
+    EXPECT_EQ(deviceForScene("vulkan:0", &withVolume, &note), "vulkan:0");
+    EXPECT_TRUE(note.empty());
+    EXPECT_EQ(deviceForScene("hybrid", &withVolume), "hybrid");
+    EXPECT_EQ(deviceForScene("auto", &withVolume), "auto");
     EXPECT_EQ(deviceForScene("cpu", &withVolume, &note), "cpu");
+    EXPECT_TRUE(note.empty());
+
+    Scene withHair;
+    auto hair = std::make_shared<HairCurves>(nullptr);
+    hair->addStrand({Vec3f(0, 0, 0), Vec3f(0, 1, 0)}, 0.01f, 0.005f);
+    hair->build();
+    withHair.addShape(hair);
+    ASSERT_TRUE(withHair.hasHair());
+    note.clear();
+    EXPECT_EQ(deviceForScene("vulkan:0", &withHair, &note), "cpu");
+    EXPECT_FALSE(note.empty());
+    EXPECT_EQ(deviceForScene("hybrid", &withHair), "cpu");
+    EXPECT_EQ(deviceForScene("auto", &withHair), "cpu");
+    note.clear();
+    EXPECT_EQ(deviceForScene("cpu", &withHair, &note), "cpu");
     EXPECT_TRUE(note.empty());
 }

@@ -77,6 +77,20 @@ void Application::rebuildScene(bool interactive) {
     m_s.sceneDirtyInteractive = m_s.sceneDirtyInteractive || interactive;
 }
 
+void Application::updateEnvironmentFast(bool interactive) {
+    m_s.documentDirty = true;
+    if (!m_s.compiled || m_s.sceneDirty) {
+        rebuildScene(interactive);
+        return;
+    }
+    auto newEnv = buildEnvironment(m_s.environment, m_s.envCache);
+    const Background bg = m_s.environment.background;
+    m_s.viewport.edit([&] {
+        m_s.compiled->updateEnvironment(newEnv);
+        m_s.compiled->setBackground(bg);
+    }, interactive, SceneUpdateKind::Lights);
+}
+
 // Belgeden yeni, değişmez bir render sahnesi kurar ve viewport'a verir. Eski
 // sahne render thread'i işini bitirene kadar shared_ptr ile yaşamaya devam eder.
 // Kil yalnız viewport içindir: son render (isolate) her zaman gerçek malzemelerle.
@@ -769,7 +783,7 @@ void Application::applyEnvironmentNow(const EnvAsset& env) {
         m_s.environment.zenith = env.zenith;
         m_s.environment.horizon = env.horizon;
     }
-    markDocumentChanged();
+    updateEnvironmentFast();
     setStatus("Ortam: " + env.name);
 }
 

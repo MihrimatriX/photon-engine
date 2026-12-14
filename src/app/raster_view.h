@@ -57,12 +57,35 @@ public:
         bool boxMapping = false;
         float texScale = 1.0f;
     };
+    /// Gerçek zamanlı modda etiket izdüşümü (LabeledMaterial ile aynı 3 izdüşüm: düzlem, silindir, küre).
+    struct Label {
+        int mode = 0;               ///< 0 = Planar, 1 = Cylindrical, 2 = Spherical
+        Vec3f origin;
+        Vec3f axisU;
+        Vec3f axisV;
+        Vec3f normal;
+        Vec3f rightUnit;
+        Vec3f upUnit;
+        Vec3f normalUnit;
+        float worldWidth = 1.0f;
+        float worldHeight = 1.0f;
+        float worldRadius = 1.0f;
+        float opacity = 1.0f;
+        float roughness = 0.25f;
+        float metallic = 0.0f;
+        float specular = 0.5f;
+        bool flip = false;
+        bool twoSided = false;
+        std::shared_ptr<const Image> color;
+        std::shared_ptr<const Image> alpha;
+    };
     struct Item {
         std::shared_ptr<const TriangleMesh> mesh; ///< Yerel uzayda geometri (dokuda önbelleklenir)
         Mat4f model;                              ///< Dünya dönüşümü
         Color3f color{0.7f};                      ///< Katı modda yüzey rengi (malzemenin taban rengi)
         bool selected = false;
         std::shared_ptr<const Material> material; ///< Gerçek zamanlı mod (yoksa color ile mat plastik)
+        std::vector<Label> labels;                ///< Gerçek zamanlı modda parça üstündeki etiketler (en çok 3)
     };
     /// Gerçek zamanlı modun sahne girdileri.
     struct Realtime {
@@ -123,8 +146,14 @@ private:
         unsigned int tex = 0;
         std::weak_ptr<const Image> source;
     };
+    struct LabelGpuTexture {
+        unsigned int tex = 0;
+        std::weak_ptr<const Image> colorSource;
+        std::weak_ptr<const Image> alphaSource;
+    };
     GpuMesh* upload(const std::shared_ptr<const TriangleMesh>& mesh);
     unsigned int texture(const std::shared_ptr<const Image>& image, bool srgb);
+    unsigned int labelTexture(const std::shared_ptr<const Image>& color, const std::shared_ptr<const Image>& alpha);
     void purge();
     bool ensureTargets(int w, int h);
     bool ensureHdrTargets(int w, int h);
@@ -164,6 +193,7 @@ private:
     static constexpr int kBloomLevels = 5;
     static constexpr int kHiZLevels = 5;
     std::unordered_map<const Image*, GpuTexture> m_textures[2]; ///< [0] doğrusal, [1] sRGB
+    std::unordered_map<const Image*, LabelGpuTexture> m_labelTextures; ///< RGBA (sRGB + alfa) etiket dokuları
     unsigned int m_gridVao = 0, m_gridVbo = 0;
     int m_gridVerts = 0;
     unsigned int m_msFbo = 0, m_msColor = 0, m_msDepth = 0; ///< 4× çok örnekli hedef (Katı/Tel/Normal)

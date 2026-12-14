@@ -28,10 +28,36 @@ public:
 
     const Material* resolveAt(SurfaceInteraction& si) const override;
 
+    struct Projection {
+        Label::Projection mode = Label::Projection::Planar;
+        Vec3f origin;       ///< dünya uzayında etiket merkezi
+        Vec3f axisU;        ///< nokta farkıyla iç çarpımı yatay konumu verir (1 / genişlik ölçekli)
+        Vec3f axisV;        ///< dikey (1 / yükseklik ölçekli)
+        Vec3f normal;       ///< derinlik ve yön testi için (1 / derinlik ölçekli, yönü dış normal)
+        Vec3f rightUnit;    ///< dünya birim sağ ekseni (silindirik/küresel sarım)
+        Vec3f upUnit;       ///< dünya birim yukarı ekseni
+        Vec3f normalUnit;   ///< dünya birim normal ekseni
+        float worldWidth = 0.1f;
+        float worldHeight = 0.1f;
+        float worldRadius = 0.1f; ///< silindir/küre yarıçapı (dünya birimi)
+        bool twoSided = false;
+        bool flip = false;
+        float opacity = 1.0f;
+        float roughness = 0.35f;
+        float metallic = 0.0f;
+        float specular = 0.5f;
+        float uvDensity = 1.0f; ///< görüntü birimi / dünya birimi (mipmap LOD)
+        float halfTexelU = 0.0f, halfTexelV = 0.0f;
+        std::shared_ptr<const Image> color;
+        std::shared_ptr<const Image> alpha;
+        std::shared_ptr<DisneyMaterial> surface;
+    };
+
     /// Etiketin (yüklenenler arasında sırası @p i) bu noktadaki kapsaması [0, 1] ve görüntü
     /// koordinatı (u sağa, v aşağı; görüntünün sol üstü (0, 0)).
     float coverage(size_t i, const SurfaceInteraction& si, Vec2f* uv = nullptr) const;
     size_t labelCount() const { return m_proj.size(); }
+    const Projection& projection(size_t i) const { return m_proj[i]; }
     const Material& base() const { return *m_base; }
     const std::shared_ptr<const Material>& basePtr() const { return m_base; }
     /// i. etiketin yüzey malzemesi (görüntüyü taban rengi dokusu olarak taşır).
@@ -84,19 +110,6 @@ public:
     Color3f averageEmission() const override { return m_base->averageEmission(); }
 
 private:
-    struct Projection {
-        Vec3f origin;   ///< dünya uzayında etiket merkezi
-        Vec3f axisU;    ///< nokta farkıyla iç çarpımı yatay konumu verir (1 / genişlik ölçekli)
-        Vec3f axisV;    ///< dikey (1 / yükseklik ölçekli)
-        Vec3f normal;   ///< derinlik ve yön testi için (1 / derinlik ölçekli, yönü dış normal)
-        bool twoSided = false;
-        bool flip = false;
-        float opacity = 1.0f;
-        float uvDensity = 1.0f; ///< görüntü birimi / dünya birimi (mipmap LOD)
-        float halfTexelU = 0.0f, halfTexelV = 0.0f;
-        std::shared_ptr<const Image> alpha;
-        std::shared_ptr<DisneyMaterial> surface;
-    };
     std::shared_ptr<const Material> m_base;
     std::vector<Projection> m_proj;
 };

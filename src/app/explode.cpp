@@ -282,7 +282,9 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
                 RenderSession session(*device);
                 const float t = static_cast<float>(i) / std::max(1.0f, anim.fps);
                 const OrbitCamera cam = withCamera ? orbitFromKey(track.evaluate(t), baseCam) : baseCam;
-                session.begin(makeCamera(cameraParamsFor(cam), aspect), rs, sc);
+                RenderSettings frameRs = rs;
+                frameRs.frameSeed = static_cast<uint32_t>(i);
+                session.begin(makeCamera(cameraParamsFor(cam), aspect), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }
                 if (j.cancel) break;

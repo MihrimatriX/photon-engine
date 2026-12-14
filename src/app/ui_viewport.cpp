@@ -752,6 +752,44 @@ void Application::renderRasterView() {
         }
         return pbr[m] = r;
     };
+    auto labelsOf = [&](const Material* m, const Mat4f& world) -> std::vector<RasterView::Label> {
+        std::vector<RasterView::Label> out;
+        if (!realtime || !m || !m->hasLabels()) return out;
+        const Transform xf(world);
+        for (const Label& l : m->labels()) {
+            if (!l.pixels || !l.pixels->color || l.width <= 0.0f || l.opacity <= 0.0f) continue;
+            Vec3f right, upAxis, n;
+            l.frame(right, upAxis, n);
+            const float w = l.width, h = l.height(), depth = l.effectiveDepth();
+            RasterView::Label rl;
+            rl.mode = static_cast<int>(l.projection);
+            rl.origin = xf.transformPoint(l.center);
+            rl.axisU = xf.transformNormal(right) * (1.0f / w);
+            rl.axisV = xf.transformNormal(upAxis) * (1.0f / h);
+            rl.normal = xf.transformNormal(n) * (1.0f / depth);
+            const Vec3f worldR = xf.transformVector(right * w);
+            const Vec3f worldU = xf.transformVector(upAxis * h);
+            const Vec3f worldN = xf.transformVector(n * depth);
+            rl.worldWidth = std::max(1e-6f, worldR.length());
+            rl.worldHeight = std::max(1e-6f, worldU.length());
+            rl.worldRadius = std::max(1e-6f, worldN.length());
+            rl.rightUnit = worldR / rl.worldWidth;
+            rl.upUnit = worldU / rl.worldHeight;
+            rl.normalUnit = worldN / rl.worldRadius;
+            rl.opacity = std::clamp(l.opacity, 0.0f, 1.0f);
+            rl.roughness = std::clamp(l.roughness, 0.0f, 1.0f);
+            rl.metallic = std::clamp(l.metallic, 0.0f, 1.0f);
+            rl.specular = std::clamp(l.specular, 0.0f, 1.0f);
+            rl.flip = l.flip;
+            rl.twoSided = l.twoSided;
+            rl.color = l.pixels->color;
+            rl.alpha = l.pixels->alpha;
+            out.push_back(std::move(rl));
+        }
+        // En üstteki (son eklenen) 3 etiket: OpenGL 3.3'ün 16 parça doku birimi sınırı içinde kalır.
+        if (out.size() > 3) out.erase(out.begin(), out.end() - 3);
+        return out;
+    };
     std::vector<RasterView::Item> items;
     size_t tris = 0;
     auto walk = [&](auto&& self, const SceneNode& n, const Mat4f& parent, bool parentSel) -> void {
@@ -759,13 +797,15 @@ void Application::renderRasterView() {
         const Mat4f world = parent * n.localTransform.matrix();
         const bool sel = parentSel || isNodeSelected(n.uid);
         if (n.type == SceneNodeType::Mesh && n.mesh) {
-            items.push_back({n.mesh, world, colorOf(n.material.get()), sel, pbrOf(n.material.get())});
+            items.push_back({n.mesh, world, colorOf(n.material.get()), sel, pbrOf(n.material.get()),
+                             labelsOf(n.material.get(), world)});
             tris += n.mesh->numTriangles();
         } else if (n.type == SceneNodeType::Sphere && n.sphereRadius > 0.0f) {
             // Birim küre (merkez 0, 0.5, 0; yarıçap 0.5) → düğümün merkezine ve yarıçapına.
             const Mat4f m = world * Transform::scale(Vec3f(2.0f * n.sphereRadius)).matrix() *
                             Transform::translate(Vec3f(0.0f, -0.5f, 0.0f)).matrix();
-            items.push_back({unitSphere, m, colorOf(n.material.get()), sel, pbrOf(n.material.get())});
+            items.push_back({unitSphere, m, colorOf(n.material.get()), sel, pbrOf(n.material.get()),
+                             labelsOf(n.material.get(), world)});
             tris += unitSphere->numTriangles();
         }
         for (const auto& c : n.children) self(self, *c, world, sel);

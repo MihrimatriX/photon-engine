@@ -165,6 +165,11 @@ private:
     int m_guidingSamples = 0;
     int m_guidingNextRefine = 2;
     int m_guidingIter = 0;
+
+    std::unique_ptr<class ThreadPool> m_pool;
+    int m_poolThreads = 0;
+    std::vector<uint8_t> m_cleanBuf;
+    std::vector<uint8_t> m_skipBuf;
 };
 
 } // namespace photon

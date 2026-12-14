@@ -109,15 +109,22 @@ Transform readTransform(const json& j) {
 // ── Malzemeler ───────────────────────────────────────────────────────────
 
 json labelJson(const Label& l, const PathMap& paths) {
-    return {{"image", paths(l.image)},   {"center", vec3(l.center)},   {"normal", vec3(l.normal)},
-            {"up", vec3(l.up)},          {"width", l.width},           {"rotation", l.rotation},
-            {"depth", l.depth},          {"flip", l.flip},             {"twoSided", l.twoSided},
-            {"opacity", l.opacity},      {"roughness", l.roughness},   {"metallic", l.metallic},
-            {"specular", l.specular}};
+    const char* projStr = l.projection == Label::Projection::Cylindrical ? "cylindrical"
+                        : l.projection == Label::Projection::Spherical   ? "spherical"
+                                                                         : "planar";
+    return {{"image", paths(l.image)},   {"projection", projStr},      {"center", vec3(l.center)},
+            {"normal", vec3(l.normal)},  {"up", vec3(l.up)},           {"width", l.width},
+            {"rotation", l.rotation},    {"depth", l.depth},           {"flip", l.flip},
+            {"twoSided", l.twoSided},    {"opacity", l.opacity},       {"roughness", l.roughness},
+            {"metallic", l.metallic},    {"specular", l.specular}};
 }
 
 Label labelFromJson(const json& j, const fs::path& base) {
     Label l;
+    const std::string proj = j.value("projection", std::string("planar"));
+    if (proj == "cylindrical") l.projection = Label::Projection::Cylindrical;
+    else if (proj == "spherical") l.projection = Label::Projection::Spherical;
+    else l.projection = Label::Projection::Planar;
     l.center = readVec3(j, "center", l.center);
     l.normal = readVec3(j, "normal", l.normal);
     l.up = readVec3(j, "up", l.up);

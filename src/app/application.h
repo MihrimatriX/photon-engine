@@ -130,6 +130,8 @@ private:
 public:
     // Paneller (ui_*.cpp) bunları çağırır.
     void rebuildScene(bool interactive = false);
+    /// Yalnız ortam/gök/arka plan değiştiğinde BVH/Embree'yi yeniden kurmadan sahneyi yerinde günceller (F3.8).
+    void updateEnvironmentFast(bool interactive = false);
     void compileIfDirty();
     /// Belgeden render sahnesi. isolate: malzemeler kopyalanır (son render için).
     std::shared_ptr<Scene> buildScene(bool isolate);

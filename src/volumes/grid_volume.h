@@ -105,6 +105,27 @@ public:
     /// Majorant hücre sayısı (testler ve istatistik).
     int majorantCells() const { return m_res[0] * m_res[1] * m_res[2]; }
 
+    /// Vulkan GPU hacim yüklemesi için yoğun voksel + majorant verisi (F7.22).
+    struct GpuVolumeExport {
+        Mat4f worldToRefIndex;
+        Vec3f majLo;
+        float majCell = 4.0f;
+        int majRes[3] = {0, 0, 0};
+        /// Majorant hücreleri: >= 0 → yalnız yoğunluk, < 0 → yayan hücre (gerçek maj = -v - 1).
+        std::vector<float> majPacked;
+        float emitFloor = 0.0f;
+        Vec3f voxOrigin;      ///< referans indis uzayında voksel (0,0,0) konumu
+        Vec3f voxScale{1.0f}; ///< (pRef - voxOrigin) * voxScale ∈ [0, voxRes - 1]
+        int voxRes[3] = {0, 0, 0};
+        std::vector<float> density;
+        std::vector<float> temperature;
+        std::vector<float> emission;
+        bool hasDensity = false;
+        bool hasTemperature = false;
+        bool hasEmissionGrid = false;
+    };
+    GpuVolumeExport exportGpuData(int maxAxisRes = 96) const;
+
 private:
     struct GridRef {
         const VolumeGrid* grid = nullptr;

@@ -344,8 +344,8 @@ bool PathTracer::randomWalkSubsurface(const Scene& scene, const SurfaceInteracti
 /// Dispersiyon: yol dalga boyuna bağlı bir cama ilk çarptığında tek bir λ seçilir;
 /// throughput λ'nın RGB ağırlığıyla çarpılır ve yolun geri kalanı bu λ ile izlenir.
 Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
-                       LightPasses* passes) const {
-    if (m_spectralMode) return LiSpectral(ray, scene, sampler, primary, passes);
+                       LightPasses* passes, const PrecomputedPrimary* precomputed) const {
+    if (m_spectralMode) return LiSpectral(ray, scene, sampler, primary, passes, precomputed);
     Color3f L = Color3f::black();
     Color3f throughput = Color3f::white();
     Ray currentRay = ray;
@@ -450,7 +450,12 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
         } else {
             isect = SurfaceInteraction{};
             const Vec3f segmentStart = currentRay.origin;
-            hit = scene.intersect(currentRay, isect);
+            if (firstSegment && precomputed) {
+                hit = precomputed->hit;
+                if (hit) isect = precomputed->isect;
+            } else {
+                hit = scene.intersect(currentRay, isect);
+            }
             // Kameraya görünmez ışık dörtgenleri ve kesik yüzeyler: ışın içinden geçip devam eder.
             // Köşe sayılmaz: sekme, MIS durumu ve birincil isabet (AOV) ilk gerçek yüzeye aittir.
             for (int skip = 0; hit && skip < 64; ++skip) {
@@ -1213,7 +1218,7 @@ SampledSpectrum evalSpectralMaterial(const Material* mat, const Vec3f& wo, const
 } // namespace
 
 Color3f PathTracer::LiSpectral(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
-                               LightPasses* passes) const {
+                               LightPasses* passes, const PrecomputedPrimary* precomputed) const {
     SampledWavelengths swl = sampleHeroWavelengths(sampler.get1D());
     SampledSpectrum L(0.0f);
     SampledSpectrum throughput(1.0f);
@@ -1262,7 +1267,13 @@ Color3f PathTracer::LiSpectral(const Ray& ray, const Scene& scene, Sampler& samp
     for (int depth = 0; depth <= m_maxDepth; ++depth) {
         const Vec3f segmentStart = currentRay.origin;
         SurfaceInteraction isect;
-        bool hit = scene.intersect(currentRay, isect);
+        bool hit = false;
+        if (firstSegment && precomputed) {
+            hit = precomputed->hit;
+            if (hit) isect = precomputed->isect;
+        } else {
+            hit = scene.intersect(currentRay, isect);
+        }
         int invisibleHops = 0;
         while (hit && ((cameraRay && scene.cameraInvisible(isect)) || passesCutout(isect, sampler)) &&
                ++invisibleHops <= 32) {

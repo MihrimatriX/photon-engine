@@ -309,7 +309,9 @@ void Application::startAnimationRender() {
                     auto endCam = makeCamera(cameraParamsFor(camEnd), aspect);
                     if (frameCam && endCam) frameCam->setShutterEnd(endCam->describeGpu());
                 }
-                session.begin(std::move(frameCam), rs, sc);
+                RenderSettings frameRs = rs;
+                frameRs.frameSeed = static_cast<uint32_t>(i);
+                session.begin(std::move(frameCam), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }
                 if (j.cancel) break;

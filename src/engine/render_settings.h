@@ -68,6 +68,7 @@ struct RenderSettings {
     bool pathGuiding = false;          ///< SD-Tree yol kılavuzluğu (Müller 2017)
     bool enableMnee = false;           ///< Kırılma kostikleri için Manifold Next Event Estimation (Hanika 2015)
     bool spectralMode = false;         ///< 4 kanallı hero dalga boylu tam spektral taşıma
+    uint32_t frameSeed = 0;            ///< Kare başına örnekleme tohumu (animasyonda sabit gürültü desenini kırar, F5.16)
     GpuMode gpuMode = GpuMode::Auto;   ///< GPU shader yürütme stratejisi
 };
 

@@ -1326,23 +1326,24 @@ void Application::drawEnvironmentProps() {
         if (m_s.selKind == SelectionKind::Ground) {
             ImGui::TextColored(pal.accent, ICON_MOUSE_POINTER_2 "  Zemin seçili");
         }
+        bool groundChanged = false;
         if (ui::BeginProps("ground")) {
             ui::Prop("Zemin");
             bool g = e.groundEnabled;
             if (ui::Toggle("ge", &g)) {
                 pushUndo();
                 e.groundEnabled = g;
-                changed = true;
+                groundChanged = true;
             }
             if (e.groundEnabled) {
                 ui::Prop("Renk");
-                if (colorEdit("##gc", e.groundColor)) { undoPoint(*this, ImGui::GetID("gc")); changed = interactive = true; }
+                if (colorEdit("##gc", e.groundColor)) { undoPoint(*this, ImGui::GetID("gc")); groundChanged = interactive = true; }
                 ui::Prop("Pürüzlülük", "Düşük değer zemine yansıma verir (parlak stüdyo zemini)");
                 float r = e.groundRoughness;
                 if (ui::SliderF("##gr", &r, 0.02f, 1.0f, "%.2f")) {
                     undoPoint(*this, ImGui::GetID("gr"));
                     e.groundRoughness = r;
-                    changed = interactive = true;
+                    groundChanged = interactive = true;
                 }
                 ui::Prop("Gölge yakalayıcı", "Kamera zemini değil arka planı görür; yalnız gölgeler arka planın "
                                              "üstüne biner. Şeffaf arka planla gölgeli PNG (kompozisyon için)");
@@ -1350,15 +1351,19 @@ void Application::drawEnvironmentProps() {
                 if (ui::Toggle("gsc", &sc)) {
                     pushUndo();
                     e.groundShadowOnly = sc;
-                    changed = true;
+                    groundChanged = true;
                 }
             }
             ui::EndProps();
         }
         ui::Hint(e.groundShadowOnly ? "Gölge yakalayıcı açık: yansımalar ve sekme ışığı için zemin hâlâ vardır."
                                     : "Zemin, sahnedeki modellerin altına otomatik yerleşir ve gölgeleri taşır.");
+        if (groundChanged) {
+            markDocumentChanged(interactive);
+            return;
+        }
     }
-    if (changed) markDocumentChanged(interactive);
+    if (changed) updateEnvironmentFast(interactive);
 }
 
 void Application::drawLightProps() {

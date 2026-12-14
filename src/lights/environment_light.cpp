@@ -15,25 +15,66 @@ namespace {
 
 std::atomic<bool> gMisCompensation{true};
 
-struct CdfPick {
+struct AliasPick {
     int index = 0;
-    float pdf = 0.0f;
     float coord = 0.0f;
 };
 
-// Ters CDF örnekleme: u ∈ [0,1) için cdf[i] <= u < cdf[i+1] olan i bulunur
-// (ikili arama), sonra hücre içinde doğrusal konum hesaplanır. pdf = hücrenin
-// olasılık kütlesi; coord = sürekli [0,1) koordinat.
-CdfPick sampleCdf(const float* cdf, int n, float u) {
-    const float* end = cdf + n + 1;
-    const float* it = std::upper_bound(cdf, end, u);
-    int i = static_cast<int>(it - cdf) - 1;
-    if (i < 0) i = 0;
-    if (i >= n) i = n - 1;
-    float pdf = cdf[i + 1] - cdf[i];
-    float du = pdf > 0.0f ? (u - cdf[i]) / pdf : 0.0f;
-    du = std::clamp(du, 0.0f, 1.0f);
-    return {i, pdf, (static_cast<float>(i) + du) / static_cast<float>(n)};
+/// Vose (1991) O(n) alias tablosu kurulumu. Tüm ağırlıklar >= 0, totalWeight > 0.
+template<typename Entry>
+void buildVoseTable(const float* weights, int n, double totalWeight, Entry* out) {
+    std::vector<double> scaled(static_cast<size_t>(n));
+    std::vector<int> small;
+    std::vector<int> large;
+    small.reserve(static_cast<size_t>(n));
+    large.reserve(static_cast<size_t>(n));
+    const double scale = static_cast<double>(n) / totalWeight;
+    for (int i = 0; i < n; ++i) {
+        const double p = std::max(0.0, static_cast<double>(weights[i])) * scale;
+        scaled[static_cast<size_t>(i)] = p;
+        if (p < 1.0) small.push_back(i);
+        else large.push_back(i);
+    }
+    while (!small.empty() && !large.empty()) {
+        const int s = small.back();
+        small.pop_back();
+        const int l = large.back();
+        large.pop_back();
+        out[s].prob = static_cast<float>(std::clamp(scaled[static_cast<size_t>(s)], 0.0, 1.0));
+        out[s].alias = l;
+        scaled[static_cast<size_t>(l)] = (scaled[static_cast<size_t>(l)] + scaled[static_cast<size_t>(s)]) - 1.0;
+        if (scaled[static_cast<size_t>(l)] < 1.0) small.push_back(l);
+        else large.push_back(l);
+    }
+    for (int l : large) {
+        out[l].prob = 1.0f;
+        out[l].alias = l;
+    }
+    for (int s : small) {
+        out[s].prob = 1.0f;
+        out[s].alias = s;
+    }
+}
+
+/// O(1) alias örneklemesi + tek 1B sayıdan yansız alt-piksel [0, 1) konumu (PBRT-v4 tekniği).
+template<typename Entry>
+AliasPick sampleVose(const Entry* table, int n, float u) {
+    const float v = std::clamp(u, 0.0f, 0.99999994f) * static_cast<float>(n);
+    const int i = std::min(static_cast<int>(v), n - 1);
+    const float r = v - static_cast<float>(i);
+    const float prob = table[i].prob;
+    int idx;
+    float rem;
+    if (r < prob) {
+        idx = i;
+        rem = prob > 0.0f ? (r / prob) : 0.0f;
+    } else {
+        idx = table[i].alias;
+        const float denom = 1.0f - prob;
+        rem = denom > 0.0f ? ((r - prob) / denom) : 0.0f;
+    }
+    rem = std::clamp(rem, 0.0f, 0.99999994f);
+    return {idx, (static_cast<float>(idx) + rem) / static_cast<float>(n)};
 }
 
 } // namespace
@@ -69,9 +110,8 @@ EnvironmentLight::EnvironmentLight(std::shared_ptr<const Image> envMap, float ro
 
 // Önem örnekleme dağılımı. Equirect görüntüde her satır θ enlemine karşılık
 // gelir; kutuplara yakın satırlar küre üzerinde daha küçük alan kaplar. Bu
-// yüzden fonksiyon f(x, y) = parlaklık · sin(θ) alınır. Önce her satırın kendi
-// koşullu CDF'i (o satırda hangi sütun), sonra satır toplamlarından marjinal CDF
-// (hangi satır) kurulur: 2B dağılım = p(satır) · p(sütun | satır).
+// yüzden fonksiyon f(x, y) = parlaklık · sin(θ) alınır. Vose (1991) alias
+// tablolarıyla hem satır hem sütun O(1) sürede örneklenir (ikili arama yok).
 //
 // MIS telafisi (Karlík, Šik, Vévoda, Skřivan, Křivánek 2019): NEE ile BSDF örneklemesi MIS
 // ile birleşince, ışık örneklemesinin "düzgün" kısmı boşa harcanır (BSDF onu zaten iyi
@@ -106,7 +146,7 @@ void EnvironmentLight::buildDistribution() {
             weights += sinTheta;
         }
     }
-    buildCdf(m_full);
+    buildAliasTables(m_full);
     if (!m_full.valid()) return;
 
     const float meanL = weights > 0.0 ? static_cast<float>(weighted / weights) : 0.0f;
@@ -129,40 +169,48 @@ void EnvironmentLight::buildDistribution() {
     // kazandırmaz; parlak bölgeyi kaçırma riskine girmeden tam dağılım kullanılır.
     m_misCompensated = gMisCompensation.load() && misTotal > 1e-3 * fullTotal;
     if (m_misCompensated) {
-        buildCdf(m_mis);
+        buildAliasTables(m_mis);
         m_misCompensated = m_mis.valid();
     }
     if (!m_misCompensated) m_mis = m_full;
 }
 
-void EnvironmentLight::buildCdf(Distribution& d) const {
+void EnvironmentLight::buildAliasTables(Distribution& d) const {
     const int w = m_width, h = m_height;
-    d.marginalCdf.assign(static_cast<size_t>(h) + 1, 0.0f);
-    d.condCdf.assign(static_cast<size_t>(h) * static_cast<size_t>(w + 1), 0.0f);
+    std::vector<float> rowSums(static_cast<size_t>(h), 0.0f);
+    double totalInt = 0.0;
     for (int y = 0; y < h; ++y) {
-        float* row = d.condCdf.data() + static_cast<size_t>(y) * static_cast<size_t>(w + 1);
-        row[0] = 0.0f;
-        for (int x = 0; x < w; ++x) row[x + 1] = row[x] + d.func[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)];
-        d.marginalCdf[static_cast<size_t>(y) + 1] = d.marginalCdf[static_cast<size_t>(y)] + row[w];
+        double rs = 0.0;
+        const float* row = d.func.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
+        for (int x = 0; x < w; ++x) rs += static_cast<double>(row[x]);
+        rowSums[static_cast<size_t>(y)] = static_cast<float>(rs);
+        totalInt += rs;
     }
-    d.funcInt = d.marginalCdf[static_cast<size_t>(h)];
-    if (!(d.funcInt > 0.0f)) {
+    d.funcInt = static_cast<float>(totalInt);
+    if (!(totalInt > 0.0)) {
         d.funcInt = 0.0f;
-        d.marginalCdf.clear();
+        d.marginalAlias.clear();
+        d.condAlias.clear();
         return;
     }
-    const float inv = 1.0f / d.funcInt;
-    for (float& c : d.marginalCdf) c *= inv;
+
+    d.marginalAlias.resize(static_cast<size_t>(h));
+    buildVoseTable(rowSums.data(), h, totalInt, d.marginalAlias.data());
+
+    d.condAlias.resize(static_cast<size_t>(h) * static_cast<size_t>(w));
     for (int y = 0; y < h; ++y) {
-        float* row = d.condCdf.data() + static_cast<size_t>(y) * static_cast<size_t>(w + 1);
-        const float rowSum = row[w];
-        if (rowSum <= 0.0f) continue;
-        const float invRow = 1.0f / rowSum;
-        for (int x = 0; x <= w; ++x) row[x] *= invRow;
+        const float* row = d.func.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
+        AliasEntry* dst = d.condAlias.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
+        const double rs = static_cast<double>(rowSums[static_cast<size_t>(y)]);
+        if (rs > 0.0) {
+            buildVoseTable(row, w, rs, dst);
+        } else {
+            for (int x = 0; x < w; ++x) dst[x] = AliasEntry{1.0f, x};
+        }
     }
 }
 
-// Işık örnekleme: iki rastgele sayıyla önce satır, sonra sütun seçilir.
+// Işık örnekleme: iki rastgele sayıyla önce satır, sonra sütun O(1) Vose alias ile seçilir.
 // Görüntü uzayındaki pdf (u,v başına) katı açıya çevrilirken Jakobiyen
 // dω = 2π·π·sin(θ) du dv kullanılır: pdf_ω = pdf_uv / (2π² sin θ).
 void EnvironmentLight::setSun(const Vec3f& direction, float cosMax, const Color3f& radiance) {
@@ -224,14 +272,15 @@ LightSample EnvironmentLight::sampleImage(const Distribution& d, const Vec2f& sa
         ls.Li = eval(ls.wi);
         return ls;
     }
-    CdfPick row = sampleCdf(d.marginalCdf.data(), m_height, sample.y);
-    const float* cond = d.condCdf.data() + static_cast<size_t>(row.index) * static_cast<size_t>(m_width + 1);
-    CdfPick col = sampleCdf(cond, m_width, sample.x);
+    const AliasPick row = sampleVose(d.marginalAlias.data(), m_height, sample.y);
+    const AliasEntry* cond = d.condAlias.data() + static_cast<size_t>(row.index) * static_cast<size_t>(m_width);
+    const AliasPick col = sampleVose(cond, m_width, sample.x);
 
-    float theta = row.coord * PI;
-    float sinTheta = std::max(std::sin(theta), 1e-6f);
+    const float theta = row.coord * PI;
+    const float sinTheta = std::max(std::sin(theta), 1e-6f);
+    const float f = d.func[static_cast<size_t>(row.index) * static_cast<size_t>(m_width) + static_cast<size_t>(col.index)];
     ls.wi = equirectDirection(col.coord, row.coord, m_rotation).normalized();
-    ls.pdf = (row.pdf * col.pdf) * static_cast<float>(m_width * m_height) / (TWO_PI * PI * sinTheta);
+    ls.pdf = (f / d.funcInt) * static_cast<float>(m_width * m_height) / (TWO_PI * PI * sinTheta);
     ls.Li = eval(ls.wi);
     return ls;
 }

@@ -140,7 +140,12 @@ void Scene::addLight(std::shared_ptr<Light> light) {
 
 void Scene::setEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
     m_environment = std::move(envLight);
-    if (m_built) m_lightSampler.build(m_lightPtrs, m_environment.get());
+    if (m_built) refreshLightsAndMaterials();
+}
+
+void Scene::updateEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
+    m_environment = std::move(envLight);
+    if (m_built) refreshLightsAndMaterials();
 }
 
 void Scene::retainMaterial(std::shared_ptr<const Material> material) {
@@ -158,7 +163,22 @@ void Scene::setPreferOwnBvh(bool own) {
     gPreferOwnBvh = own;
 }
 
-void Scene::buildAccelerator() {
+void Scene::refreshLightsAndMaterials() {
+    m_shadowTransmitters = false;
+    m_hasLabels = false;
+    for (const auto& mat : m_materials) {
+        if (!mat) continue;
+        if (mat->transmitsShadows()) m_shadowTransmitters = true;
+        if (dynamic_cast<const LabeledMaterial*>(mat.get())) m_hasLabels = true;
+    }
+    for (const auto& s : m_shapes) {
+        if (const auto* inst = dynamic_cast<const MeshInstance*>(s.get())) {
+            if (inst->material() && inst->material()->transmitsShadows()) m_shadowTransmitters = true;
+        } else if (const auto* mesh = dynamic_cast<const TriangleMesh*>(s.get())) {
+            if (mesh->material() && mesh->material()->transmitsShadows()) m_shadowTransmitters = true;
+        }
+    }
+
     m_lightSampler.build(m_lightPtrs, m_environment.get());
 
     // ── Light Linking & Shadow Linking tabloları ──
@@ -213,6 +233,10 @@ void Scene::buildAccelerator() {
             m_envLightGroupIndex = getGroup(eg.empty() ? std::string("Env") : eg);
         }
     }
+}
+
+void Scene::buildAccelerator() {
+    refreshLightsAndMaterials();
 
     m_built = true;
     m_embree.reset();
@@ -261,6 +285,31 @@ bool Scene::intersect(Ray& ray, SurfaceInteraction& isect) const {
     // Etiketli malzemede nokta etikete ya da alttaki malzemeye atanır (labeled_material.h).
     if (hit && m_hasLabels && isect.material) isect.material = isect.material->resolveAt(isect);
     return hit;
+}
+
+int Scene::intersect8(Ray rays[8], SurfaceInteraction isects[8], bool hits[8], int count) const {
+    const int n = count < 0 ? 0 : (count > 8 ? 8 : count);
+    if (n == 0) return 0;
+    int hitCount = 0;
+    if (m_embree) {
+        hitCount = m_embree->intersect8(rays, isects, hits, n);
+        if (m_hasLabels && hitCount > 0) {
+            for (int i = 0; i < n; ++i) {
+                if (hits[i] && isects[i].material)
+                    isects[i].material = isects[i].material->resolveAt(isects[i]);
+            }
+        }
+        return hitCount;
+    }
+    for (int i = 0; i < n; ++i) {
+        hits[i] = m_bvh.intersect(rays[i], isects[i]);
+        if (hits[i]) {
+            if (m_hasLabels && isects[i].material)
+                isects[i].material = isects[i].material->resolveAt(isects[i]);
+            ++hitCount;
+        }
+    }
+    return hitCount;
 }
 
 bool Scene::intersectAny(const Ray& ray) const {
