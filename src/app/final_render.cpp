@@ -256,7 +256,9 @@ void Application::startTurntable() {
                 c.phi = orbit.phi + TWO_PI * static_cast<float>(i) / static_cast<float>(frames);
                 CameraParams p = base;
                 p.eye = c.position();
-                session.begin(makeCamera(p, static_cast<float>(rs.width) / static_cast<float>(rs.height)), rs, sc);
+                RenderSettings frameRs = rs;
+                frameRs.seed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
+                session.begin(makeCamera(p, static_cast<float>(rs.width) / static_cast<float>(rs.height)), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }
                 if (j.cancel) break;
