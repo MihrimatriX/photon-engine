@@ -7,8 +7,12 @@
 
 #include "io/obj_loader.h"
 #include "core/math/float_bits.h"
-#include "materials/lambertian.h"
+#include "core/platform/path.h"
+#include "materials/dielectric.h"
+#include "materials/disney.h"
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -30,6 +34,107 @@ bool regularFileWithin(const std::filesystem::path& p, uintmax_t cap) {
     if (!std::filesystem::is_regular_file(p, ec) || ec) return false;
     auto sz = std::filesystem::file_size(p, ec);
     return !ec && sz <= cap;
+}
+
+std::string resolveMtlTexture(const std::string& raw, const std::filesystem::path& baseDir) {
+    if (raw.empty()) return {};
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::string norm = raw;
+    for (char& c : norm)
+        if (c == '\\') c = '/';
+    const fs::path p = pathFromUtf8(norm);
+    if (p.is_absolute() && fs::is_regular_file(p, ec)) return pathToUtf8(p);
+    if (!baseDir.empty()) {
+        const fs::path rel = baseDir / p;
+        if (fs::is_regular_file(rel, ec)) return pathToUtf8(rel);
+        const fs::path baseOnly = baseDir / p.filename();
+        if (fs::is_regular_file(baseOnly, ec)) return pathToUtf8(baseOnly);
+    }
+    return {};
+}
+
+/// Wavefront MTL + PBR uzantıları → DisneyMaterial / Dielectric (F4.17).
+std::shared_ptr<Material> buildMtlMaterial(const tinyobj::material_t& mtl, const std::filesystem::path& baseDir) {
+    const Color3f kd = Color3f(mtl.diffuse[0], mtl.diffuse[1], mtl.diffuse[2]).clamp(0.0f, 1.0f);
+    const Color3f ks = Color3f(mtl.specular[0], mtl.specular[1], mtl.specular[2]).clamp(0.0f, 1.0f);
+    const Color3f ke = Color3f(std::max(0.0f, mtl.emission[0]),
+                               std::max(0.0f, mtl.emission[1]),
+                               std::max(0.0f, mtl.emission[2]));
+    const Color3f tf = Color3f(mtl.transmittance[0], mtl.transmittance[1], mtl.transmittance[2]).clamp(0.0f, 1.0f);
+
+    const float dissolve = std::clamp(static_cast<float>(mtl.dissolve), 0.0f, 1.0f);
+    const float ior = (mtl.ior > 1.0001f && std::isfinite(mtl.ior)) ? static_cast<float>(mtl.ior) : 1.5f;
+    const float metallic = std::clamp(static_cast<float>(mtl.metallic), 0.0f, 1.0f);
+    const float ksMax = std::max({ks.r, ks.g, ks.b});
+
+    // Pürüzlülük: önce açık Pr (PBR), yoksa Ns (Phong üssü → Beckmann α = √(2/(Ns+2)) → GGX √α).
+    float roughness = 0.65f;
+    if (mtl.roughness > 0.0f) {
+        roughness = std::clamp(static_cast<float>(mtl.roughness), 0.02f, 1.0f);
+    } else if (mtl.shininess > 1.0f) {
+        const float ns = std::clamp(static_cast<float>(mtl.shininess), 1.0f, 10000.0f);
+        roughness = std::clamp(std::sqrt(std::sqrt(2.0f / (ns + 2.0f))), 0.02f, 1.0f);
+    } else if (ksMax < 1e-4f && metallic < 1e-4f) {
+        roughness = 0.9f;
+    }
+
+    const std::string albedoTex = resolveMtlTexture(mtl.diffuse_texname, baseDir);
+    const std::string normalTex = !mtl.normal_texname.empty()
+                                      ? resolveMtlTexture(mtl.normal_texname, baseDir)
+                                      : resolveMtlTexture(mtl.bump_texname, baseDir);
+    const std::string roughTex = !mtl.roughness_texname.empty()
+                                     ? resolveMtlTexture(mtl.roughness_texname, baseDir)
+                                     : resolveMtlTexture(mtl.specular_highlight_texname, baseDir);
+    const std::string metalTex = resolveMtlTexture(mtl.metallic_texname, baseDir);
+    const std::string opacityTex = resolveMtlTexture(mtl.alpha_texname, baseDir);
+    const std::string emitTex = resolveMtlTexture(mtl.emissive_texname, baseDir);
+    const std::string dispTex = resolveMtlTexture(mtl.displacement_texname, baseDir);
+
+    // Saf dielektrik cam (illum 4/6/7 + saydam + dokusuz + metalik değil)
+    const bool glassIllum = (mtl.illum == 4 || mtl.illum == 6 || mtl.illum == 7);
+    if (glassIllum && dissolve <= 0.2f && albedoTex.empty() && opacityTex.empty() && metallic < 0.05f && ke.isBlack()) {
+        Color3f tint = !tf.isBlack() ? tf : (!kd.isBlack() ? kd : Color3f(1.0f));
+        return std::make_shared<Dielectric>(ior, tint, mtl.roughness > 0.0f || mtl.shininess > 1.0f ? roughness : 0.0f);
+    }
+
+    Color3f baseColor = kd;
+    if (baseColor.isBlack() && !albedoTex.empty()) baseColor = Color3f(1.0f);
+
+    float specular = 0.5f;
+    if (ksMax > 1e-4f) {
+        specular = std::clamp(ksMax, 0.0f, 2.0f);
+    } else if (mtl.illum == 1 && mtl.roughness <= 0.0f && mtl.metallic <= 0.0f) {
+        specular = 0.0f;
+    }
+
+    auto d = std::make_shared<DisneyMaterial>(baseColor, metallic, roughness, specular);
+    if (mtl.ior > 1.0001f && std::isfinite(mtl.ior)) d->setIor(ior);
+
+    // Saydamlık: d < 1 iken kırılma indisi varsa (veya illum 4/6/7) iletim, aksi halde alfa opaklık.
+    if (dissolve < 0.999f) {
+        if ((glassIllum || mtl.ior > 1.01f) && opacityTex.empty() && metallic < 0.1f) {
+            d->setSpecularTransmission(1.0f - dissolve);
+        } else {
+            d->setOpacity(dissolve);
+        }
+    }
+    if (mtl.clearcoat_thickness > 0.0f) {
+        d->setClearCoat(std::clamp(static_cast<float>(mtl.clearcoat_thickness), 0.0f, 1.0f));
+        d->setClearCoatRoughness(std::clamp(static_cast<float>(mtl.clearcoat_roughness), 0.02f, 1.0f));
+    }
+    if (mtl.sheen > 0.0f) d->setSheen(std::clamp(static_cast<float>(mtl.sheen), 0.0f, 1.0f));
+    if (mtl.anisotropy > 0.0f) d->setAnisotropy(std::clamp(static_cast<float>(mtl.anisotropy), 0.0f, 1.0f));
+    if (!ke.isBlack()) d->setEmission(ke);
+
+    if (!albedoTex.empty()) d->setAlbedoMap(albedoTex);
+    if (!normalTex.empty()) d->setNormalMap(normalTex);
+    if (!roughTex.empty()) d->setRoughnessMap(roughTex);
+    if (!metalTex.empty()) d->setMetalnessMap(metalTex);
+    if (!opacityTex.empty()) d->setOpacityMap(opacityTex);
+    if (!emitTex.empty()) d->setEmissionMap(emitTex);
+    if (!dispTex.empty()) d->setDisplacementMap(dispTex);
+    return d;
 }
 
 // tinyobjloader MTL dosyasını kendisi açar. Bu yüzden "mtllib" satırları önceden taranır ve
@@ -84,7 +189,8 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
     std::vector<tinyobj::material_t> materials;
     std::string warn, err;
 
-    std::string baseDir = std::filesystem::path(path).parent_path().string();
+    std::filesystem::path baseDirPath = std::filesystem::path(path).parent_path();
+    std::string baseDir = baseDirPath.string();
     // triangulate=false so n-gons reach the fan below instead of being pre-split and the fv!=3 drop.
     bool ret = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, path.c_str(),
                                 baseDir.empty() ? nullptr : baseDir.c_str(), false);
@@ -105,6 +211,9 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
         std::cerr << "OBJ Loader Error: vertex count exceeds limit" << std::endl;
         return {};
     }
+
+    // Aynı MTL girdisini birden çok şekil paylaşıyorsa tek malzeme nesnesi oluşturulur.
+    std::vector<std::shared_ptr<Material>> builtMaterials(materials.size());
 
     size_t triCount = 0;
     size_t cornerCount = 0;
@@ -204,7 +313,7 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
             index_offset += fv;
         }
 
-        // MTL'den yalnız Kd okunur → Lambertian. Ks/Ns/map_Kd vb. şimdilik yok sayılır.
+        // Tam MTL + PBR → DisneyMaterial / Dielectric (F4.17).
         // owned boşsa mesh çağıranın varsayılan malzemesini kullanır (materials, meshes'e paralel).
         size_t filled = 0;
         for (const auto& bucket : buckets) filled += bucket.positions.empty() ? 0 : 1;
@@ -214,10 +323,11 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
             const Material* matPtr = defaultMaterial;
             std::string mtlName;
             if (bucket.matId >= 0 && bucket.matId < static_cast<int>(materials.size())) {
-                const auto& mtl = materials[static_cast<size_t>(bucket.matId)];
-                owned = std::make_shared<Lambertian>(Color3f(mtl.diffuse[0], mtl.diffuse[1], mtl.diffuse[2]));
+                const size_t mi = static_cast<size_t>(bucket.matId);
+                if (!builtMaterials[mi]) builtMaterials[mi] = buildMtlMaterial(materials[mi], baseDirPath);
+                owned = builtMaterials[mi];
                 matPtr = owned.get();
-                mtlName = mtl.name;
+                mtlName = materials[mi].name;
             }
             std::string partName = shape.name;
             if (filled > 1 && !mtlName.empty()) partName = partName.empty() ? mtlName : partName + " · " + mtlName;

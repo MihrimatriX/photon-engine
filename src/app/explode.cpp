@@ -22,6 +22,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace photon {
 
@@ -33,6 +39,31 @@ int countParts(const SceneNode& n) {
     int c = (n.type == SceneNodeType::Mesh && n.mesh) || n.type == SceneNodeType::Sphere ? 1 : 0;
     for (const auto& ch : n.children) c += countParts(*ch);
     return c;
+}
+
+/// Kare dizisini harici ffmpeg ile MP4 videoya çevirir (kabuk kullanmadan, güvenli argümanlarla, F4.29).
+bool encodeFramesWithFfmpeg(const fs::path& dir, float fps, std::string& outVideoPath) {
+    const std::string fpsStr = std::to_string(std::max(1, static_cast<int>(std::lround(fps))));
+    const std::string inputPattern = pathToUtf8(dir / "frame_%04d.png");
+    const std::string outputFile = pathToUtf8(dir / "video.mp4");
+    outVideoPath = outputFile;
+    const char* argv[] = {"ffmpeg",       "-y",          "-framerate", fpsStr.c_str(), "-i",      inputPattern.c_str(),
+                          "-c:v",         "libx264",     "-pix_fmt",   "yuv420p",      outputFile.c_str(),
+                          nullptr};
+#ifdef _WIN32
+    const intptr_t rc = _spawnvp(_P_WAIT, "ffmpeg", argv);
+    return rc == 0;
+#else
+    const pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        execvp("ffmpeg", const_cast<char* const*>(argv));
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
 }
 
 } // namespace
@@ -142,6 +173,18 @@ void Application::drawExplodeSection(SceneNode& node) {
             e.keepGround = ground;
             changed = true;
         }
+        ui::Prop("Kılavuz çizgileri", "Viewport'ta birleşik merkezden patlatılmış konuma kesikli montaj kılavuzu çizer");
+        ui::Toggle("##guides", &m_s.explodeUi.showGuides);
+        if (target != &node) {
+            ui::Prop("Parça adımı", "Kademeli açılış sırası: 0 ilk açılan, 1 sonraki adım, ... (F4.29)");
+            int step = node.explodeStep;
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::DragInt("##step", &step, 0.2f, 0, 16)) {
+                pushUndo();
+                node.explodeStep = std::clamp(step, 0, 16);
+                changed = true;
+            }
+        }
         ui::EndProps();
     }
 
@@ -182,6 +225,8 @@ void Application::drawExplodeSection(SceneNode& node) {
             ui::Prop("Kamera izi", "Zaman çizelgesindeki kamera animasyonu da aynı anda oynar");
             ui::Toggle("##cam", &a.withCamera);
         }
+        ui::Prop("MP4 video", "Kare dizisi tamamlanınca sistemdeki ffmpeg ile otomatik video.mp4 üretir");
+        ui::Toggle("##mp4", &a.encodeMp4);
         ui::EndProps();
     }
     const int frames = explodeFrameCount();
@@ -189,8 +234,7 @@ void Application::drawExplodeSection(SceneNode& node) {
     if (ui::PrimaryButton(ICON_CLAPPERBOARD "  Animasyonu render et", ImVec2(-FLT_MIN, 0)))
         startExplodeAnimationRender(target->uid);
     ImGui::EndDisabled();
-    ui::Tooltip("Kare dizisi (PNG): çözünürlük, örnek sayısı ve gürültü giderme Render penceresindeki turntable "
-                "ayarlarından. Videoya çevirmek için: ffmpeg -framerate 30 -i frame_%04d.png -pix_fmt yuv420p video.mp4");
+    ui::Tooltip("Kare dizisi (PNG) ve isteğe bağlı otomatik ffmpeg MP4 video çıktısı.");
     ImGui::TextColored(pal.textFaint, "%d kare  ·  %d × %d", frames, m_s.output.width, m_s.output.height);
     ImGui::PopID();
 }
@@ -228,6 +272,10 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
     const fs::path dir = base / (name + "_patlatma");
     std::error_code ec;
     fs::create_directories(dir, ec);
+    if (ec) {
+        setStatus("Çıktı klasörü oluşturulamadı: " + ec.message(), true);
+        return;
+    }
 
     RenderSettings rs = m_s.settings;
     rs.width = std::clamp(m_s.output.width, 16, 8192);
@@ -292,7 +340,8 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
                 applyImager(img, imager, ev);
                 char fname[32];
                 std::snprintf(fname, sizeof(fname), "frame_%04d.png", i);
-                saveImagePNG(img, pathToUtf8(dir / fname), tmo, ev);
+                if (!saveImagePNG(img, pathToUtf8(dir / fname), tmo, ev))
+                    throw std::runtime_error(std::string("Kare yazılamadı: ") + fname);
                 j.frame = i + 1;
                 auto prev = std::make_shared<Image>(std::move(img));
                 std::lock_guard<std::mutex> lk(j.mutex);
@@ -300,11 +349,20 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             }
+            std::string videoMsg;
+            if (!j.cancel && anim.encodeMp4) {
+                std::string mp4Path;
+                if (encodeFramesWithFfmpeg(dir, anim.fps, mp4Path)) {
+                    videoMsg = " + video.mp4";
+                } else {
+                    videoMsg = " (ffmpeg bulunamadı veya MP4 kodlanamadı)";
+                }
+            }
             std::lock_guard<std::mutex> lk(j.mutex);
             j.succeeded = !j.cancel;
             j.status = j.cancel ? "Patlatma animasyonu durduruldu (" + std::to_string(j.frame.load()) + " kare)"
                                 : "Patlatma animasyonu tamamlandı: " + std::to_string(frames) + " kare (" +
-                                      std::to_string(static_cast<int>(std::lround(anim.fps))) + " fps)";
+                                      std::to_string(static_cast<int>(std::lround(anim.fps))) + " fps)" + videoMsg;
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(j.mutex);
             j.status = std::string("Hata: ") + e.what();

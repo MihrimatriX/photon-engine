@@ -313,11 +313,10 @@ void Application::drawLabelDropMenu() {
     }
     auto disney = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
     if (ImGui::MenuItem(ICON_IMAGE "  Taban rengi dokusu olarak", nullptr, false, disney != nullptr)) {
-        pushUndo();
+        const uint64_t targetUid = d.nodeUid;
         const std::string path = d.image;
-        editLive([&] { disney->setAlbedoMap(path); });
-        selectNode(d.nodeUid);
-        setStatus("Taban rengi dokusu: " + ui::fileName(path));
+        selectNode(targetUid);
+        applyTextureSlotAsync(targetUid, TextureSlot::Albedo, path);
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

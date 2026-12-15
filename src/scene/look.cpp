@@ -3,6 +3,8 @@
 
 #include "scene/material_library.h"
 
+#include <cmath>
+#include <cstdio>
 #include <functional>
 #include <set>
 #include <unordered_map>
@@ -78,6 +80,7 @@ Look captureLook(const SceneNode& root, const std::vector<LightDesc>& lights, co
         look.environment = environment;
         look.lights = lights;
     }
+    look.thumbnailKey = computeLookThumbnailKey(look);
     return look;
 }
 
@@ -141,6 +144,106 @@ std::vector<std::string> lookOutputPaths(const std::string& basePath, const std:
         out.push_back(dir + candidate + ext);
     }
     return out;
+}
+
+Look mergeLooks(const Look& base, const Look& overlay, std::string name) {
+    Look out = base;
+    out.name = std::move(name);
+    out.parts = static_cast<uint8_t>((base.parts | overlay.parts) & Look::AllParts);
+    if (overlay.has(Look::Materials)) {
+        std::unordered_map<uint64_t, size_t> byUid;
+        for (size_t i = 0; i < out.materials.size(); ++i) byUid[out.materials[i].first] = i;
+        for (const auto& [uid, mat] : overlay.materials) {
+            auto it = byUid.find(uid);
+            if (it != byUid.end()) out.materials[it->second].second = mat;
+            else {
+                byUid[uid] = out.materials.size();
+                out.materials.emplace_back(uid, mat);
+            }
+        }
+    }
+    if (overlay.has(Look::Visibility)) {
+        std::unordered_map<uint64_t, size_t> byUid;
+        for (size_t i = 0; i < out.visibility.size(); ++i) byUid[out.visibility[i].first] = i;
+        for (const auto& [uid, vis] : overlay.visibility) {
+            auto it = byUid.find(uid);
+            if (it != byUid.end()) out.visibility[it->second].second = vis;
+            else {
+                byUid[uid] = out.visibility.size();
+                out.visibility.emplace_back(uid, vis);
+            }
+        }
+    }
+    if (overlay.has(Look::Camera) && !overlay.camera.empty()) out.camera = overlay.camera;
+    if (overlay.has(Look::Environment)) {
+        out.environment = overlay.environment;
+        out.lights = overlay.lights;
+    }
+    if (overlay.renderOverride.enabled) out.renderOverride = overlay.renderOverride;
+    out.thumbnailKey = computeLookThumbnailKey(out);
+    return out;
+}
+
+std::vector<Look> expandLookMatrix(const LookMatrix& matrix) {
+    std::vector<Look> out;
+    if (matrix.colorLooks.empty()) return matrix.modelSetLooks;
+    if (matrix.modelSetLooks.empty()) return matrix.colorLooks;
+    out.reserve(matrix.colorLooks.size() * matrix.modelSetLooks.size());
+    for (const Look& col : matrix.colorLooks) {
+        for (const Look& ms : matrix.modelSetLooks) {
+            std::string combined = col.name;
+            if (!ms.name.empty()) {
+                if (!combined.empty()) combined += " · ";
+                combined += ms.name;
+            }
+            out.push_back(mergeLooks(col, ms, std::move(combined)));
+        }
+    }
+    return out;
+}
+
+std::string computeLookThumbnailKey(const Look& look) {
+    uint64_t h = 14695981039346656037ull;
+    auto mixByte = [&](uint8_t b) {
+        h ^= b;
+        h *= 1099511628211ull;
+    };
+    auto mixStr = [&](const std::string& s) {
+        for (unsigned char c : s) mixByte(c);
+        mixByte(0xff);
+    };
+    auto mixU64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) mixByte(static_cast<uint8_t>((v >> (i * 8)) & 0xff));
+    };
+    mixByte(look.parts);
+    mixStr(look.name);
+    for (const auto& [uid, mat] : look.materials) {
+        mixU64(uid);
+        if (mat) {
+            const MaterialPreset p = MaterialLibrary::presetFromMaterial(*mat, "");
+            mixByte(static_cast<uint8_t>(p.kind));
+            const uint32_t cr = static_cast<uint32_t>(std::lround(p.baseColor.r * 1000.0f));
+            const uint32_t cg = static_cast<uint32_t>(std::lround(p.baseColor.g * 1000.0f));
+            const uint32_t cb = static_cast<uint32_t>(std::lround(p.baseColor.b * 1000.0f));
+            mixU64((uint64_t(cr) << 32) | (uint64_t(cg) << 16) | cb);
+            mixU64(static_cast<uint64_t>(std::lround(p.metallic * 1000.0f)));
+            mixU64(static_cast<uint64_t>(std::lround(p.roughness * 1000.0f)));
+            mixStr(p.albedoMap);
+        }
+    }
+    for (const auto& [uid, vis] : look.visibility) {
+        mixU64(uid);
+        mixByte(vis ? 1 : 0);
+    }
+    if (look.has(Look::Camera) && !look.camera.empty()) mixStr(look.camera.dump());
+    if (look.has(Look::Environment)) {
+        mixStr(look.environment.hdrPath);
+        mixU64(static_cast<uint64_t>(std::lround(look.environment.intensity * 1000.0f)));
+        mixU64(look.lights.size());
+    }
+    char buf[20];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
+    return std::string(buf);
 }
 
 } // namespace photon

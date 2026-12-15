@@ -46,4 +46,15 @@ float explodeEase(float u);
 /// 1 kapanış (1 → 0), 2 açılış ve kapanış (0 → 1 → 0). İlk ve son kare uçlara tam oturur.
 float explodeAnimationAmount(int frame, int frames, int mode);
 
+/// Patlatılmış görünüm kılavuz çizgisi: parçanın birleşik merkezi → patlatılmış merkezi (F4.29).
+struct ExplodeGuideLine {
+    Vec3f assembledWorld{0.0f};
+    Vec3f explodedWorld{0.0f};
+    int step = 0;
+};
+
+/// @p root altındaki patlatılmış (explodeOffset != 0) düğümler için dünya uzayında montaj kılavuz
+/// çizgilerini toplar (viewport kesikli çizgi bindirmesi için).
+std::vector<ExplodeGuideLine> collectExplodeGuides(const SceneNode& root);
+
 } // namespace photon

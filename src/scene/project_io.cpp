@@ -97,12 +97,32 @@ json transformJson(const Transform& xf) {
     return a;
 }
 
+float clampScaleComponent(float s) {
+    if (!std::isfinite(s)) return 1.0f;
+    if (std::abs(s) < 1e-6f) return s < 0.0f ? -1e-6f : 1e-6f;
+    return s;
+}
+
 Transform readTransform(const json& j) {
     auto it = j.find("xf");
     if (it == j.end() || !it->is_array() || it->size() != 16) return Transform{};
     Mat4f m = Mat4f::identity();
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) m(r, c) = (*it)[static_cast<size_t>(r * 4 + c)].get<float>();
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const float v = (*it)[static_cast<size_t>(r * 4 + c)].get<float>();
+            if (!std::isfinite(v)) return Transform{};
+            m(r, c) = v;
+        }
+    }
+    // Dejenere sıfır/tekil ölçek sütunlarını kenetle (F1.41: terslenebilir dönüşüm garantisi).
+    for (int c = 0; c < 3; ++c) {
+        const float lenSq = m(0, c) * m(0, c) + m(1, c) * m(1, c) + m(2, c) * m(2, c);
+        if (lenSq < 1e-12f) {
+            m(0, c) = (c == 0) ? 1e-6f : 0.0f;
+            m(1, c) = (c == 1) ? 1e-6f : 0.0f;
+            m(2, c) = (c == 2) ? 1e-6f : 0.0f;
+        }
+    }
     return Transform(m);
 }
 
@@ -358,6 +378,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     // Patlatılmış görünüm: "xf" ötelemeyi içerir; öteleme ayrıca yazılır ki birleşik konum geri alınabilsin.
     if (n.explodeOffset.x != 0.0f || n.explodeOffset.y != 0.0f || n.explodeOffset.z != 0.0f)
         j["explodeOffset"] = vec3(n.explodeOffset);
+    if (n.explodeStep > 0) j["explodeStep"] = n.explodeStep;
     if (n.hasPivot) j["pivot"] = vec3(n.pivot); // özel pivot, düğümün yerel uzayında
     if (const ExplodeSettings& e = n.explode; e.amount > 0.0f) {
         static const char* kDir[] = {"radial", "x", "y", "z"};
@@ -435,6 +456,7 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
     n.localTransform = readTransform(j);
     n.sourceMaterial = j.value("srcMaterial", n.sourceMaterial);
     n.explodeOffset = readVec3(j, "explodeOffset", Vec3f(0.0f));
+    n.explodeStep = std::max(0, j.value("explodeStep", 0));
     n.hasPivot = j.contains("pivot");
     n.pivot = readVec3(j, "pivot", Vec3f(0.0f));
     n.explode = ExplodeSettings{};
@@ -463,7 +485,10 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
             k.time = kj.value("t", 0.0f);
             k.pos = readVec3(kj, "p", Vec3f(0.0f));
             k.rotEulerDeg = readVec3(kj, "r", Vec3f(0.0f));
-            k.scale = readVec3(kj, "s", Vec3f(1.0f));
+            const Vec3f rawS = readVec3(kj, "s", Vec3f(1.0f));
+            k.scale = Vec3f(clampScaleComponent(rawS.x),
+                            clampScaleComponent(rawS.y),
+                            clampScaleComponent(rawS.z));
             n.transformTrack.setKey(k);
         }
     }
@@ -867,6 +892,13 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
                 for (const auto& l : lk.lights) ls.push_back(lightJson(l, ctx.paths));
                 j["lights"] = std::move(ls);
             }
+            if (lk.renderOverride.enabled) {
+                j["renderOverride"] = {{"enabled", true},
+                                       {"width", lk.renderOverride.width},
+                                       {"height", lk.renderOverride.height},
+                                       {"spp", lk.renderOverride.spp}};
+            }
+            if (!lk.thumbnailKey.empty()) j["thumbnailKey"] = lk.thumbnailKey;
             looks.push_back(std::move(j));
         }
         root["looks"] = std::move(looks);
@@ -964,6 +996,14 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
             if (auto ej = lj.find("environment"); ej != lj.end() && ej->is_object())
                 lk.environment = environmentFromJson(*ej, ctx.base);
             for (const auto& l : lj.value("lights", json::array())) lk.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));
+            if (auto ro = lj.find("renderOverride"); ro != lj.end() && ro->is_object()) {
+                lk.renderOverride.enabled = ro->value("enabled", false);
+                lk.renderOverride.width = std::max(0, ro->value("width", 0));
+                lk.renderOverride.height = std::max(0, ro->value("height", 0));
+                lk.renderOverride.spp = std::max(0, ro->value("spp", 0));
+            }
+            lk.thumbnailKey = lj.value("thumbnailKey", std::string());
+            if (lk.thumbnailKey.empty()) lk.thumbnailKey = computeLookThumbnailKey(lk);
             data.looks.push_back(std::move(lk));
         }
     } catch (const std::exception& e) {

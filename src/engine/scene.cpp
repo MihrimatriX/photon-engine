@@ -236,9 +236,51 @@ void Scene::refreshLightsAndMaterials() {
     }
 }
 
+std::vector<std::string> Scene::detectOverlappingLights() const {
+    struct PlanarEmitter {
+        size_t index = 0;
+        Vec3f center{0.0f};
+        Vec3f normal{0.0f, 1.0f, 0.0f};
+        float radius = 0.0f;
+    };
+    std::vector<PlanarEmitter> emitters;
+    for (size_t i = 0; i < m_lightPtrs.size(); ++i) {
+        if (const auto* area = dynamic_cast<const AreaLight*>(m_lightPtrs[i])) {
+            const Vec3f c = area->position() + (area->u() + area->v()) * 0.5f;
+            const float r = 0.5f * (area->u() + area->v()).length();
+            emitters.push_back(PlanarEmitter{i, c, area->normal(), r});
+        } else if (const auto* disk = dynamic_cast<const DiskLight*>(m_lightPtrs[i])) {
+            const float r = std::max(disk->ex().length(), disk->ey().length());
+            emitters.push_back(PlanarEmitter{i, disk->center(), disk->normal(), r});
+        }
+    }
+    std::vector<std::string> out;
+    for (size_t a = 0; a < emitters.size(); ++a) {
+        for (size_t b = a + 1; b < emitters.size(); ++b) {
+            const PlanarEmitter& ea = emitters[a];
+            const PlanarEmitter& eb = emitters[b];
+            // Paralel/antiparalel normaller
+            if (std::abs(ea.normal.dot(eb.normal)) < 0.995f) continue;
+            const Vec3f diff = eb.center - ea.center;
+            const float planeDist = std::abs(diff.dot(ea.normal));
+            const float minR = std::min(ea.radius, eb.radius);
+            const float planeEps = std::max(1e-3f, 1e-3f * minR);
+            if (planeDist > planeEps) continue;
+            const Vec3f inPlane = diff - ea.normal * diff.dot(ea.normal);
+            if (inPlane.length() < (ea.radius + eb.radius) * 0.99f) {
+                out.push_back("Eşdüzlemli çakışan alan ışıkları algılandı (#" +
+                              std::to_string(ea.index) + " ve #" + std::to_string(eb.index) +
+                              "): z-fighting veya aşırı MIS varyansı oluşabilir");
+            }
+        }
+    }
+    return out;
+}
+
 void Scene::buildAccelerator() {
     PHOTON_PROFILE_SCOPE("Scene::buildAccelerator");
     refreshLightsAndMaterials();
+    m_warnings = detectOverlappingLights();
 
     m_built = true;
     m_embree.reset();
@@ -257,6 +299,7 @@ void Scene::reset() {
     m_shapes.clear();
     m_environment.reset();
     m_volumes.clear();
+    m_warnings.clear();
     m_bvh = BVH{};
     m_embree.reset();
     m_emissiveMaterials.clear();

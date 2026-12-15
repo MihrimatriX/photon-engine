@@ -125,6 +125,81 @@ Vec3f surfaceSnapShift(const AABB& box, const Vec3f& point, const Vec3f& normal)
     return point + n * support - box.centroid();
 }
 
+namespace {
+
+/// Birim @p from yönünü birim @p to yönüne en kısa yayla döndüren 4×4 dönüş matrisi.
+Transform rotationBetween(const Vec3f& from, const Vec3f& to) {
+    const float lf = from.length();
+    const float lt = to.length();
+    if (!(lf > 1e-6f) || !(lt > 1e-6f)) return Transform();
+    const Vec3f a = from / lf;
+    const Vec3f b = to / lt;
+    const float d = std::clamp(a.dot(b), -1.0f, 1.0f);
+    if (d > 1.0f - 1e-6f) return Transform();
+    if (d < -1.0f + 1e-6f) {
+        const Vec3f ref = std::abs(a.x) < 0.9f ? Vec3f(1.0f, 0.0f, 0.0f) : Vec3f(0.0f, 0.0f, 1.0f);
+        const Vec3f u = ref.cross(a).normalized();
+        Mat4f m = Mat4f::identity();
+        m(0, 0) = 2.0f * u.x * u.x - 1.0f;
+        m(0, 1) = 2.0f * u.x * u.y;
+        m(0, 2) = 2.0f * u.x * u.z;
+        m(1, 0) = 2.0f * u.y * u.x;
+        m(1, 1) = 2.0f * u.y * u.y - 1.0f;
+        m(1, 2) = 2.0f * u.y * u.z;
+        m(2, 0) = 2.0f * u.z * u.x;
+        m(2, 1) = 2.0f * u.z * u.y;
+        m(2, 2) = 2.0f * u.z * u.z - 1.0f;
+        return Transform(m);
+    }
+    const Vec3f axis = a.cross(b).normalized();
+    const float c = d;
+    const float s = std::sqrt(std::max(0.0f, 1.0f - c * c));
+    const float t = 1.0f - c;
+    Mat4f m = Mat4f::identity();
+    m(0, 0) = t * axis.x * axis.x + c;
+    m(0, 1) = t * axis.x * axis.y - s * axis.z;
+    m(0, 2) = t * axis.x * axis.z + s * axis.y;
+    m(1, 0) = t * axis.x * axis.y + s * axis.z;
+    m(1, 1) = t * axis.y * axis.y + c;
+    m(1, 2) = t * axis.y * axis.z - s * axis.x;
+    m(2, 0) = t * axis.x * axis.z - s * axis.y;
+    m(2, 1) = t * axis.y * axis.z + s * axis.x;
+    m(2, 2) = t * axis.z * axis.z + c;
+    return Transform(m);
+}
+
+AABB subtreeBoundsWithWorld(const SceneNode& node, const Transform& world) {
+    AABB out;
+    if (node.type == SceneNodeType::Mesh && node.mesh) out.merge(world.transformAABB(node.mesh->bounds()));
+    else if (node.type == SceneNodeType::Sphere && node.sphereRadius > 0.0f)
+        out.merge(world.transformAABB(AABB(Vec3f(-node.sphereRadius), Vec3f(node.sphereRadius))));
+    for (const auto& ch : node.children) {
+        if (!ch || !ch->visible) continue;
+        const AABB cb = subtreeBoundsWithWorld(*ch, world * ch->localTransform);
+        if (validBox(cb)) out.merge(cb);
+    }
+    return out;
+}
+
+} // namespace
+
+Transform surfaceSnapAlignTransform(const SceneNode& node, const Vec3f& point, const Vec3f& normal) {
+    const AABB curBox = SceneGraph::nodeWorldBounds(node);
+    const Transform curWorld = node.worldTransform();
+    const Vec3f curUp = curWorld.transformVector(Vec3f(0.0f, 1.0f, 0.0f));
+    const Transform rot = rotationBetween(curUp, normal);
+    const Vec3f center = validBox(curBox) ? curBox.centroid() : curWorld.transformPoint(Vec3f(0.0f));
+
+    // Önce dünya merkezi etrafında mevcut +Y → normal dönüşü, ardından dönmüş kutuyu yüzeye oturt.
+    Transform alignedWorld = Transform::translate(center) * rot * Transform::translate(-center) * curWorld;
+    const AABB rotBox = subtreeBoundsWithWorld(node, alignedWorld);
+    const Vec3f shift = validBox(rotBox) ? surfaceSnapShift(rotBox, point, normal) : (point - center);
+    alignedWorld = Transform::translate(shift) * alignedWorld;
+
+    const Mat4f parentInv = node.parent ? node.parent->worldTransform().inverseMatrix() : Transform().matrix();
+    return Transform(parentInv * alignedWorld.matrix());
+}
+
 Vec3f nodePivotWorld(const SceneNode& node, PivotMode mode) {
     const Mat4f w = node.worldTransform().matrix();
     const auto toWorld = [&w](const Vec3f& p) {

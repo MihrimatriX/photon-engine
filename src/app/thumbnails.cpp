@@ -153,6 +153,13 @@ bool ThumbnailBaker::uploadReady() {
     return !done.empty();
 }
 
+void ThumbnailBaker::clearTextures() {
+    for (auto& [k, tex] : m_textures) {
+        if (tex) glDeleteTextures(1, &tex);
+    }
+    m_textures.clear();
+}
+
 unsigned int ThumbnailBaker::texture(const std::string& key) const {
     auto it = m_textures.find(key);
     return it == m_textures.end() ? 0u : it->second;

@@ -87,7 +87,10 @@ struct ViewportStats {
 
 /// UI'a verilen hazır kare.
 struct DisplayFrame {
-    std::vector<uint8_t> rgba;  ///< Ton eşlenmiş, sRGB, satır 0 = üst
+    std::vector<uint8_t> rgba;  ///< CPU ton eşlenmiş, sRGB, satır 0 = üst (OCIO veya GPU yoksa)
+    std::vector<float> hdrRgba; ///< GPU ton eşleme için doğrusal HDR (RGBA32F, düz alfa, satır 0 = üst, F3.5)
+    ToneMapOperator tmo = ToneMapOperator::PBRNeutral;
+    float exposure = 0.0f;
     int width = 0;
     int height = 0;
     bool hasAlpha = false;
@@ -117,6 +120,8 @@ public:
     void setTargetSpp(int spp);  ///< 0 = sınırsız; artırmak birikimi sıfırlamaz
     void setPaused(bool paused);
     void setTransparentPreview(bool transparent);
+    /// Analitik ton eşleme eğrilerini CPU yerine OpenGL GPU gölgelendiricisinde çalıştır (F3.5).
+    void setGpuTonemap(bool enabled);
     /// Render cihazı ("auto", "cpu", "vulkan:0", "hybrid"). Açılamazsa CPU'ya düşülür; stats().deviceNote nedenini söyler.
     void setDevice(const std::string& id);
     void restart(bool interactive = false);
@@ -166,6 +171,7 @@ private:
     bool m_quit = false;
     bool m_retonemap = false;
     bool m_transparent = false;
+    bool m_gpuTonemap = false;
     std::string m_deviceId = "auto";
     ToneMapOperator m_tmo = ToneMapOperator::PBRNeutral;
     float m_exposure = 0.0f;

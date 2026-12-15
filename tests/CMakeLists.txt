@@ -71,7 +71,9 @@ add_executable(photon_tests
     test_hair.cpp
     test_spectral.cpp
     test_stage4_interop.cpp
+    test_stage5_6.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/file_watcher.cpp
 )
 
 target_link_libraries(photon_tests PRIVATE

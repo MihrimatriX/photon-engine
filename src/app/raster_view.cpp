@@ -1197,6 +1197,101 @@ void main() {
 }
 )";
 
+// Viewport HDR → sRGB GPU ton eşleme gölgelendiricisi (F3.5): tone_mapping.cpp ile birebir eğriler.
+const char* kViewportTonemapFragmentSrc = R"(#version 330 core
+in vec2 vNdc;
+out vec4 oColor;
+uniform sampler2D tHdr;
+uniform int uTmo;
+uniform float uExposure;
+
+float srgbEncode1(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+vec3 srgbEncode3(vec3 c) { return vec3(srgbEncode1(c.r), srgbEncode1(c.g), srgbEncode1(c.b)); }
+
+vec3 hable(vec3 x) {
+    const float A = 0.15, B = 0.50, C = 0.10, D = 0.20, E = 0.02, F = 0.30;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
+}
+
+vec3 agxSrgb(vec3 hdr) {
+    const mat3 inset = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const mat3 outset = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    const float minEv = -12.47393;
+    const float maxEv = 4.026069;
+    vec3 v = inset * hdr;
+    vec3 lg = log2(max(v, vec3(1e-10)));
+    vec3 x = clamp((lg - minEv) / (maxEv - minEv), 0.0, 1.0);
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    vec3 y = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    return clamp(outset * y, 0.0, 1.0);
+}
+
+vec3 pbrNeutral(vec3 c) {
+    const float startCompression = 0.76;
+    const float desaturation = 0.15;
+    float x = min(c.r, min(c.g, c.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    c -= vec3(offset);
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak < startCompression) return c;
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    c *= newPeak / peak;
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return mix(c, vec3(newPeak), g);
+}
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+    vec4 px = texelFetch(tHdr, ivec2(gl_FragCoord.xy), 0);
+    vec3 c = px.rgb * exp2(uExposure);
+    if (isnan(c.r) || isinf(c.r) || c.r < 0.0) c.r = 0.0;
+    if (isnan(c.g) || isinf(c.g) || c.g < 0.0) c.g = 0.0;
+    if (isnan(c.b) || isinf(c.b) || c.b < 0.0) c.b = 0.0;
+
+    vec3 srgb;
+    if (uTmo == 0) {
+        srgb = srgbEncode3(c / (vec3(1.0) + c));
+    } else if (uTmo == 1) {
+        srgb = srgbEncode3((c * (vec3(1.0) + c / 16.0)) / (vec3(1.0) + c));
+    } else if (uTmo == 2) {
+        srgb = srgbEncode3(clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0));
+    } else if (uTmo == 3) {
+        vec3 ws = vec3(1.0) / hable(vec3(11.2));
+        srgb = srgbEncode3(clamp(hable(c) * ws, 0.0, 1.0));
+    } else if (uTmo == 4) {
+        srgb = agxSrgb(c);
+    } else if (uTmo == 5) {
+        srgb = srgbEncode3(clamp(pbrNeutral(c), 0.0, 1.0));
+    } else {
+        srgb = srgbEncode3(clamp(c, 0.0, 1.0));
+    }
+
+    vec2 fc = floor(gl_FragCoord.xy);
+    vec3 dither = vec3(
+        hash12(fc + vec2(0.0, 0.0)) - hash12(fc + vec2(17.0, 31.0)),
+        hash12(fc + vec2(5.0, 13.0)) - hash12(fc + vec2(23.0, 41.0)),
+        hash12(fc + vec2(11.0, 29.0)) - hash12(fc + vec2(37.0, 53.0))
+    ) / 255.0;
+    oColor = vec4(clamp(srgb + dither, 0.0, 1.0), clamp(px.a, 0.0, 1.0));
+}
+)";
+
 GLuint compile(GLenum type, const char* src) {
     const GLuint s = gl_glCreateShader(type);
     gl_glShaderSource(s, 1, &src, nullptr);
@@ -1305,6 +1400,8 @@ bool RasterView::init() {
     m_progBloomDown = link(kBgVertexSrc, kBloomDownFragmentSrc);
     m_progBloomUp = link(kBgVertexSrc, kBloomUpFragmentSrc);
     m_progPost = linkSources(kBgVertexSrc, head + kRealtimeCommonSrc + kPostFragmentSrc);
+    m_progTonemap = link(kBgVertexSrc, kViewportTonemapFragmentSrc);
+    gl_glGenVertexArrays(1, &m_emptyVao);
     if (m_progPbr && m_progDepth && m_progBg) {
         // Birim zemin dörtgeni (konum, normal, uv); dünya dönüşümü GroundQuad'dan.
         const float q[4][8] = {{0, 0, 0, 0, 1, 0, 0, 0}, {1, 0, 0, 0, 1, 0, 1, 0}, {1, 0, 1, 0, 1, 0, 1, 1}, {0, 0, 1, 0, 1, 0, 0, 1}};
@@ -1322,7 +1419,6 @@ bool RasterView::init() {
                                      reinterpret_cast<const void*>(static_cast<size_t>(a * 3) * sizeof(float)));
             gl_glEnableVertexAttribArray(a);
         }
-        gl_glGenVertexArrays(1, &m_emptyVao);
         gl_glBindVertexArray(0);
         // Heitz 2016 LTC1 & LTC2 64×64 RGBA32F tablolarını bir kez yükle
         const LtcTables& ltc = getLtcTables();
@@ -1413,6 +1509,11 @@ void RasterView::releaseHdrTargets() {
 void RasterView::release() {
     if (!m_ready) return;
     releaseHdrTargets();
+    if (m_tonemapFbo) gl_glDeleteFramebuffers(1, &m_tonemapFbo);
+    if (m_tonemapSrcTex) glDeleteTextures(1, &m_tonemapSrcTex);
+    if (m_tonemapOutTex) glDeleteTextures(1, &m_tonemapOutTex);
+    m_tonemapFbo = m_tonemapSrcTex = m_tonemapOutTex = 0;
+    m_tonemapW = m_tonemapH = 0;
     for (auto& [k, g] : m_meshes) {
         gl_glDeleteVertexArrays(1, &g.vao);
         gl_glDeleteBuffers(1, &g.vbo);
@@ -1438,10 +1539,13 @@ void RasterView::release() {
     gl_glDeleteProgram(m_progBloomDown);
     gl_glDeleteProgram(m_progBloomUp);
     gl_glDeleteProgram(m_progPost);
+    gl_glDeleteProgram(m_progTonemap);
+    m_progTonemap = 0;
     gl_glDeleteVertexArrays(1, &m_quadVao);
     gl_glDeleteBuffers(1, &m_quadVbo);
     gl_glDeleteBuffers(1, &m_quadIbo);
     gl_glDeleteVertexArrays(1, &m_emptyVao);
+    m_emptyVao = 0;
     gl_glDeleteFramebuffers(1, &m_shadowFbo);
     glDeleteTextures(1, &m_shadowTex);
     gl_glDeleteFramebuffers(1, &m_glassFbo);
@@ -2472,6 +2576,79 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
         glBindTexture(GL_TEXTURE_2D, 0);
         if (u == 1) glBindTexture(kTexture3D, 0);
     }
+}
+
+unsigned int RasterView::tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV) {
+    if (!canTonemap() || !rgbaFloat || w <= 0 || h <= 0) return 0;
+    if (w != m_tonemapW || h != m_tonemapH || !m_tonemapSrcTex || !m_tonemapFbo || !m_tonemapOutTex) {
+        if (m_tonemapFbo) gl_glDeleteFramebuffers(1, &m_tonemapFbo);
+        if (m_tonemapSrcTex) glDeleteTextures(1, &m_tonemapSrcTex);
+        if (m_tonemapOutTex) glDeleteTextures(1, &m_tonemapOutTex);
+        m_tonemapFbo = m_tonemapSrcTex = m_tonemapOutTex = 0;
+        m_tonemapW = m_tonemapH = 0;
+
+        glGenTextures(1, &m_tonemapSrcTex);
+        glBindTexture(GL_TEXTURE_2D, m_tonemapSrcTex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
+        glTexImage2D(GL_TEXTURE_2D, 0, kRgba32f, w, h, 0, GL_RGBA, GL_FLOAT, rgbaFloat);
+
+        glGenTextures(1, &m_tonemapOutTex);
+        glBindTexture(GL_TEXTURE_2D, m_tonemapOutTex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
+        glTexImage2D(GL_TEXTURE_2D, 0, kRgba8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        gl_glGenFramebuffers(1, &m_tonemapFbo);
+        gl_glBindFramebuffer(kFramebuffer, m_tonemapFbo);
+        gl_glFramebufferTexture2D(kFramebuffer, kColorAttachment0, GL_TEXTURE_2D, m_tonemapOutTex, 0);
+        const bool ok = gl_glCheckFramebufferStatus(kFramebuffer) == kFramebufferComplete;
+        gl_glBindFramebuffer(kFramebuffer, 0);
+        if (!ok) {
+            gl_glDeleteFramebuffers(1, &m_tonemapFbo);
+            glDeleteTextures(1, &m_tonemapSrcTex);
+            glDeleteTextures(1, &m_tonemapOutTex);
+            m_tonemapFbo = m_tonemapSrcTex = m_tonemapOutTex = 0;
+            return 0;
+        }
+        m_tonemapW = w;
+        m_tonemapH = h;
+    } else {
+        glBindTexture(GL_TEXTURE_2D, m_tonemapSrcTex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_FLOAT, rgbaFloat);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    return retonemapHdr(tmo, exposureEV);
+}
+
+unsigned int RasterView::retonemapHdr(ToneMapOperator tmo, float exposureEV) {
+    if (!canTonemap() || !m_tonemapFbo || !m_tonemapSrcTex || !m_tonemapOutTex || m_tonemapW <= 0 || m_tonemapH <= 0)
+        return 0;
+    gl_glBindFramebuffer(kFramebuffer, m_tonemapFbo);
+    glViewport(0, 0, m_tonemapW, m_tonemapH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    gl_glUseProgram(m_progTonemap);
+    gl_glActiveTexture(kTexture0);
+    glBindTexture(GL_TEXTURE_2D, m_tonemapSrcTex);
+    gl_glBindSampler(0, 0);
+    set1i(m_progTonemap, "tHdr", 0);
+    set1i(m_progTonemap, "uTmo", static_cast<int>(tmo));
+    set1f(m_progTonemap, "uExposure", exposureEV);
+    gl_glBindVertexArray(m_emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    gl_glBindVertexArray(0);
+    gl_glUseProgram(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gl_glBindFramebuffer(kFramebuffer, 0);
+    return m_tonemapOutTex;
 }
 
 } // namespace photon

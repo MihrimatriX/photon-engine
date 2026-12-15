@@ -126,8 +126,8 @@ struct Mat4f {
     // Matematik: M⁻¹ = adj(M) / det(M); adj(M) = kofaktör matrisinin transpozu.
     // Her kofaktör bir 3×3 determinanttır; burada determinant() ile aynı s/c 2×2
     // minörleri yeniden kullanılarak her biri 3 çarpım-toplamla hesaplanır.
-    // det == 0 (tekil matris, örn. sıfır ölçek) ise ters yoktur → birim matris döner.
-    constexpr Mat4f inverse() const {
+    // det ≈ 0 (tekil matris, örn. sıfır ölçek) ise ters yoktur → birim matris döner ve *ok = false olur.
+    constexpr Mat4f inverse(bool* ok) const {
         float s0 = data[0][0] * data[1][1] - data[1][0] * data[0][1];
         float s1 = data[0][0] * data[1][2] - data[1][0] * data[0][2];
         float s2 = data[0][0] * data[1][3] - data[1][0] * data[0][3];
@@ -144,7 +144,11 @@ struct Mat4f {
 
         float det = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
 
-        if (det == 0.0f) return Mat4f::identity();  // Singular matrix fallback
+        if (!(det * det > 1e-24f)) {
+            if (ok) *ok = false;
+            return Mat4f::identity();  // Singular matrix fallback
+        }
+        if (ok) *ok = true;
 
         float invDet = 1.0f / det;
 
@@ -172,6 +176,8 @@ struct Mat4f {
 
         return inv;
     }
+
+    constexpr Mat4f inverse() const { return inverse(nullptr); }
 
     // ═════════════════════════════════════════════════════════
     //  Static factory methods
@@ -268,7 +274,7 @@ struct Mat4f {
         );
     }
 
-    /// Symmetric perspective projection matrix (right-handed, depth ∈ [0, 1]).
+    /// Symmetric perspective projection matrix (right-handed, OpenGL NDC depth ∈ [-1, 1]).
     ///
     /// @param fovY   Vertical field of view in radians.
     /// @param aspect Aspect ratio (width / height).

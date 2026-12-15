@@ -70,8 +70,9 @@ struct NodeInfo {
     Vec3f total{0.0f};     ///< birimin toplam dünya kayması
 };
 
-/// @p v: parçanın merkezden uzaklığı, @p size: montajın (grubun) boyutu. Bkz. kExplodeGap.
-Vec3f shiftFor(Vec3f v, const ExplodeSettings& s, float size) {
+/// @p v: parçanın merkezden uzaklığı, @p size: montajın (grubun) boyutu, @p effAmount: bu parçanın
+/// etkin açılma oranı (0..1; explodeStep kademelendirmesinde parçaya göre değişir). Bkz. kExplodeGap.
+Vec3f shiftFor(Vec3f v, const ExplodeSettings& s, float size, float effAmount) {
     switch (s.direction) {
         case ExplodeSettings::Direction::AxisX: v = Vec3f(v.x, 0.0f, 0.0f); break;
         case ExplodeSettings::Direction::AxisY: v = Vec3f(0.0f, v.y, 0.0f); break;
@@ -79,8 +80,17 @@ Vec3f shiftFor(Vec3f v, const ExplodeSettings& s, float size) {
         default: break;
     }
     const float len = v.length();
-    if (!(len > kExplodeDeadZone * size)) return Vec3f(0.0f);
-    return v * ((1.0f + kExplodeGap * size / len) * s.spread * s.amount);
+    if (!(len > kExplodeDeadZone * size) || effAmount <= 0.0f) return Vec3f(0.0f);
+    return v * ((1.0f + kExplodeGap * size / len) * s.spread * effAmount);
+}
+
+/// Parça adım sırası @p step ∈ [0, maxStep] için etkin patlatma oranı (F4.29).
+/// maxStep == 0 ise tüm parçalar eşzamanlı olarak @p globalAmount ile açılır.
+float stepEffectiveAmount(float globalAmount, int step, int maxStep) {
+    if (maxStep <= 0) return globalAmount;
+    const int clampedStep = std::max(0, step);
+    const float u = globalAmount * static_cast<float>(maxStep + 1) - static_cast<float>(clampedStep);
+    return std::clamp(u, 0.0f, 1.0f);
 }
 
 float boxSize(const AABB& b) { return validBox(b) ? b.diagonal().length() : 0.0f; }
@@ -158,8 +168,9 @@ ExplodeResult applyExplode(SceneNode& root) {
     }
     if (s.amount <= 0.0f || !validBox(info[0].tree)) return result;
 
-    // Birimler.
+    // Birimler ve en büyük adım sırası (explodeStep > 0 ise kademeli açılış).
     using Level = ExplodeSettings::Level;
+    int maxStep = 0;
     for (size_t i = 1; i < info.size(); ++i) {
         NodeInfo& ni = info[i];
         if (!validBox(ni.tree)) continue;
@@ -168,7 +179,10 @@ ExplodeResult applyExplode(SceneNode& root) {
             case Level::Parts: ni.unit = validBox(ni.own); break;
             case Level::Hierarchical: ni.unit = true; break;
         }
-        if (ni.unit) ++result.units;
+        if (ni.unit) {
+            ++result.units;
+            if (ni.node->explodeStep > maxStep) maxStep = ni.node->explodeStep;
+        }
     }
     // Birimin kutusu: Tüm parçalar seviyesinde kendi geometrisi, diğerlerinde alt ağacı.
     auto unitBox = [&](const NodeInfo& ni) -> const AABB& { return s.level == Level::Parts ? ni.own : ni.tree; };
@@ -205,7 +219,8 @@ ExplodeResult applyExplode(SceneNode& root) {
             const float size = boxSize(info[g].tree);
             for (int m : it->second) {
                 NodeInfo& ni = info[static_cast<size_t>(m)];
-                ni.total = base + (m == anchor ? Vec3f(0.0f) : shiftFor(ni.tree.centroid() - c, s, size));
+                const float eff = stepEffectiveAmount(s.amount, ni.node->explodeStep, maxStep);
+                ni.total = base + (m == anchor ? Vec3f(0.0f) : shiftFor(ni.tree.centroid() - c, s, size, eff));
             }
         }
     } else {
@@ -217,7 +232,8 @@ ExplodeResult applyExplode(SceneNode& root) {
         const float size = boxSize(info[0].tree);
         for (int m : members) {
             NodeInfo& ni = info[static_cast<size_t>(m)];
-            ni.total = m == anchor ? Vec3f(0.0f) : shiftFor(unitBox(ni).centroid() - c, s, size);
+            const float eff = stepEffectiveAmount(s.amount, ni.node->explodeStep, maxStep);
+            ni.total = m == anchor ? Vec3f(0.0f) : shiftFor(unitBox(ni).centroid() - c, s, size, eff);
         }
     }
 
@@ -269,6 +285,38 @@ float explodeAnimationAmount(int frame, int frames, int mode) {
     if (mode == 1) u = 1.0f - u;
     else if (mode == 2) u = 1.0f - std::abs(2.0f * u - 1.0f);
     return explodeEase(u);
+}
+
+std::vector<ExplodeGuideLine> collectExplodeGuides(const SceneNode& root) {
+    std::vector<ExplodeGuideLine> lines;
+    auto walk = [&](auto&& self, const SceneNode& node, const Transform& parentWorld, const Vec3f& accWorldShift) -> void {
+        const Vec3f worldOwnShift = parentWorld.transformVector(node.explodeOffset);
+        const Vec3f totalShift = accWorldShift + worldOwnShift;
+        const Transform world = parentWorld * node.localTransform;
+        const bool moved = node.explodeOffset.lengthSquared() > 1e-12f;
+        if (moved && node.visible) {
+            AABB box = ownWorldBox(node, world);
+            if (!validBox(box)) {
+                // Grup düğümünün alt ağaç merkezi
+                auto subtreeBox = [&](auto&& sub, const SceneNode& cur, const Transform& w) -> AABB {
+                    AABB b = ownWorldBox(cur, w);
+                    for (const auto& ch : cur.children)
+                        if (ch && ch->visible) b.merge(sub(sub, *ch, w * ch->localTransform));
+                    return b;
+                };
+                box = subtreeBox(subtreeBox, node, world);
+            }
+            const Vec3f explodedCenter = validBox(box) ? box.centroid() : world.transformPoint(Vec3f(0.0f));
+            const Vec3f assembledCenter = explodedCenter - totalShift;
+            if ((explodedCenter - assembledCenter).lengthSquared() > 1e-10f)
+                lines.push_back(ExplodeGuideLine{assembledCenter, explodedCenter, node.explodeStep});
+        }
+        for (const auto& c : node.children)
+            if (c) self(self, *c, world, totalShift);
+    };
+    const Transform rootParent = root.parent ? root.parent->worldTransform() : Transform();
+    walk(walk, root, rootParent, Vec3f(0.0f));
+    return lines;
 }
 
 } // namespace photon

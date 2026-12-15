@@ -10,6 +10,7 @@
 #pragma once
 
 #include "app/app_state.h"
+#include "app/file_watcher.h"
 #include "app/live_link.h"
 #include "scene/primitives.h"
 
@@ -66,6 +67,10 @@ private:
     LaunchOptions m_opts;
     std::vector<std::string> m_pendingDrops;
     unsigned int m_viewTex = 0;
+    unsigned int m_gpuViewTex = 0; ///< RasterView'a ait GPU ton eşlenmiş görünüm dokusu (silinmez, F3.5)
+    bool m_useGpuViewTex = false;
+    ToneMapOperator m_lastGpuTmo = ToneMapOperator::PBRNeutral;
+    float m_lastGpuEv = 0.0f;
     ImVec2 m_vpOrigin{0.0f, 0.0f}; ///< Son karede viewport'un ekran dikdörtgeni (dosya bırakma hedefi)
     ImVec2 m_vpSize{0.0f, 0.0f};
     int m_viewTexW = 0;
@@ -84,6 +89,20 @@ private:
         bool undoPushed = false;
         ImVec2 grabOffset{0.0f, 0.0f}; ///< imleç − nesnenin taban ortasının ekran izdüşümü (başta sıçramasın)
     } m_surfaceDrag;
+    /// Etkileşimli viewport etiket tutamacı (F4.25: taşı / boyutlandır / döndür).
+    struct LabelGizmo {
+        int activeIndex = -1;
+        int mode = 0; ///< 0 yok, 1 taşı, 2 boyutlandır, 3 döndür
+        bool undoPushed = false;
+        float startWidth = 0.1f;
+        float startRotation = 0.0f;
+        float startDistPx = 1.0f;
+        float startAngleRad = 0.0f;
+    } m_labelGizmo;
+    SceneFileWatcher m_fileWatcher; ///< Kaynak model değişikliği izleyicisi (F4.34)
+    float m_watchTimer = 0.0f;
+    float m_modeBlend = 0.0f;       ///< Raster → Path-traced yumuşak geçiş (0..1, F8.6)
+    ViewMode m_prevViewMode = ViewMode::Render;
     uint64_t m_treePendingUid = 0;    ///< Seçili satıra basıldı: bırakınca tek seçime in (sürüklenmediyse)
     RasterView m_raster;               ///< GPU görüntü modları (Katı, Tel kafes, Normaller, bindirme)
     bool m_rasterOk = false;           ///< Sürücü gerekli GL işlevlerini verdi mi
@@ -98,6 +117,8 @@ private:
     std::string m_ocioInfoFor;
     bool m_ocioInfoValid = false;
     void drawOcioViewProps();
+    void drawExplodeGuides(const ImVec2& origin, const ImVec2& size);
+    bool handleLabelGizmo(const ImVec2& origin, const ImVec2& size, bool hovered);
     size_t m_rasterTris = 0;           ///< Son GPU çizimindeki üçgen sayısı (rozet)
     /// ImGui::Render() sonrası, çizim listesi GPU'ya gitmeden hemen önce: GPU modunun
     /// dokusunu bu karenin kamerasıyla günceller (bir kare gecikme olmaz).
@@ -193,7 +214,10 @@ public:
     void loadPrefs();
     void savePrefs();
     void addRecent(const std::string& path);
+    enum class TextureSlot { Albedo, Normal, Roughness, Metalness, Opacity, Emission, Displacement };
     void applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& preset);
+    /// Kopyala-yaz (copy-on-write) eşzamansız doku yuvası yükleme: UI takılmaz ve hedef UID korunur (F1.3).
+    void applyTextureSlotAsync(uint64_t nodeUid, TextureSlot slot, const std::string& path);
     /// MaterialX dosyasının malzemeleri kütüphaneye ("MaterialX" kategorisi); seçili parça varsa ilki ona.
     void importMaterialXFile(const std::string& path);
     void applyEnvironment(const EnvAsset& env);

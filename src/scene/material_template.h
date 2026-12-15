@@ -22,13 +22,15 @@ namespace photon {
 
 struct MaterialRule {
     enum class Field { Any, Part, Material };
-    enum class Match { Word, Contains, Exact, StartsWith };
+    enum class Match { Word, Contains, Exact, StartsWith, Regex, Color };
     Field field = Field::Any;  ///< Any: parça adı, üst grupları ve kaynak malzeme adı
     Match match = Match::Word;
-    std::string pattern;       ///< virgülle ayrılmış seçenekler ("vida, screw, bolt"); "*" her parça
+    std::string pattern;       ///< virgülle ayrılmış seçenekler ("vida, screw, bolt"); "*" her parça; Regex kipinde düzenli ifade
     std::string materialId;    ///< kütüphane malzemesi (MaterialPreset::id)
     /// Parçanın şimdiki rengini (ve renk dokusunu) koru: CAD'de renk anlamlıdır, malzeme türü değil.
     bool keepColor = false;
+    Color3f targetColor{0.5f, 0.5f, 0.5f}; ///< Match::Color için hedef doğrusal RGB renk (F4.27)
+    float colorTolerance = 0.15f;          ///< Match::Color için Öklid RGB toleransı (F4.27)
 };
 
 struct MaterialTemplate {
@@ -44,11 +46,13 @@ std::string foldName(std::string_view s);
 /// Adın kelimeleri (katlanmış): ayraçlar, harf ↔ rakam ve küçük → BÜYÜK harf geçişleri bölünür.
 std::vector<std::string> nameTokens(std::string_view s);
 
-/// Bir parçanın şablonla eşleşen adları.
+/// Bir parçanın şablonla eşleşen adları (ve isteğe bağlı mevcut taban rengi).
 struct PartNames {
     std::string part;
     std::vector<std::string> groups; ///< üst gruplar (en yakından uzağa)
     std::string material;            ///< kaynak dosyadaki malzeme adı (SceneNode::sourceMaterial)
+    bool hasColor = false;           ///< parçanın mevcut doğrusal rengi biliniyor mu (Match::Color)
+    Color3f color{0.0f};
 };
 
 bool ruleMatches(const MaterialRule& rule, const PartNames& names);
@@ -78,6 +82,11 @@ struct TemplateApplyResult {
 /// (birini düzenlemek hepsini değiştirir); "rengi koru"da renk başına bir malzeme. Parçanın etiketleri
 /// yeni malzemeye taşınır. Eşleşmeyen parçalar değişmez.
 TemplateApplyResult applyMaterialTemplate(const MaterialTemplate& t, SceneNode& root, const MaterialLibrary& lib);
+
+/// Mevcut sahnedeki atanmış malzemelerden en yakın kütüphane önayarlarını bularak otomatik
+/// malzeme şablonu öğrenir (F4.27).
+MaterialTemplate learnTemplateFromScene(const SceneNode& root, const MaterialLibrary& lib,
+                                        std::string name = "Öğrenilen Şablon");
 
 nlohmann::json templateToJson(const MaterialTemplate& t);
 MaterialTemplate templateFromJson(const nlohmann::json& j);

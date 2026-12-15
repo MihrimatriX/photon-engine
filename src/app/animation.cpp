@@ -319,7 +319,9 @@ void Application::startAnimationRender() {
                 applyImager(img, imager, ev);
                 char fname[32];
                 std::snprintf(fname, sizeof(fname), "frame_%04d.png", i);
-                saveImagePNG(img, pathToUtf8(dir / fname), tmo, ev);
+                const std::string framePath = pathToUtf8(dir / fname);
+                if (!saveImagePNG(img, framePath, tmo, ev))
+                    throw std::runtime_error("Animasyon karesi yazılamadı: " + framePath);
                 j.frame = i + 1;
                 auto prev = std::make_shared<Image>(std::move(img));
                 std::lock_guard<std::mutex> lk(j.mutex);

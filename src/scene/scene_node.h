@@ -64,6 +64,7 @@ struct SceneNode {
     std::string sourceMaterial;              ///< Kaynak dosyadaki malzeme adı (malzeme şablonları eşler)
     ExplodeSettings explode;                 ///< Grup: patlatılmış görünüm (amount > 0 ise bu düğüm patlatma köküdür)
     Vec3f explodeOffset{0.0f, 0.0f, 0.0f};   ///< localTransform'a eklenmiş patlatma ötelemesi (ebeveyn uzayında)
+    int explodeStep = 0;                     ///< Parça başına patlatma adım sırası (0 = eşzamanlı; >0 = kademeli açılış, F4.29)
     /// Özel pivot (düğümün YEREL uzayında; nesneyle birlikte taşınır): tutamaç buradan döndürür ve
     /// ölçekler (menteşe, kapak, tekerlek ekseni). hasPivot kapalıyken pivot kipi geçerlidir.
     bool hasPivot = false;

@@ -155,6 +155,11 @@ public:
     int lightGroupIndex(int lightIdx) const;
     int envLightGroupIndex() const { return m_envLightGroupIndex; }
 
+    /// Eşdüzlemli çakışan alan/disk ışık çiftlerini algılar ve uyarı iletileri üretir.
+    std::vector<std::string> detectOverlappingLights() const;
+    /// Son buildAccelerator() sırasında üretilen sahne uyarıları (ör. çakışan alan ışıkları).
+    const std::vector<std::string>& warnings() const { return m_warnings; }
+
 private:
     struct CompiledLightLink {
         LightLinkSet::Mode mode = LightLinkSet::Mode::All;
@@ -197,6 +202,7 @@ private:
     std::vector<std::string> m_lightGroupNames;
     std::vector<int> m_lightToGroup;
     int m_envLightGroupIndex = -1;
+    std::vector<std::string> m_warnings;
 };
 
 } // namespace photon

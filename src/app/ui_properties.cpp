@@ -187,7 +187,8 @@ void Application::drawProperties() {
                         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 6);
                         if (ImGui::DragFloat("##su", &s, 0.005f, 0.001f, 1000.0f, "%.3f")) {
                             undoPoint(*this, ImGui::GetID("su"));
-                            const float k = s / std::max(1e-6f, trs.s.y);
+                            s = (!std::isfinite(s) || std::abs(s) < 1e-6f) ? 1e-6f : s;
+                            const float k = s / std::max(1e-6f, std::abs(trs.s.y));
                             trs.s = Vec3f(trs.s.x * k, s, trs.s.z * k);
                             changed = true;
                         }
@@ -196,7 +197,12 @@ void Application::drawProperties() {
                         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 6);
                         if (ImGui::DragFloat3("##s", s, 0.005f, 0.001f, 1000.0f, "%.3f")) {
                             undoPoint(*this, ImGui::GetID("s"));
-                            trs.s = Vec3f(s[0], s[1], s[2]);
+                            auto clampS = [](float v) {
+                                if (!std::isfinite(v)) return 1.0f;
+                                if (std::abs(v) < 1e-6f) return v < 0.0f ? -1e-6f : 1e-6f;
+                                return v;
+                            };
+                            trs.s = Vec3f(clampS(s[0]), clampS(s[1]), clampS(s[2]));
                             changed = true;
                         }
                     }
@@ -206,6 +212,12 @@ void Application::drawProperties() {
                     ui::EndProps();
                 }
                 if (changed) {
+                    auto safeScale = [](float v) {
+                        if (!std::isfinite(v)) return 1.0f;
+                        if (std::abs(v) < 1e-6f) return v < 0.0f ? -1e-6f : 1e-6f;
+                        return v;
+                    };
+                    trs.s = Vec3f(safeScale(trs.s.x), safeScale(trs.s.y), safeScale(trs.s.z));
                     node->localTransform = ui::compose(trs);
                     markDocumentChanged(true);
                 }
@@ -1098,33 +1110,16 @@ void Application::drawMaterialProps() {
                     !d->albedoMap().empty() || !d->normalMap().empty() || !d->emissionMap().empty() ||
                         !d->displacementMap().empty())) {
         if (ui::BeginProps("tex", 0.34f)) {
+            const uint64_t targetUid = holders.front()->uid;
             std::string a = d->albedoMap(), nm = d->normalMap(), r = d->roughnessMap(), m = d->metalnessMap(),
                         o = d->opacityMap(), em = d->emissionMap(), disp = d->displacementMap();
-            if (textureSlot("Taban rengi", a)) { pushUndo(); editLive([&] { d->setAlbedoMap(a); }); }
-            if (textureSlot("Normal", nm)) { pushUndo(); editLive([&] { d->setNormalMap(nm); }); }
-            if (textureSlot("Pürüzlülük", r)) { pushUndo(); editLive([&] { d->setRoughnessMap(r); }); }
-            if (textureSlot("Metalik", m)) { pushUndo(); editLive([&] { d->setMetalnessMap(m); }); }
-            if (textureSlot("Opaklık", o)) {
-                pushUndo();
-                editLive([&] { d->setOpacityMap(o); });
-                markDocumentChanged(true);
-            }
-            if (textureSlot("Emisyon", em)) {
-                pushUndo();
-                editLive([&] {
-                    d->setEmissionMap(em);
-                    if (!em.empty() && d->emission().isBlack()) d->setEmission(Color3f(1.0f));
-                });
-                markDocumentChanged(true);
-            }
-            if (textureSlot("Yer değiştirme", disp)) {
-                pushUndo();
-                editLive([&] {
-                    d->setDisplacementMap(disp);
-                    if (!disp.empty() && d->displacementScale() == 0.0f) d->setDisplacementScale(0.05f);
-                });
-                markDocumentChanged(true);
-            }
+            if (textureSlot("Taban rengi", a)) applyTextureSlotAsync(targetUid, TextureSlot::Albedo, a);
+            if (textureSlot("Normal", nm)) applyTextureSlotAsync(targetUid, TextureSlot::Normal, nm);
+            if (textureSlot("Pürüzlülük", r)) applyTextureSlotAsync(targetUid, TextureSlot::Roughness, r);
+            if (textureSlot("Metalik", m)) applyTextureSlotAsync(targetUid, TextureSlot::Metalness, m);
+            if (textureSlot("Opaklık", o)) applyTextureSlotAsync(targetUid, TextureSlot::Opacity, o);
+            if (textureSlot("Emisyon", em)) applyTextureSlotAsync(targetUid, TextureSlot::Emission, em);
+            if (textureSlot("Yer değiştirme", disp)) applyTextureSlotAsync(targetUid, TextureSlot::Displacement, disp);
             if (!d->displacementMap().empty() || d->displacementImage()) {
                 float ds = d->displacementScale();
                 ui::Prop("Genlik", "Yerel birim cinsinden yer değiştirme yüksekliği (0 = kapalı)");

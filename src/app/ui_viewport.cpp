@@ -6,6 +6,7 @@
 // yön küpü, üstte araç çubuğu ve bilgi rozeti (HUD), boş sahnede karşılama
 // kartı, kütüphaneden sürükle-bırak hedefi.
 #include "app/application.h"
+#include "scene/explode.h"
 #include "scene/placement.h"
 #include "app/ui_common.h"
 #include "ui/icons.h"
@@ -103,14 +104,29 @@ void Application::drawViewport() {
     // GPU dokusu alttan üste saklanır: uv (0,1)-(1,0) ile dikey çevrilir. İçeriği bu
     // karenin sonunda renderRasterView() doldurur; kimlik sabit olduğu için şimdiden konabilir.
     const ImTextureID rasterId = static_cast<ImTextureID>(static_cast<intptr_t>(m_rasterTex));
-    if (isRasterMode(m_s.viewMode) && m_rasterTex) {
+    const bool nowRaster = isRasterMode(m_s.viewMode);
+    if (isRasterMode(m_prevViewMode) && !nowRaster && m_rasterTex) m_modeBlend = 1.0f;
+    m_prevViewMode = m_s.viewMode;
+    if (nowRaster) {
+        m_modeBlend = 0.0f;
+    } else if (m_modeBlend > 0.0f) {
+        m_modeBlend = std::max(0.0f, m_modeBlend - ImGui::GetIO().DeltaTime * 4.0f);
+    }
+
+    if (nowRaster && m_rasterTex) {
         dl->AddImage(rasterId, origin, end, ImVec2(0, 1), ImVec2(1, 0));
     } else {
         if (m_viewHasAlpha && m_checkerTex) {
             dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(m_checkerTex)), origin, end, ImVec2(0, 0),
                          ImVec2(size.x / 16.0f, size.y / 16.0f));
         }
-        if (m_viewTex) dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(m_viewTex)), origin, end);
+        const unsigned int viewTex = (m_useGpuViewTex && m_gpuViewTex) ? m_gpuViewTex : m_viewTex;
+        if (viewTex) dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(viewTex)), origin, end);
+        // Raster → ışın izleme geçişinde yumuşak erime (F8.6)
+        if (m_modeBlend > 0.005f && m_rasterTex) {
+            const uint8_t alpha = static_cast<uint8_t>(std::clamp(m_modeBlend * 255.0f, 0.0f, 255.0f));
+            dl->AddImage(rasterId, origin, end, ImVec2(0, 1), ImVec2(1, 0), IM_COL32(255, 255, 255, alpha));
+        }
         if (m_s.wireOverlay && m_rasterTex)
             dl->AddImage(rasterId, origin, end, ImVec2(0, 1), ImVec2(1, 0), IM_COL32(255, 255, 255, 150));
     }
@@ -125,8 +141,10 @@ void Application::drawViewport() {
     ImGuiIO& io = ImGui::GetIO();
 
     drawSelectionOutline(origin, size);
+    if (m_s.explodeUi.showGuides) drawExplodeGuides(origin, size);
+    const bool labelGizmoBusy = handleLabelGizmo(origin, size, hovered);
     drawGizmo(origin, size);
-    const bool gizmoBusy = ImGuizmo::IsUsing() || ImGuizmo::IsOver();
+    const bool gizmoBusy = labelGizmoBusy || ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 
     const bool surfaceDragging = handleSurfaceDrag(origin, size, hovered, gizmoBusy);
 
@@ -539,6 +557,16 @@ bool Application::handleSurfaceDrag(const ImVec2& origin, const ImVec2& size, bo
     const float v = (io.MousePos.y - m_surfaceDrag.grabOffset.y - origin.y) / size.y;
     Vec3f point, normal;
     if (!pickSurfaceExcluding(u, v, own, point, normal)) return true;
+    const bool alignNormal = (io.KeyAlt || m_s.surfaceSnapAlign) && nodes.size() == 1;
+    if (alignNormal) {
+        if (!m_surfaceDrag.undoPushed) {
+            pushUndo();
+            m_surfaceDrag.undoPushed = true;
+        }
+        nodes[0]->localTransform = surfaceSnapAlignTransform(*nodes[0], point, normal);
+        markDocumentChanged(true);
+        return true;
+    }
     const Vec3f shift = surfaceSnapShift(box, point, normal);
     if (shift.lengthSquared() < 1e-12f) return true;
     if (!m_surfaceDrag.undoPushed) {
@@ -552,6 +580,178 @@ bool Application::handleSurfaceDrag(const ImVec2& origin, const ImVec2& size, bo
     }
     markDocumentChanged(true);
     return true;
+}
+
+// Patlatılmış görünümde parçanın birleşik merkezinden patlatılmış merkezine kesikli kılavuz (F4.29).
+void Application::drawExplodeGuides(const ImVec2& origin, const ImVec2& size) {
+    if (!m_s.graph.root()) return;
+    const std::vector<ExplodeGuideLine> guides = collectExplodeGuides(*m_s.graph.root());
+    if (guides.empty()) return;
+    const ui::Palette& pal = ui::palette();
+    const ViewProj vp = viewProj(m_s.camera, size.x / size.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
+    const ImU32 lineCol = ui::col(pal.accent, 0.55f);
+    const ImU32 dotCol = ui::col(pal.accent, 0.85f);
+    for (const ExplodeGuideLine& g : guides) {
+        ImVec2 a, b;
+        if (!project(vp, g.assembledWorld, origin, size, a) || !project(vp, g.explodedWorld, origin, size, b)) continue;
+        const float dx = b.x - a.x, dy = b.y - a.y;
+        const float dist = std::hypot(dx, dy);
+        if (dist < 2.0f) continue;
+        const float dash = 6.0f, gap = 4.0f, step = dash + gap;
+        for (float t = 0.0f; t < dist; t += step) {
+            const float t0 = t / dist;
+            const float t1 = std::min(dist, t + dash) / dist;
+            dl->AddLine(ImVec2(a.x + dx * t0, a.y + dy * t0), ImVec2(a.x + dx * t1, a.y + dy * t1), lineCol, 1.25f);
+        }
+        dl->AddCircleFilled(a, 2.5f, dotCol);
+        dl->AddCircle(b, 3.0f, dotCol, 12, 1.2f);
+    }
+    dl->PopClipRect();
+}
+
+// Etkileşimli viewport etiket tutamacı (F4.25): Etiketler sekmesi açıkken seçili düğümün
+// etiket çerçevesi, taşıma merkezi, köşe boyutlandırma ve üst döndürme tutamaçları çizilir.
+bool Application::handleLabelGizmo(const ImVec2& origin, const ImVec2& size, bool hovered) {
+    SceneNode* node = selectedNode();
+    if (m_s.selKind != SelectionKind::Node || !node || !node->material || !node->material->hasLabels() ||
+        m_s.materialTab != 1 || m_s.placingLabel >= 0) {
+        m_labelGizmo = LabelGizmo{};
+        return false;
+    }
+    auto& labels = node->material->labels();
+    if (labels.empty()) {
+        m_labelGizmo = LabelGizmo{};
+        return false;
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    const ViewProj vp = viewProj(m_s.camera, size.x / size.y);
+    const Transform worldXf = node->worldTransform();
+    const Transform invWorldXf = worldXf.inverse();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ui::Palette& pal = ui::palette();
+    dl->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
+
+    auto distPx = [](const ImVec2& a, const ImVec2& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+
+    bool overAny = false;
+    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+        Label& l = labels[static_cast<size_t>(i)];
+        Vec3f rightL, upL, normL;
+        l.frame(rightL, upL, normL);
+        const float hw = 0.5f * std::max(1e-4f, l.width);
+        const float hh = 0.5f * std::max(1e-4f, l.height());
+
+        const Vec3f cW = worldXf.transformPoint(l.center);
+        const Vec3f qW[4] = {
+            worldXf.transformPoint(l.center - rightL * hw - upL * hh),
+            worldXf.transformPoint(l.center + rightL * hw - upL * hh),
+            worldXf.transformPoint(l.center + rightL * hw + upL * hh),
+            worldXf.transformPoint(l.center - rightL * hw + upL * hh),
+        };
+        const Vec3f topMidW = worldXf.transformPoint(l.center + upL * (hh * 1.45f));
+
+        ImVec2 cS, qS[4], rotS;
+        bool ok = project(vp, cW, origin, size, cS);
+        for (int k = 0; k < 4; ++k) ok = project(vp, qW[k], origin, size, qS[k]) && ok;
+        const bool rotOk = project(vp, topMidW, origin, size, rotS);
+        if (!ok) continue;
+
+        const bool isActive = (m_labelGizmo.activeIndex == i && m_labelGizmo.mode != 0);
+        const ImU32 frameCol = ui::col(pal.accent, isActive ? 0.95f : 0.75f);
+        dl->AddQuad(qS[0], qS[1], qS[2], qS[3], frameCol, isActive ? 2.0f : 1.5f);
+        dl->AddCircleFilled(cS, 5.5f, frameCol);
+        dl->AddCircle(cS, 7.5f, IM_COL32(20, 20, 20, 200), 16, 1.2f);
+        // Köşe boyutlandırma tutamacı (sağ-üst: qS[2])
+        dl->AddRectFilled(ImVec2(qS[2].x - 4.5f, qS[2].y - 4.5f), ImVec2(qS[2].x + 4.5f, qS[2].y + 4.5f),
+                          ui::col(pal.warning, 0.95f));
+        if (rotOk) {
+            const ImVec2 topEdge((qS[2].x + qS[3].x) * 0.5f, (qS[2].y + qS[3].y) * 0.5f);
+            dl->AddLine(topEdge, rotS, frameCol, 1.25f);
+            dl->AddCircleFilled(rotS, 5.0f, ui::col(pal.success, 0.95f));
+        }
+
+        const ImVec2 mp = io.MousePos;
+        const bool hitMove = distPx(mp, cS) <= 10.0f;
+        const bool hitScale = distPx(mp, qS[2]) <= 10.0f;
+        const bool hitRot = rotOk && distPx(mp, rotS) <= 10.0f;
+        if (hitMove || hitScale || hitRot) overAny = true;
+
+        if (m_labelGizmo.mode == 0 && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (hitMove || hitScale || hitRot) {
+                m_labelGizmo.activeIndex = i;
+                m_labelGizmo.mode = hitMove ? 1 : (hitScale ? 2 : 3);
+                m_labelGizmo.undoPushed = false;
+                m_labelGizmo.startWidth = l.width;
+                m_labelGizmo.startRotation = l.rotation;
+                m_labelGizmo.startDistPx = std::max(8.0f, distPx(mp, cS));
+                m_labelGizmo.startAngleRad = std::atan2(mp.y - cS.y, mp.x - cS.x);
+            }
+        }
+    }
+    dl->PopClipRect();
+
+    if (m_labelGizmo.mode != 0) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || m_labelGizmo.activeIndex < 0 ||
+            m_labelGizmo.activeIndex >= static_cast<int>(labels.size())) {
+            if (m_labelGizmo.undoPushed) markDocumentChanged();
+            m_labelGizmo = LabelGizmo{};
+            return false;
+        }
+        Label& l = labels[static_cast<size_t>(m_labelGizmo.activeIndex)];
+        const ImVec2 mp = io.MousePos;
+        const Vec3f cW = worldXf.transformPoint(l.center);
+        ImVec2 cS;
+        const bool cOk = project(vp, cW, origin, size, cS);
+        bool edited = false;
+
+        if (m_labelGizmo.mode == 1) {
+            const float u = (mp.x - origin.x) / size.x;
+            const float v = (mp.y - origin.y) / size.y;
+            Vec3f hitP, hitN;
+            if (pickAt(u, v, &hitP, &hitN) == node->uid) {
+                if (!m_labelGizmo.undoPushed) {
+                    pushUndo();
+                    m_labelGizmo.undoPushed = true;
+                }
+                const Vec3f localP = invWorldXf.transformPoint(hitP);
+                const Vec3f localN = invWorldXf.transformNormal(hitN);
+                editLive([&] {
+                    l.center = localP;
+                    if (localN.lengthSquared() > 1e-8f) l.normal = localN.normalized();
+                });
+                edited = true;
+            }
+        } else if (m_labelGizmo.mode == 2 && cOk) {
+            const float curDist = std::max(4.0f, distPx(mp, cS));
+            const float nextW = std::clamp(m_labelGizmo.startWidth * (curDist / m_labelGizmo.startDistPx), 1e-3f, 100.0f);
+            if (std::abs(nextW - l.width) > 1e-5f) {
+                if (!m_labelGizmo.undoPushed) {
+                    pushUndo();
+                    m_labelGizmo.undoPushed = true;
+                }
+                editLive([&] { l.width = nextW; });
+                edited = true;
+            }
+        } else if (m_labelGizmo.mode == 3 && cOk) {
+            const float curAngle = std::atan2(mp.y - cS.y, mp.x - cS.x);
+            const float deltaDeg = (curAngle - m_labelGizmo.startAngleRad) * RAD_TO_DEG;
+            const float nextRot = m_labelGizmo.startRotation - deltaDeg;
+            if (std::abs(nextRot - l.rotation) > 1e-3f) {
+                if (!m_labelGizmo.undoPushed) {
+                    pushUndo();
+                    m_labelGizmo.undoPushed = true;
+                }
+                editLive([&] { l.rotation = nextRot; });
+                edited = true;
+            }
+        }
+        if (edited) m_s.documentDirty = true;
+        return true;
+    }
+    return overAny;
 }
 
 // Tutamaç (ImGuizmo). Düğümlerin kendisi değil, seçimin ortasındaki bir PİVOT

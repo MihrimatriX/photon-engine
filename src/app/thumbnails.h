@@ -39,6 +39,8 @@ public:
 
     /// Biten işleri GL dokusuna çevirir (UI thread'i). Yeni doku geldiyse true.
     bool uploadReady();
+    /// Önbellekteki tüm GL dokularını siler (GL bağlamı yok edilmeden önce, F8.5).
+    void clearTextures();
     /// Anahtarın dokusu; henüz yoksa 0.
     unsigned int texture(const std::string& key) const;
     bool busy() const { return m_pending.load() > 0; }

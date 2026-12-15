@@ -136,6 +136,14 @@ public:
     /// ImGui'de uv (0,1)-(1,0) ile çevrilerek gösterilir.
     unsigned int render(const Frame& f, const std::vector<Item>& items, ViewMode mode, bool overlay);
 
+    /// GPU viewport HDR ton eşleme gölgelendiricisi kullanılabilir mi (F3.5).
+    bool canTonemap() const { return m_ready && m_progTonemap != 0 && m_emptyVao != 0; }
+    /// Doğrusal HDR RGBA32F tamponunu GPU'ya yükler, seçili ton eğrisi + sRGB + TPDF titreşim uygular
+    /// ve RGBA8 çıktı dokusunun GL kimliğini döndürür (satır 0 = üst; ImGui varsayılan UV ile uyumlu).
+    unsigned int tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV);
+    /// Önceden yüklenmiş HDR dokuyu yeniden yüklemeden yeni ton eğrisi / pozlamayla ton eşler.
+    unsigned int retonemapHdr(ToneMapOperator tmo, float exposureEV);
+
 private:
     struct GpuMesh {
         unsigned int vao = 0, vbo = 0, ibo = 0;
@@ -175,8 +183,11 @@ private:
     unsigned int m_progBloomDown = 0;  ///< 5 aşamalı HDR Bloom aşağı örnekleme + Karis eşik
     unsigned int m_progBloomUp = 0;    ///< 5 aşamalı HDR Bloom tent yukarı örnekleme
     unsigned int m_progPost = 0;       ///< Son birleştirme + GPU Imager + 64³ ToneLut → m_tex
+    unsigned int m_progTonemap = 0;    ///< Viewport HDR → sRGB GPU ton eşleme gölgelendiricisi (F3.5)
     unsigned int m_quadVao = 0, m_quadVbo = 0, m_quadIbo = 0; ///< Birim zemin dörtgeni (y = 0, x,z ∈ [0,1])
     unsigned int m_emptyVao = 0;
+    unsigned int m_tonemapSrcTex = 0, m_tonemapFbo = 0, m_tonemapOutTex = 0;
+    int m_tonemapW = 0, m_tonemapH = 0;
     unsigned int m_envTex = 0, m_lutTex = 0;
     unsigned int m_ltc1Tex = 0, m_ltc2Tex = 0, m_iesTex = 0;
     int m_iesSlices = 0;

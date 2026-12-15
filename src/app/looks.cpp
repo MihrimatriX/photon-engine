@@ -167,11 +167,22 @@ void Application::tickLookBatch() {
     const Look saved = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, {}, look.parts, false);
     const OrbitCamera savedCamera = m_s.camera;
     const std::string savedPath = m_s.output.path;
+    const int savedW = m_s.output.width;
+    const int savedH = m_s.output.height;
+    const int savedSpp = m_s.output.spp;
     applyLook(look, *m_s.graph.root(), m_s.lights, m_s.environment, false);
     if (look.has(Look::Camera)) readCamera(look.camera, m_s.camera);
+    if (look.renderOverride.enabled) {
+        if (look.renderOverride.width >= 16) m_s.output.width = look.renderOverride.width;
+        if (look.renderOverride.height >= 16) m_s.output.height = look.renderOverride.height;
+        if (look.renderOverride.spp >= 1) m_s.output.spp = look.renderOverride.spp;
+    }
     m_s.output.path = path;
     startFinalRender();
     m_s.output.path = savedPath;
+    m_s.output.width = savedW;
+    m_s.output.height = savedH;
+    m_s.output.spp = savedSpp;
     m_s.camera = savedCamera;
     applyLook(saved, *m_s.graph.root(), m_s.lights, m_s.environment, false);
 }
@@ -202,10 +213,13 @@ void Application::drawLooksPanel() {
         const bool active = m_s.activeLook == i;
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         if (ImGui::Selectable("##look", active, ImGuiSelectableFlags_AllowOverlap, ImVec2(w, rowH))) applyLookAt(i);
-        if (ImGui::IsItemHovered()) ui::Tooltip("Uygula (geri alınabilir). Sağ tık: ad ve içerik");
+        if (ImGui::IsItemHovered()) ui::Tooltip("Uygula (geri alınabilir). Sağ tık: ad, içerik ve render geçersiz kılma");
         if (ImGui::BeginPopupContextItem("lookctx")) {
             ImGui::SetNextItemWidth(220.0f);
-            if (ImGui::InputText("##lookname", &look.name)) m_s.documentDirty = true;
+            if (ImGui::InputText("##lookname", &look.name)) {
+                look.thumbnailKey = computeLookThumbnailKey(look);
+                m_s.documentDirty = true;
+            }
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_CHECK "  Uygula")) applyLookAt(i);
             if (ImGui::MenuItem(ICON_REFRESH_CW "  Şu anki sahneyle güncelle")) updateLook(i);
@@ -226,6 +240,7 @@ void Application::drawLooksPanel() {
                         }
                         if (p == Look::Camera) look.camera = cameraJson(m_s.camera);
                     }
+                    look.thumbnailKey = computeLookThumbnailKey(look);
                     m_s.documentDirty = true;
                 }
             };
@@ -233,6 +248,23 @@ void Application::drawLooksPanel() {
             part(Look::Visibility, ICON_EYE "  Parça görünürlüğü");
             part(Look::Camera, ICON_CAMERA "  Kamera");
             part(Look::Environment, ICON_GLOBE "  Ortam ve ışıklar");
+            ImGui::Separator();
+            if (ImGui::Checkbox("Özel çözünürlük / SPP", &look.renderOverride.enabled)) {
+                if (look.renderOverride.enabled) {
+                    if (look.renderOverride.width <= 0) look.renderOverride.width = m_s.output.width;
+                    if (look.renderOverride.height <= 0) look.renderOverride.height = m_s.output.height;
+                    if (look.renderOverride.spp <= 0) look.renderOverride.spp = m_s.output.spp;
+                }
+                m_s.documentDirty = true;
+            }
+            if (look.renderOverride.enabled) {
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::DragInt("Genişlik##lw", &look.renderOverride.width, 8.0f, 64, 8192)) m_s.documentDirty = true;
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::DragInt("Yükseklik##lh", &look.renderOverride.height, 8.0f, 64, 8192)) m_s.documentDirty = true;
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::DragInt("SPP##lspp", &look.renderOverride.spp, 4.0f, 1, 16384)) m_s.documentDirty = true;
+            }
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_TRASH_2 "  Sil")) remove = i;
             ImGui::EndPopup();

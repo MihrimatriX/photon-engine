@@ -201,6 +201,16 @@ void RenderController::setTransparentPreview(bool transparent) {
     m_cv.notify_all();
 }
 
+void RenderController::setGpuTonemap(bool enabled) {
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (enabled == m_gpuTonemap) return;
+        m_gpuTonemap = enabled;
+        m_retonemap = true;
+    }
+    m_cv.notify_all();
+}
+
 std::unique_lock<std::mutex> RenderController::lockScene(SceneUpdateKind kind) {
     if (!m_passInteractive.load()) m_cancel = true;
     std::unique_lock<std::mutex> lock(m_sceneMutex);
@@ -236,17 +246,20 @@ void RenderController::lastImages(std::shared_ptr<const Image>& hdr, std::shared
 }
 
 // HDR → ekran: pozlama, ton eğrisi, sRGB kodlama, titreşimli (dither) 8 bit.
-// Satırlar paralel işlenir; 1 MP görüntü birkaç milisaniye sürer.
+// GPU ton eşleme etkinse ve analitik bir eğri seçiliyse doğrusal RGBA32F tamponu doğrudan GPU
+// gölgelendiricisine gönderilir (F3.5); OCIO veya yazılımsal yedekte satırlar CPU'da paralel işlenir.
 void RenderController::publish(const Image& hdrIn, const Image* alpha, bool denoised) {
     ToneMapOperator tmo;
     float exposure;
     bool transparent;
+    bool gpuTonemap;
     ImagerSettings imager;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
         tmo = m_tmo;
         exposure = m_exposure;
         transparent = m_transparent;
+        gpuTonemap = m_gpuTonemap;
         imager = m_imager;
     }
     // Görüntüleyici HDR'nin kopyasına uygulanır (ham görüntü birikim ve dışa aktarım için kalır).
@@ -261,25 +274,50 @@ void RenderController::publish(const Image& hdrIn, const Image* alpha, bool deno
     frame.width = hdr.width();
     frame.height = hdr.height();
     frame.hasAlpha = transparent && alpha;
-    frame.rgba.resize(static_cast<size_t>(frame.width) * static_cast<size_t>(frame.height) * 4);
-    parallelFor2D(frame.width, frame.height, [&](int x0, int x1, int y0, int y1) {
-        for (int y = y0; y < y1; ++y) {
-            for (int x = x0; x < x1; ++x) {
-                Color3f c = hdr.getPixel(x, y);
-                float a = 1.0f;
-                if (frame.hasAlpha) {
-                    a = std::clamp(alpha->getPixel(x, y).r, 0.0f, 1.0f);
-                    c = a > 1e-4f ? c / a : Color3f::black();  // önceden çarpılmış → düz alfa
+    frame.tmo = tmo;
+    frame.exposure = exposure;
+    if (gpuTonemap && !isOcioToneMap(tmo)) {
+        frame.hdrRgba.resize(static_cast<size_t>(frame.width) * static_cast<size_t>(frame.height) * 4);
+        parallelFor2D(frame.width, frame.height, [&](int x0, int x1, int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    Color3f c = hdr.getPixel(x, y);
+                    float a = 1.0f;
+                    if (frame.hasAlpha) {
+                        a = std::clamp(alpha->getPixel(x, y).r, 0.0f, 1.0f);
+                        c = a > 1e-4f ? c / a : Color3f::black();
+                    }
+                    const size_t i =
+                        (static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x)) * 4;
+                    frame.hdrRgba[i + 0] = c.r;
+                    frame.hdrRgba[i + 1] = c.g;
+                    frame.hdrRgba[i + 2] = c.b;
+                    frame.hdrRgba[i + 3] = a;
                 }
-                const Color3f d = toneMap(c, tmo, exposure);
-                const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x)) * 4;
-                frame.rgba[i + 0] = quantizeUnorm8(d.r, tpdfDither(x, y, 0));
-                frame.rgba[i + 1] = quantizeUnorm8(d.g, tpdfDither(x, y, 1));
-                frame.rgba[i + 2] = quantizeUnorm8(d.b, tpdfDither(x, y, 2));
-                frame.rgba[i + 3] = quantizeUnorm8(a);
             }
-        }
-    }, 64);
+        }, 64);
+    } else {
+        frame.rgba.resize(static_cast<size_t>(frame.width) * static_cast<size_t>(frame.height) * 4);
+        parallelFor2D(frame.width, frame.height, [&](int x0, int x1, int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    Color3f c = hdr.getPixel(x, y);
+                    float a = 1.0f;
+                    if (frame.hasAlpha) {
+                        a = std::clamp(alpha->getPixel(x, y).r, 0.0f, 1.0f);
+                        c = a > 1e-4f ? c / a : Color3f::black();  // önceden çarpılmış → düz alfa
+                    }
+                    const Color3f d = toneMap(c, tmo, exposure);
+                    const size_t i =
+                        (static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x)) * 4;
+                    frame.rgba[i + 0] = quantizeUnorm8(d.r, tpdfDither(x, y, 0));
+                    frame.rgba[i + 1] = quantizeUnorm8(d.g, tpdfDither(x, y, 1));
+                    frame.rgba[i + 2] = quantizeUnorm8(d.b, tpdfDither(x, y, 2));
+                    frame.rgba[i + 3] = quantizeUnorm8(a);
+                }
+            }
+        }, 64);
+    }
 
     std::lock_guard<std::mutex> lk(m_frameMutex);
     m_frame = std::move(frame);
