@@ -13,15 +13,6 @@ render etme. Şeritte sürüklemek zamanı değiştirir ve kamerayı o ana getir
 viewport etkileşimli modda (düşük çözünürlük + anlık gürültü giderme) izler, durunca temizlenir.
 Render, her kare için Final modlu bir RenderSession ile PNG dizisi yazar (turntable ile aynı yol).
 
-### `src/app/app_state.h`
-
-app_state.h — Uygulamanın tüm durumu: belge (sahne, ışıklar, ortam), görünüm
-(kamera, render ayarları), seçim, kütüphaneler ve arayüz bayrakları.
-
-"Belge" kaydedilen ve geri alınabilen kısımdır (DocSnapshot). Görünüm ve arayüz
-durumu geri al geçmişine girmez (kamera hariç tutulur: KeyShot'ta da kamera
-hareketi geri alınmaz, kamera kayıtları ayrıdır).
-
 ### `src/app/application.cpp`
 
 application.cpp — Pencere/ImGui kurulumu, ana döngü, kısayollar, sürükle-bırak,
@@ -39,6 +30,15 @@ Uygulama tek bir sınıf, ama kodu sorumluluklarına göre birkaç dosyaya böl�
   ui_*.cpp          paneller: menü, kütüphane, viewport, sahne, özellikler, render
 Hepsi aynı AppState'i paylaşır; paneller yalnız UI thread'inde çalışır.
 
+### `src/app/app_state.h`
+
+app_state.h — Uygulamanın tüm durumu: belge (sahne, ışıklar, ortam), görünüm
+(kamera, render ayarları), seçim, kütüphaneler ve arayüz bayrakları.
+
+"Belge" kaydedilen ve geri alınabilen kısımdır (DocSnapshot). Görünüm ve arayüz
+durumu geri al geçmişine girmez (kamera hariç tutulur: KeyShot'ta da kamera
+hareketi geri alınmaz, kamera kayıtları ayrıdır).
+
 ### `src/app/camera_keys.h`
 
 camera_keys.h — Kamera animasyonu anahtarı ↔ yörünge kamerası dönüşümü.
@@ -55,6 +55,18 @@ Hesap scene/explode.*'dadır; burada hedef montaj seçimi, geri al, kaydırıcı
 Animasyon render'ı sahnenin (malzemeler dahil) özel bir kopyasıyla kendi iş parçacığında çalışır:
 her karede kopyadaki patlatma miktarı değişir ve render sahnesi yeniden kurulur. Kullanıcı render
 sürerken sahneyi düzenlese bile kareler etkilenmez.
+
+### `src/app/file_watcher.cpp`
+
+file_watcher.cpp — Sahnedeki içe aktarılmış model dosyaları için mtime yoklayıcısı (F4.34).
+Bkz. file_watcher.h.
+
+### `src/app/file_watcher.h`
+
+file_watcher.h — Sahnedeki içe aktarılmış model dosyalarının değişiklik izlemesi (F4.34).
+Harici OS izleyici bağımlılığı olmadan std::filesystem::last_write_time yoklamasıyla
+çalışır; değişiklik algılanınca (bir kez bildirilip yeni zaman damgası kaydedilerek)
+uygulamanın reimportSource() çağrısını tetikler.
 
 ### `src/app/final_render.cpp`
 
@@ -367,21 +379,24 @@ ve doku renk uzayı dönüşümü yapılmaz (çağıranın sRGB/doğrusal sezgis
 
 ### `src/core/color/spectral.cpp`
 
-spectral.cpp — CIE renk eşleme fonksiyonları, normalize RGB ağırlıkları ve dalga boyu örnekleme.
+spectral.cpp — CIE renk eşleme fonksiyonları, 4 kanallı hero dalga boyu örneklemesi,
+Jakob & Hanika 2019 sigmoid-polinom RGB → Spektrum yükseltmesi, Planck kara cisim ve
+ölçülmüş metal (n, k) eğrileri.
 
 ### `src/core/color/spectral.h`
 
-spectral.h — Dalga boyu ↔ RGB köprüsü: dispersiyon (gökkuşağı kırılması) için.
+spectral.h — Tam spektral render (4 kanallı hero dalga boyu örneklemesi) ve dalga boyu ↔ RGB köprüsü.
 
-Motor RGB ile çalışır. Kırılma indisi dalga boyuna bağlı bir cama (elmas, kristal,
-prizma) çarpan yol tek bir dalga boyu λ seçer ve o andan sonra "tek renkli" ilerler:
-yol ağırlığı λ'nın RGB karşılığıyla çarpılır, cam her kesişimde n(λ) kullanır.
-Ağırlıklar, beyaz bir spektrumun (tüm λ eşit) ortalamasının tam (1, 1, 1) olacağı
-biçimde normalize edilir: dispersiyonsuz bir sahnede seçim görüntüyü değiştirmez.
+İki kip desteklenir:
+ 1) Tek dalga boylu dispersiyon (RGB yol izleyicide elmas/prizma): wavelengthToRGB, sampleWavelength, cauchyIor.
+ 2) 4 kanallı hero dalga boyu spektral taşıma (Wilkie et al. 2014 / PBRT-v4):
+    - SampledWavelengths & SampledSpectrum (4 eşzamanlı dalga boyu, tabakalı döndürmeli örnekleme)
+    - Jakob & Hanika 2019 sigmoid-polinom RGB → Spektrum yükseltmesi (enerji korunumlu albedo ve
+      sınırsız ışık kaynağı yükseltmesi; gri eksende tam sabit spektrum → kusursuz beyaz fırın)
+    - Planck kara cisim spektrumu ve ölçülmüş iletken (Au, Ag, Cu, Al, Cr) spektral (n, k) eğrileri
 
 Renk eşleme fonksiyonları: CIE 1931 2°, Wyman–Sloan–Shirley 2013 çok-loblu analitik
-yaklaşımı. XYZ → doğrusal sRGB (D65); negatif kısımlar 0'a kırpılır (gamut dışı spektral
-renkler hafif doygunluk kaybeder, ama ağırlık asla negatif olmaz; film negatifi reddeder).
+yaklaşımı. XYZ → doğrusal sRGB (D65); negatif kısımlar 0'a kırpılır (ağırlık asla negatif olmaz).
 
 ### `src/core/color/spectrum.h`
 
@@ -663,6 +678,17 @@ ve CommandLineToArgvW kurallarıyla tırnaklanmış komut satırı). Dosya adlar
 noktalı virgül komut enjeksiyonuna yol açamaz. stdout ve stderr birlikte toplanır; süre aşılırsa
 süreç sonlandırılır.
 
+### `src/core/profiling/profiler.cpp`
+
+profiler.cpp — Dahili kapsam profilleyici uygulaması: iş parçacığı güvenli bölge
+biriktirme, tablo ve JSON rapor üretimi (F2.12).
+
+### `src/core/profiling/profiler.h`
+
+profiler.h — Hafif dahili kapsam profilleyici (F2.12). İsteğe bağlı olarak
+PHOTON_ENABLE_TRACY tanımlıysa Tracy bölgelerine de köprülenir; varsayılan olarak
+kapalıyken sıfıra yakın (tek atomik okuma) ek yük taşır. --profile ile etkinleşir.
+
 ### `src/core/random/rng.h`
 
 rng.h — PCG32 sözde-rastgele sayı üreteci (O'Neill 2014, XSH-RR çıkışı). Hızlı, küçük
@@ -686,10 +712,11 @@ Yöntem: ters CDF (inversion) — hedef dağılımın kümülatifini tersine çe
 
 parallel.h — Görüntüyü karolara bölüp thread havuzunda paralel işleyen yardımcılar.
 
-parallelFor2D, W×H görüntüyü tileSize×tileSize karolara böler ve her karoyu
-havuza bir iş olarak verir. İsteğe bağlı `cancel` bayrağı set edilince henüz
-başlamamış karolar hemen döner; böylece kamera hareket ettiğinde eski pass
-bir karo süresi içinde (milisaniyeler) durur.
+parallelFor2D, W×H görüntüyü tileSize×tileSize karolara böler, merkezden dışa spiral
+sırayla dizer ve işçi sayısı kadar görev göndererek atomik iş çalma (work stealing)
+ile işler. Böylece binlerce future/kapanış (closure) tahsisi yapılmaz, merkezdeki
+ürün etkileşimli görünümde ilk milisaniyelerde netleşir ve `cancel` bayrağına anında
+yanıt verilir.
 
 ### `src/core/threading/thread_pool.cpp`
 
@@ -788,6 +815,25 @@ varsa (sürücü dinamik yüklenir, derlemede bağımlılık yok). Arka ucu bu d
 cihazlar "kullanılamaz" olarak, nedeniyle birlikte listelenir: kullanıcı makinesinde
 neyin mümkün olduğunu görür (ör. GTX 1080: RT çekirdeği yok → OptiX/DXR yolu kapalı).
 
+### `src/engine/renderer.cpp`
+
+renderer.cpp — Piksel örnekleme, karo dağıtımı, iptal ve gürültü giderme akışı.
+
+### `src/engine/renderer.h`
+
+renderer.h — Karo tabanlı, çok iş parçacıklı render sürücüsü.
+
+Renderer kameradan her piksel için ışın üretir, integrator'e (path tracer)
+verir ve sonucu Film'e biriktirir. Temel işlem renderSamples(): her piksele
+[first, first + count) aralığındaki örnekler, karo karo (karo önce, sonra örnek:
+sahnenin o bölgesi önbellekte kalır; 1 örneklik pass'lere göre ~%7 hızlı). Örnekleyici
+(piksel, örnek indeksi)'ne göre deterministik olduğundan 8 örneklik bir parti, sekiz
+tek örneklik pass ile aynı görüntüyü verir. Üstündeki yardımcılar:
+  * render():            tüm örnekler tek partide (testler, basit kullanım)
+  * renderSamplePass():  piksel başına 1 örnek (viewport'un ilerlemeli pass'i)
+Uygulama ve CLI bunları doğrudan değil, RenderDevice + RenderSession üzerinden kullanır.
+Partiler `cancel` bayrağıyla satır düzeyinde durdurulabilir.
+
 ### `src/engine/render_session.cpp`
 
 render_session.cpp — Mod politikası: parti boyu, durma koşulları, çıktıların çözülmesi.
@@ -817,25 +863,6 @@ olmalıdır. Bir oturum tek iş parçacığından kullanılır.
 
 render_settings.h — Render kalite ve çıktı ayarları: çözünürlük, örnek sayısı, sekme
 sayısı, ton eşleme, pozlama, gürültü giderme. Viewport ve son render aynı yapıyı kullanır.
-
-### `src/engine/renderer.cpp`
-
-renderer.cpp — Piksel örnekleme, karo dağıtımı, iptal ve gürültü giderme akışı.
-
-### `src/engine/renderer.h`
-
-renderer.h — Karo tabanlı, çok iş parçacıklı render sürücüsü.
-
-Renderer kameradan her piksel için ışın üretir, integrator'e (path tracer)
-verir ve sonucu Film'e biriktirir. Temel işlem renderSamples(): her piksele
-[first, first + count) aralığındaki örnekler, karo karo (karo önce, sonra örnek:
-sahnenin o bölgesi önbellekte kalır; 1 örneklik pass'lere göre ~%7 hızlı). Örnekleyici
-(piksel, örnek indeksi)'ne göre deterministik olduğundan 8 örneklik bir parti, sekiz
-tek örneklik pass ile aynı görüntüyü verir. Üstündeki yardımcılar:
-  * render():            tüm örnekler tek partide (testler, basit kullanım)
-  * renderSamplePass():  piksel başına 1 örnek (viewport'un ilerlemeli pass'i)
-Uygulama ve CLI bunları doğrudan değil, RenderDevice + RenderSession üzerinden kullanır.
-Partiler `cancel` bayrağıyla satır düzeyinde durdurulabilir.
 
 ### `src/engine/scene.cpp`
 
@@ -891,8 +918,9 @@ Sıfır Vulkan SDK bağımlılığıyla çalışır (vulkan_abi.h üzerinden din
 
 ### `src/geometry/bvh.cpp`
 
-bvh.cpp — BVH yapımı (12 kovalı SAH, düzleştirilmiş 32 baytlık düğümler) ve gezinme:
-en yakın isabet için yakın-çocuk-önce sıralı gezinme, gölge ışınları için erken çıkış.
+bvh.cpp — BVH yapımı (12 kovalı ön/son taramalı SAH, düzleştirilmiş 32 baytlık düğümler)
+ve gezinme: sabit boyutlu yığın (iç içe BVH güvenli), Woop 2013 su geçirmez üçgen kesişimi,
+yakın-çocuk-önce sıralı gezinme ve gölge ışınları için erken çıkış.
 
 ### `src/geometry/bvh.h`
 
@@ -920,6 +948,28 @@ disk.cpp — Işın-disk kesişimi: düzlemle kesişim, sonra elips içinde mi t
 disk.h — Analitik düz disk (elips) şekli: merkez + iki yarı eksen vektörü. Disk ışığının
 yüzeyidir; üçgenleştirilmez, böylece ışın isabeti ile ışık örneklemesi aynı alanı görür.
 
+### `src/geometry/displacement.cpp`
+
+displacement.cpp — Dikişsiz üçgen alt-bölümlemesi ve skaler/vektör yer değiştirme haritası.
+
+### `src/geometry/displacement.h`
+
+displacement.h — Üçgen ağı yer değiştirme haritası (displacement mapping):
+Dikişsiz kenar ortası alt-bölümlemesi (düzgün veya kenar uzunluğu uyarlamalı, T-kavşaksız),
+dikiş-kaynaklı yumuşak normal boyunca skaler yükseklik veya teğet uzayı vektör yer değiştirmesi,
+ardından yumuşak normal ve MikkTSpace teğetlerinin yeniden hesabı.
+
+### `src/geometry/hair_curves.cpp`
+
+hair_curves.cpp — Çok telli yuvarlatılmış doğrusal eğri (HairCurves) kesişim ve BVH uygulaması.
+
+### `src/geometry/hair_curves.h`
+
+hair_curves.h — Saç ve kürk eğri geometrisi (HairCurves): çok telli yuvarlatılmış doğrusal
+eğriler (round linear curves). Embree 4'te doğrudan RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
+olarak hızlandırılır; yerleşik BVH yedek yolunda dahili segment BVH'si + analitik yuvarlatılmış
+koni (round cone / kapsül) kesişimi kullanır.
+
 ### `src/geometry/mesh.cpp`
 
 mesh.cpp — TriangleMesh: sınırlar, eksik normallerin hesaplanması, tek üçgen kesişimi
@@ -938,6 +988,19 @@ mesh_instance.cpp — MeshInstance kesişim, dünya uzayı normal/teğet/pError 
 
 mesh_instance.h — Paylaşılan TriangleMesh üzerinde yerel→dünya dönüşümü taşıyan örnek
 (BLAS/TLAS instancing) ve opsiyonel enstantane sonu pozuyla nesne hareket bulanıklığı.
+
+### `src/geometry/mikktspace.cpp`
+
+mikktspace.cpp — MikkTSpace açı ağırlıklı, el yönü (handedness) korumalı teğet hesabı (F7.7).
+Her üçgenin UV türevinden birim teğet ve el yönü (w = ±1) çıkarılır; ortak köşelerde
+aynı el yönüne sahip yüzlerin teğetleri iç köşe açısıyla ağırlıklandırılarak toplanır
+(üçgenleme yönüne duyarsız pürüzsüz teğetler), ardından Gram–Schmidt ile dikleştirilir.
+
+### `src/geometry/mikktspace.h`
+
+mikktspace.h — MikkTSpace (Morten Mikkelsen 2008/2010) köşe teğet uzayı üretimi (F7.7).
+Normal haritalarında üçgen kenar dikişlerini giderir ve aynalanmış UV adalarının
+el yönünü (handedness, w = ±1) korur.
 
 ### `src/geometry/ray_spawn.h`
 
@@ -1022,15 +1085,6 @@ render_delegate.cpp — hdPhoton render delegesi.
 
 render_delegate.h — hdPhoton render delegesi: prim fabrikası, render ayarları ve AOV varsayılanları.
 
-### `src/hydra/render_pass.cpp`
-
-render_pass.cpp — hdPhoton render geçişi.
-
-### `src/hydra/render_pass.h`
-
-render_pass.h — hdPhoton render geçişi: sahne, ayar, kamera ya da AOV değişince arka plan
-iş parçacığında render'ı yeniden başlatır ve renk tamponunu her partide günceller (aşamalı).
-
 ### `src/hydra/renderer_plugin.cpp`
 
 renderer_plugin.cpp — hdPhoton eklenti kaydı.
@@ -1039,6 +1093,15 @@ renderer_plugin.cpp — hdPhoton eklenti kaydı.
 
 renderer_plugin.h — hdPhoton'un Hydra eklenti girişi (plugInfo.json'daki "HdPhotonRendererPlugin").
 TfType adı plugInfo'daki adla birebir eşleşmeli: sınıf bu yüzden genel ad alanındadır.
+
+### `src/hydra/render_pass.cpp`
+
+render_pass.cpp — hdPhoton render geçişi.
+
+### `src/hydra/render_pass.h`
+
+render_pass.h — hdPhoton render geçişi: sahne, ayar, kamera ya da AOV değişince arka plan
+iş parçacığında render'ı yeniden başlatır ve renk tamponunu her partide günceller (aşamalı).
 
 ### `src/hydra/scene_state.cpp`
 
@@ -1063,6 +1126,20 @@ tokens.h — hdPhoton'un kendi render ayarı anahtarları (Hydra'nın standart a
 integrator.h — Integrator arayüzü: bir kamera ışını boyunca gelen radyansı tahmin eder.
 Render denklemi L_o = L_e + ∫ f · L_i · |cos θ| dω'yı Monte Carlo ile çözen sınıflar
 (ör. PathTracer) bunu uygular. Renderer her piksel örneği için Li()'yi çağırıp ortalar.
+
+### `src/integrators/mnee.cpp`
+
+mnee.cpp — Manifold Next Event Estimation (Hanika, Droske, Dachsbacher 2015).
+Kırıcı yüzey zinciri boyunca yarı-vektör kısıtlarını (C_i = [s_i·h_i, t_i·h_i] = 0)
+kesin yüzey eğriliğiyle (küre için analitik 1/R, mesh için yumuşak normal gradyanı)
+Newton–Raphson iterasyonu ile çözer ve genelleştirilmiş geometrik Jacobian'ı hesaplar.
+
+### `src/integrators/mnee.h`
+
+mnee.h — Manifold Next Event Estimation (Hanika, Droske, Dachsbacher 2015):
+Düzgün kırıcı cam/sıvı yüzeylerinin arkasındaki nokta, yönlü ve alan ışıklarından gelen
+kırılma kostiklerini yarı-vektör kısıtlı Newton–Raphson yürüyüşüyle doğrudan örnekler.
+Düz cam levha, küresel mercek (ball lens) ve yumuşak normalli üçgen ağları destekler.
 
 ### `src/integrators/path_guiding.cpp`
 
@@ -1228,6 +1305,28 @@ YEREL uzayındadır (dünya uzayına gömülmez). Aynı mesh'i kullanan düğüm
 aynı TriangleMesh'i paylaşır. meshes[i]'nin sırası dosyadaki kararlı gezinme sırasıdır; proje
 dosyası parçaları bu sırayla (sourceIndex) eşler.
 
+### `src/io/ktx2_loader.cpp`
+
+ktx2_loader.cpp — Yerel KTX2 (Khronos Texture 2.0) ayrıştırıcı ve piksel/BC1/BC3 çözücüsü (F7.20).
+
+### `src/io/ktx2_loader.h`
+
+ktx2_loader.h — Yerel KTX2 (Khronos Texture 2.0) çözücüsü (F7.20).
+Harici libktx/BasisU bağımlılığı olmadan KTX2 v2.0 başlığını, düzey dizinini, ZLIB
+süper sıkıştırmasını ve yaygın piksel biçimlerini (R8, RG8, RGB8, RGBA8 sRGB/UNORM,
+RGBA16_SFLOAT, RGBA32_SFLOAT, BC1/DXT1, BC3/DXT5) çözer.
+
+### `src/io/mtlx_exporter.cpp`
+
+mtlx_exporter.cpp — Yerel MaterialX 1.39 (.mtlx) XML dışa aktarıcı uygulaması (F7.17).
+
+### `src/io/mtlx_exporter.h`
+
+mtlx_exporter.h — Yerel MaterialX 1.39 (.mtlx) XML dışa aktarıcısı (F7.17).
+OpenUSD/MaterialX SDK bağımlılığı olmadan motorun DisneyMaterial, Dielectric, Lambertian
+ve Mirror malzemelerini open_pbr_surface veya standard_surface düğüm ağıyla geçerli
+MaterialX 1.39 XML belgesi olarak dışa aktarır.
+
 ### `src/io/mtlx_graph.cpp`
 
 mtlx_graph.cpp — MaterialX düğüm grafiği IR'si: değerlendirme, pişirme ve MaterialX gürültüleri.
@@ -1302,8 +1401,10 @@ Rhino modeli kesin yüzeyler (NURBS çoklu yüzeyleri, ekstrüzyonlar), meshler 
   • SubD: Catmull-Clark ile kaliteye göre 2–5 kez bölünür, köşeler limit yüzeyine oturtulur.
   • Mesh: olduğu gibi (normaller ve doku koordinatlarıyla).
 Yapı korunur: katman ağacı (gizli katmanlar gizli düğüm), nesne adları, bloklar (aynı bloğun
-örnekleri geometriyi paylaşır), malzemeler (PBR ve klasik Rhino malzemesi, doku dosyaları), yüz
-başına malzeme kanalları. Malzemesiz ama nesne rengi verilmiş nesneler o rengi alır.
+örnekleri geometriyi paylaşır), malzemeler (PBR ve klasik Rhino malzemesi, doku dosyaları ve
+gömülü dokular/bitmapler), yüz başına malzeme kanalları, ışıklar (nokta/yönlü/spot/dikdörtgen/
+çizgisel) ve kesme düzlemleri (ON_ClippingPlaneSurface). Malzemesiz ama nesne rengi verilmiş
+nesneler o rengi alır.
 Birim ve eksen dosyadan: kök düğüm metreye ve Y yukarıya çevirir (Rhino Z yukarıdır).
 
 ### `src/io/usd_convert.h`
@@ -1390,13 +1491,6 @@ C tipi fotometri: dikey açı γ armatürün ekseninden (0° = nadir, aşağı; 
 yatay açı φ eksen etrafında. Dosya simetriyi son yatay açıyla bildirir: 0 → eksenel
 simetrik, 90 → dörtte bir, 180 → iki taraflı, 360 → tam.
 
-### `src/lights/light.h`
-
-light.h — Tüm ışık kaynaklarının ortak arayüzü (Light) ve örnek sonucu (LightSample).
-Path tracer her yüzey noktasında bir ışık seçip sampleLi ile ona doğru bir yön örnekler
-(next-event estimation, NEE). Tahminci: f · Li · |cos θ| / pdf. Bu yüzden pdf'in KATI AÇI
-(solid angle, sr⁻¹) cinsinden olması şart; alan ışıkları kendi alan pdf'lerini çevirip verir.
-
 ### `src/lights/light_bounds.cpp`
 
 light_bounds.cpp — Işık sınırlarının önem tahmini ve birleşimi (PBRT-v4 LightBounds,
@@ -1412,6 +1506,13 @@ Işık BVH'si her düğümde bunu tutar; bir yüzey noktası için importance() 
 buraya en fazla ne kadar ışık gönderebilir"in ucuz bir tahminidir: güç / uzaklık², noktanın
 yayım konisine ne kadar dışında kaldığına ve alıcının normaline göre kısılmış. Seçim olasılığı
 buna orantılı olunca yakındaki, bize bakan, güçlü ışık grupları daha sık örneklenir.
+
+### `src/lights/light.h`
+
+light.h — Tüm ışık kaynaklarının ortak arayüzü (Light) ve örnek sonucu (LightSample).
+Path tracer her yüzey noktasında bir ışık seçip sampleLi ile ona doğru bir yön örnekler
+(next-event estimation, NEE). Tahminci: f · Li · |cos θ| / pdf. Bu yüzden pdf'in KATI AÇI
+(solid angle, sr⁻¹) cinsinden olması şart; alan ışıkları kendi alan pdf'lerini çevirip verir.
 
 ### `src/lights/light_sampler.cpp`
 
@@ -1560,22 +1661,22 @@ Kaynaklar: Born & Wolf §1.5 ve §13.4; Gulbrandsen 2014 (JCGT 3(4)); Kutz, Hasa
 Edmondson 2021 "Novel aspects of the Adobe Standard Material" (F82); Belcour & Barla
 2017 "A Practical Extension to Microfacet Theory for the Modeling of Varying Iridescence".
 
+### `src/materials/hair_bsdf.cpp`
+
+hair_bsdf.cpp — Chiang et al. 2016 / PBRT-v4 fiziksel saç ve kürk BSDF uygulaması.
+
+### `src/materials/hair_bsdf.h`
+
+hair_bsdf.h — Chiang et al. 2016 / PBRT-v4 fiziksel saç ve kürk BSDF'i (HairMaterial).
+
+R (yansıma), TT (geçirme), TRT (iç yansıma + geçirme) ve TRRT+ (sonsuz geometrik seri)
+loblarını boyuna M_p (değiştirilmiş Bessel I_0) ve azimutal N_p (kırpılmış lojistik dağılım)
+ile enerji korunumlu biçimde modeller. Melanin, doğrudan renk (Chiang ters çevirmesi) veya
+ham soğurma katsayısı σ_a ile parametrelendirilebilir.
+
 ### `src/materials/label.cpp`
 
 label.cpp — Etiket görüntüsü yükleme ve nesne uzayındaki etiket ekseni. Bkz. label.h.
-
-### `src/materials/label.h`
-
-label.h — Etiketler (logo, çıkartma, ürün etiketi): bir malzemenin üstüne düzlemsel izdüşümle
-konan görüntü katmanları (KeyShot "Labels", V-Ray "Decal").
-
-Etiket malzemeye aittir ve parçanın NESNE uzayında tanımlıdır: merkez, yüzey normali (izdüşüm
-doğrultusu), yukarı yönü ve genişliği. Böylece parça taşınınca etiket onunla gider; aynı malzemeyi
-paylaşan parçaların her biri etiketi kendi uzayında alır. Render derlemesi (scene_graph) etiketli
-malzemeyi parçanın dünya dönüşümüyle LabeledMaterial'a (labeled_material.h) sarar.
-
-Görüntünün alfası kapsamadır: saydam yerde alttaki malzeme görünür. Etiket yüzeyi kendi malzemesidir
-(kâğıt, metal folyo: pürüzlülük / metaliklik / speküler); alttaki cam ya da boya etikete karışmaz.
 
 ### `src/materials/labeled_material.cpp`
 
@@ -1592,6 +1693,19 @@ kapsamada (yumuşak alfa kenarı, yarı saydam etiket) seçim noktanın karması
 beklenen değer "üstüne koyma" (over) karışımının kendisidir (PBRT-v4 MixMaterial ile aynı yol).
 Bu yüzden etiket her malzemenin üstüne konabilir (cam şişe, krom, kumaş) ve integratör tek bir
 BSDF görür; delta loblar, ortam takibi ve geçirgen gölgeler alttaki malzemede olduğu gibi kalır.
+
+### `src/materials/label.h`
+
+label.h — Etiketler (logo, çıkartma, ürün etiketi): bir malzemenin üstüne düzlemsel izdüşümle
+konan görüntü katmanları (KeyShot "Labels", V-Ray "Decal").
+
+Etiket malzemeye aittir ve parçanın NESNE uzayında tanımlıdır: merkez, yüzey normali (izdüşüm
+doğrultusu), yukarı yönü ve genişliği. Böylece parça taşınınca etiket onunla gider; aynı malzemeyi
+paylaşan parçaların her biri etiketi kendi uzayında alır. Render derlemesi (scene_graph) etiketli
+malzemeyi parçanın dünya dönüşümüyle LabeledMaterial'a (labeled_material.h) sarar.
+
+Görüntünün alfası kapsamadır: saydam yerde alttaki malzeme görünür. Etiket yüzeyi kendi malzemesidir
+(kâğıt, metal folyo: pürüzlülük / metaliklik / speküler); alttaki cam ya da boya etikete karışmaz.
 
 ### `src/materials/lambertian.cpp`
 
@@ -1630,6 +1744,16 @@ mirror.cpp — Delta yansıma: wi = yansıma(wo), ağırlık = reflectance.
 
 mirror.h — Mükemmel ayna: gelen ışık tek bir yöne (yansıma yönüne) gider.
 BRDF bir Dirac deltasıdır: isDelta() true, eval/pdf 0 döner, ışık yalnız sample() ile izlenir.
+
+### `src/python/photon_c.cpp`
+
+photon_c.cpp — PhotonEngine C99/C++ ABI uygulaması (bkz. photon_c.h).
+
+### `src/python/photon_c.h`
+
+photon_c.h — PhotonEngine için kararlı C99/C++ ABI arayüzü (Python ctypes / dış betikler).
+Tüm fonksiyonlar extern "C" bağlantısı kullanır ve C++ istisnalarını sınırda yakalar.
+Hata durumunda 0 (veya NULL) döner; ayrıntı photon_last_error() ile okunur.
 
 ### `src/samplers/blue_noise_sampler.cpp`
 
@@ -2041,6 +2165,19 @@ Her düzenlemeden ÖNCE belgenin tam bir kopyası (sahne ağacı + ışıklar + 
 alınır. Geometri değişmez olduğu için kopya ucuzdur: mesh'ler paylaşılır,
 yalnız malzemeler ve dönüşümler kopyalanır. Komut-tabanlı geri almaya göre
 çok daha az hata yapar: silinen bir düğüme işaret eden komut kalmaz.
+
+### `src/scene/usd_exporter.cpp`
+
+usd_exporter.cpp — Yerel ASCII USD (.usda) sahne dışa aktarıcı uygulaması (F7.15).
+Sütun-vektör Mat4f dönüşümleri USD satır-vektör matrix4d kuralına devrik (transpose) yazılır.
+
+### `src/scene/usd_exporter.h`
+
+usd_exporter.h — Yerel ASCII USD (.usda) sahne dışa aktarıcısı (F7.15).
+OpenUSD SDK bağımlılığı olmadan doğrudan USDA 1.0 metni üretir: düğüm hiyerarşisi
+(Xform/Mesh/Sphere), UsdPreviewSurface malzemeleri, UsdLux ışıkları (RectLight, DiskLight,
+SphereLight, CylinderLight, DistantLight, DomeLight), kamera ve zaman örnekli (timeSamples)
+dönüşüm / kamera animasyonu.
 
 ### `src/ui/drag_drop.h`
 
