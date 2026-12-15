@@ -1118,7 +1118,8 @@ void Application::drawMaterialProps() {
             if (textureSlot("Pürüzlülük", r)) applyTextureSlotAsync(targetUid, TextureSlot::Roughness, r);
             if (textureSlot("Metalik", m)) applyTextureSlotAsync(targetUid, TextureSlot::Metalness, m);
             if (textureSlot("Opaklık", o)) applyTextureSlotAsync(targetUid, TextureSlot::Opacity, o);
-            if (textureSlot("Emisyon", em)) applyTextureSlotAsync(targetUid, TextureSlot::Emission, em);
+            // Ekran, LED panel, ışıklı tabela: doku yayım rengiyle çarpılır (güç 0 ise ilk atamada beyaz × 1).
+            if (textureSlot("Işıma", em)) applyTextureSlotAsync(targetUid, TextureSlot::Emission, em);
             if (textureSlot("Yer değiştirme", disp)) applyTextureSlotAsync(targetUid, TextureSlot::Displacement, disp);
             if (!d->displacementMap().empty() || d->displacementImage()) {
                 float ds = d->displacementScale();

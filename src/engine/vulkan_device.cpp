@@ -2345,7 +2345,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     }
     ubo.camEndPos_lens = makeV4(cam1.position, cam1.lensRadius);
     ubo.camEndLL_sec = makeV4(cam1.lowerLeft, u32ToF32(m_secBvhRoot));
-    ubo.camEndHoriz_p = makeV4(cam1.horizontal, u32ToF32(settings.frameSeed));
+    ubo.camEndHoriz_p = makeV4(cam1.horizontal, u32ToF32(settings.gpuSeed()));
     ubo.camEndVert_p = makeV4(cam1.vertical, u32ToF32(m_volumeCount));
     ubo.camEndFwd_p = makeV4(cam1.forward, u32ToF32(bnLog2));
     std::memcpy(m_uboBuf.mapped, &ubo, sizeof(ubo));

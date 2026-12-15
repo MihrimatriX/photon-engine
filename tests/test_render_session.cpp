@@ -114,6 +114,42 @@ TEST(RenderDevice, BatchEqualsSinglePassesBitForBit) {
             for (int c = 0; c < 3; ++c) ASSERT_EQ(a.getPixel(x, y)[c], b.getPixel(x, y)[c]) << x << "," << y;
 }
 
+// F5.16: tohum gürültü desenini değiştirir, beklenen değeri değiştirmez. Aynı tohum bit bit aynı
+// görüntüyü verir (yinelenebilirlik); farklı tohum (animasyonda kare numarası) farklı pikseller
+// ama aynı ortalama parlaklık üretir. Her iki örnekleme deseni için geçerlidir.
+TEST(RenderDevice, SeedChangesNoiseNotTheMean) {
+    auto scene = makeScene();
+    auto dev = createDevice("cpu");
+    dev->setScene(scene);
+    const auto cam = makeCam();
+    for (const SamplingPattern pattern : {SamplingPattern::BlueNoise, SamplingPattern::Sobol}) {
+        RenderSettings rs = smallSettings();
+        rs.samplingPattern = pattern;
+        auto renderWith = [&](uint32_t seed) {
+            RenderSettings s = rs;
+            s.seed = seed;
+            Film film(s.width, s.height);
+            RenderTargets t{&film, nullptr, nullptr};
+            dev->render(*cam, s, t, 0, 16, nullptr);
+            return film.resolve();
+        };
+        const Image a = renderWith(0), again = renderWith(0), b = renderWith(7);
+        int differing = 0;
+        double meanA = 0.0, meanB = 0.0;
+        for (int y = 0; y < rs.height; ++y)
+            for (int x = 0; x < rs.width; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    ASSERT_EQ(a.getPixel(x, y)[c], again.getPixel(x, y)[c]) << x << "," << y;
+                    if (a.getPixel(x, y)[c] != b.getPixel(x, y)[c]) ++differing;
+                    meanA += a.getPixel(x, y)[c];
+                    meanB += b.getPixel(x, y)[c];
+                }
+        const int total = rs.width * rs.height * 3;
+        EXPECT_GT(differing, total / 2) << "tohum deseni değiştirmiyor";
+        EXPECT_NEAR(meanA / total, meanB / total, 0.05 * meanA / total) << "tohum ortalamayı kaydırıyor";
+    }
+}
+
 TEST(RenderSession, FinalStopsAtTargetAndGrowsBatches) {
     auto scene = makeScene();
     auto dev = createDevice("cpu");

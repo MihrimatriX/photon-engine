@@ -310,7 +310,7 @@ void Application::startAnimationRender() {
                     if (frameCam && endCam) frameCam->setShutterEnd(endCam->describeGpu());
                 }
                 RenderSettings frameRs = rs;
-                frameRs.frameSeed = static_cast<uint32_t>(i);
+                frameRs.frameSeed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
                 session.begin(std::move(frameCam), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }

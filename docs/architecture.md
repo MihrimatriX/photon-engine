@@ -161,6 +161,13 @@ profilleri yalnız koni olarak, SSS/dispersiyon/kostik yok, görüntüleyiciden 
 Işıklar ve ortam da belgede sade tanımlar olarak tutulur (`LightDesc`, `EnvironmentDesc`); her
 derlemede `buildLights()` / `buildEnvironment()` ile değişmez render nesnelerine dönüşür.
 
+Derleme sırasında bulunan sorunlar `Scene::warnings()`'te toplanır; uygulama bunları durum çubuğunda,
+`photon_render` stderr'de gösterir. İki kaynağı var: (1) tersi olmayan dönüşümlü düğümler
+(`Transform::isInvertible`, göreli hacim testi; sıfır ölçek gibi) derlenmez ve adıyla bildirilir,
+gizmo böyle bir dönüşümü baştan reddeder; (2) eş düzlemli örtüşen yayıcılar
+(`lights/emitter_overlap.*`: düzlem kovaları + süpürme + 2B ayırıcı eksen testi) sayılır, çünkü üst
+üste binen iki ışık yüzeyi parlaklığı sessizce ikiye katlar.
+
 ### 3a. İçe aktarma (io/, scene/model_import)
 
 FBX, glTF, Alembic, USD ve CAD yükleyicileri ortak `ImportedModel`'i doldurur (io/imported_model.h): düğüm
@@ -323,6 +330,12 @@ KeyShot'taki Material Templates'in karşılığı. `MaterialTemplate` sıralı k
 üst gruplar), bir eşleşme kipi (kelime, içerir, tam, ile başlar), bir kütüphane malzemesi ve "rengi koru"dur.
 İlk eşleşen kural kazanır.
 
+Renk alanı (`"field":"color"`): desen `#RRGGBB`'dir ve parçanın kaynak rengiyle CIELAB ΔE uzaklığı
+kuralın toleransından (`"tolerance"`, varsayılan 10) küçükse eşleşir. `learnTemplate` sahnedeki
+atamalardan şablon üretir: aynı kütüphane malzemesini paylaşan parçalar bir gruptur; aday kurallar
+sırayla denenir (kaynak malzeme adı, kaynak rengi, ortak ad kökü, tam ad) ve bir aday yalnız tam o
+grubu seçiyorsa kabul edilir. Kural bulunamayan gruplar sayılıp bildirilir.
+
 Adlar karşılaştırmadan önce katlanır (`foldName`): ASCII küçük harf, Türkçe ve Latin-1 aksanları ASCII
 tabanına (ı/İ→i, ş→s, ß→ss), ayraçlar tek boşluğa. Kelime kipinde ad `nameTokens` ile bölünür: ayraçlar,
 harf ↔ rakam ve küçük → BÜYÜK geçişleri (BÜYÜK harf dizileri, yani kısaltmalar, bölünmez). Desen
@@ -465,6 +478,10 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
     son render'da hedef kadar; etkileşimli modda 1 (ilk örnek mavi gürültülü, sonrası piksel başına
     Owen-Sobol); süre sınırlı ve uyarlamalı son render'da `Sobol`. GPU çekirdekleri kendi
     örnekleyicisini kullanır.
+  - Tohum (`RenderSettings::seed`, F5.16): desen tabanına altın oranla katılır; 0 önceki görüntüyü
+    bit bit verir. Animasyon, turntable ve patlatma kareleri kare numarasını tohum yapar (yoksa gürültü
+    kareler arasında sabit durur ve "kirli cam" gibi görünür); CLI'da `--seed N`. GPU çekirdekleri
+    tohumu henüz okumaz.
   - Ölçüm (`bench/scenes/showcase.photon`, 640×360, 2048 örnek referans, firefly'lar %99.5'te
     kırpılmış): piksel başına hata aynı (oran 0.99–1.03); 5×5 kutuyla süzülmüş (düşük frekanslı)
     relMSE 1 / 4 / 16 örnekte 0.83 / 0.89 / 0.92; OIDN sonrası relMSE 0.87 / 1.04 / 0.99. Tek boyutlu
@@ -505,6 +522,14 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   renk uzayı + değişiklik zamanı): yeniden açılışta yalnız plan ve 128² ortalama hesaplanır.
 - `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili
   süreç önbelleği; görüntüler yüklendikten sonra değişmez).
+- Normal haritası (F5.3): pertürbe edilmiş normal bakış yönünün arkasına düşerse bakışa doğru bükülür
+  (`bendNormalTowardView`; siyah leke yok) ve BSDF değeri cos_bükülmüş / cos_temel ile ölçeklenir
+  (`normalMapCosScale`; ışık iki normalin zıt tarafındaysa 0). Aynı düzeltme `sample`, `eval`, `pdf`,
+  `evalPdf` ve `sampleFull`'da uygulanır, yoksa MIS ağırlıkları tutmaz.
+- Dokulu emisyon (F7.20): `DisneyMaterial::setEmissionMap`; `emitted(si)` dokuyu UV'de okur.
+  `Scene::addShape` yayıcı mesh'in her üçgeni için UV'li bir `TriangleLight` kurar: gücü 8×8 katmanlı
+  doku ortalamasıdır (ışık seçici parlak üçgenleri daha sık seçer), `sampleLi` örneklenen noktadaki
+  doku rengini döndürür. GPU çekirdekleri şimdilik `averageEmission()` kullanır.
 
 ## 5c. Ortam ve gök (lights/)
 

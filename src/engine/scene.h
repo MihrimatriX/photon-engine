@@ -137,6 +137,13 @@ public:
 
     /// Cryptomatte ve GPU dışa aktarımı için nesne/malzeme adları.
     void setShapeName(const void* shape, std::string name) { m_shapeNames[shape] = std::move(name); }
+
+    /// Derleme sırasında fark edilen, görüntüyü sessizce bozabilecek durumlar (atlanan dejenere
+    /// nesneler, üst üste binen yayıcılar). Uygulama durum çubuğunda, CLI stderr'de gösterir.
+    void addWarning(std::string text) { m_warnings.push_back(std::move(text)); }
+    /// Dönüşümü tersinir olmadığı için sahneye alınmayan düğüm (buildAccelerator tek uyarıda toplar).
+    void noteDegenerateNode(std::string name) { m_degenerateNodes.push_back(std::move(name)); }
+    const std::vector<std::string>& warnings() const { return m_warnings; }
     const std::string& shapeNameOf(const SurfaceInteraction& isect) const;
     const std::unordered_map<const void*, std::string>& shapeNames() const { return m_shapeNames; }
     void setMaterialName(const Material* mat, std::string name) { m_materialNames[mat] = std::move(name); }
@@ -155,10 +162,10 @@ public:
     int lightGroupIndex(int lightIdx) const;
     int envLightGroupIndex() const { return m_envLightGroupIndex; }
 
-    /// Eşdüzlemli çakışan alan/disk ışık çiftlerini algılar ve uyarı iletileri üretir.
-    std::vector<std::string> detectOverlappingLights() const;
-    /// Son buildAccelerator() sırasında üretilen sahne uyarıları (ör. çakışan alan ışıkları).
-    const std::vector<std::string>& warnings() const { return m_warnings; }
+    /// Eşdüzlemli çakışan alan/disk ışık çiftlerini algılar ve uyarı iletileri üretir (sınırlayan
+    /// daire testi: kabadır). @p disksOnly: yalnız en az biri disk olan çiftler; dikdörtgen alan
+    /// ışıkları ve yayıcı üçgenler countOverlappingEmitters ile kesin olarak sayılır.
+    std::vector<std::string> detectOverlappingLights(bool disksOnly = false) const;
 
 private:
     struct CompiledLightLink {
@@ -184,6 +191,8 @@ private:
     std::vector<const Light*> m_lightPtrs;
     std::unordered_map<const void*, uint64_t> m_shapeOwner;
     std::unordered_map<const void*, std::string> m_shapeNames;
+    std::vector<std::string> m_warnings;
+    std::vector<std::string> m_degenerateNodes; ///< sıfır ölçek yüzünden atlanan düğümlerin adları
     std::unordered_map<const Material*, std::string> m_materialNames;
     std::unordered_map<const void*, int> m_emitterOfShape;
     std::unordered_map<const void*, int> m_meshEmitterBase; ///< yayıcı mesh → ilk üçgen ışığının sırası
@@ -202,7 +211,6 @@ private:
     std::vector<std::string> m_lightGroupNames;
     std::vector<int> m_lightToGroup;
     int m_envLightGroupIndex = -1;
-    std::vector<std::string> m_warnings;
 };
 
 } // namespace photon

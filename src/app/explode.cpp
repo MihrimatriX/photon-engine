@@ -331,7 +331,7 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
                 const float t = static_cast<float>(i) / std::max(1.0f, anim.fps);
                 const OrbitCamera cam = withCamera ? orbitFromKey(track.evaluate(t), baseCam) : baseCam;
                 RenderSettings frameRs = rs;
-                frameRs.frameSeed = static_cast<uint32_t>(i);
+                frameRs.frameSeed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
                 session.begin(makeCamera(cameraParamsFor(cam), aspect), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }

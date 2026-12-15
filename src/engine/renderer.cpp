@@ -469,9 +469,9 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
         m_guidingIter = 0;
     }
 
-    const uint64_t frameSeed =
-        12345ull ^ (static_cast<uint64_t>(settings.frameSeed) * 0x9e3779b97f4a7c15ull);
-    std::unique_ptr<Sampler> baseSampler = createRenderSampler(settings, w, h, frameSeed);
+    // Tohum: sabit taban + kullanıcının tohumu + kare tohumu (RenderSettings::samplerSeed).
+    const uint64_t samplerSeed = settings.samplerSeed();
+    std::unique_ptr<Sampler> baseSampler = createRenderSampler(settings, w, h, samplerSeed);
     PathTracer integrator(settings.maxBounces, 3, settings.aoStrength, settings.shadowQuality);
     integrator.setClampIndirect(settings.clampIndirect);
     integrator.setEnableMnee(settings.enableMnee);
@@ -543,7 +543,7 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
             // aynı dizinin devamı olmaz ve tabakalanma kaybolur. Piksel ayrışması içeride.
             // Tohum karodan ve iş parçacığından bağımsız: görüntü iş parçacığı sayısına göre
             // bit bit aynıdır (F2.9) ve mavi gürültülü dizi karo sınırlarında kesilmez.
-            const uint64_t tileSeed = frameSeed; // karo boyutundan bağımsız, deterministik
+            const uint64_t tileSeed = samplerSeed; // karo boyutundan bağımsız, deterministik
             uint64_t local = 0;
             if (!usePackets) {
                 std::unique_ptr<Sampler> tileSampler = baseSampler->clone(tileSeed);

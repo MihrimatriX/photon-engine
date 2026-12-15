@@ -187,9 +187,9 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   hacim soğurması, IOR, dispersiyon, vernik, sheen, speküler, ince film, anizotropi, difüz geçirgenlik,
   emisyon gücü, ışıksız); tam geçirgen yalıtkanlar motorun cam malzemesine geçer. `KHR_texture_transform`,
   sparse ve nicemlenmiş öznitelikler, **Draco** ve **meshopt** sıkıştırması, **WebP** dokular
-  (`EXT_texture_webp`). Henüz yok: KTX2/BasisU dokular, emisyon dokusu (ortalaması alınır), animasyon,
+  (`EXT_texture_webp`). Emisyon dokusu yüzeyde okunur ve ışık olarak örneklenir (ekran, LED panel; GPU'da şimdilik ortalaması). Henüz yok: KTX2/BasisU dokular, animasyon,
   malzeme varyantı seçimi (varsayılanlar alınır); her biri içe aktarma uyarısıyla bildirilir.
-- OBJ. **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi, CAD üçgenleme kalitesi; VDB için de birim ve eksen;
+- OBJ: MTL malzemeleri düzenlenebilir malzemelere eşlenir (PBR uzantısı `Pr`/`Pm`/`Ke`, Blinn-Phong `Ns` → pürüzlülük, `illum` 4/6/7/9 ve düşük `d` → cam, renk / normal / pürüzlülük / metal haritaları). **İçe aktarma penceresi** (birim mm/cm/m/inç, Y/Z yukarı, Alembic karesi, CAD üçgenleme kalitesi; VDB için de birim ve eksen;
   **yerleşim**: zemine oturt / sahnedeki nesnelerin yanına koy (çakışmaz) / dosyadaki özgün konum (aynı
   montajın ayrı dosyalardaki parçaları için); "bir daha sorma"), **imlecin altına bırakma** (model bırakılan yüzeye oturur), çoklu dosya
   bırakma, **son dosyalar** menüsü.
@@ -243,7 +243,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   atanmış malzemeler (parça adına göre) korunur; geri alınabilir.
 - **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
 - **Etiketler** (logo, ürün etiketi, çıkartma): saydam PNG parçanın yüzeyine düzlemsel izdüşümle yapışır ve parçayla birlikte hareket eder. Her malzemenin üstüne konabilir (cam şişe, krom, boya); etiketin kendi pürüzlülüğü ve metaliği vardır (kâğıt, parlak baskı, metal folyo). Yumuşak alfa kenarları ve yarı saydam etiketler yansız karışır, üst üste etiketlerde son eklenen üsttedir. Malzemeyle kaydedilir, varyasyonlara girer, malzeme değiştirilince parçada kalır. Şimdilik CPU'da render edilir.
-- **Malzeme şablonları** (CAD montajları için): yüzlerce parçayı adlarına, üst grup adlarına ve kaynak dosyadaki malzeme adına göre tek adımda gerçek malzemelere çevirir ("Vida M3" → paslanmaz çelik, "Ön Cam" → cam, "Conta" → kauçuk). Türkçe ve İngilizce adları tanır ("CIVATA" = "cıvata" = "civata", "Camlar", "vidaları"), bütün kelime eşleştirir ("cam" "Camera"yı yakalamaz). Rengi koru seçeneği CAD renklerini saklar; aynı kurala düşen parçalar tek malzemeyi paylaşır. Hazır şablon 23 kural içerir; kendi şablonunuzu canlı eşleşme önizlemesiyle düzenleyebilir, içe aktarırken otomatik uygulatabilirsiniz.
+- **Malzeme şablonları** (CAD montajları için): yüzlerce parçayı adlarına, üst grup adlarına ve kaynak dosyadaki malzeme adına göre tek adımda gerçek malzemelere çevirir ("Vida M3" → paslanmaz çelik, "Ön Cam" → cam, "Conta" → kauçuk). Türkçe ve İngilizce adları tanır ("CIVATA" = "cıvata" = "civata", "Camlar", "vidaları"), bütün kelime eşleştirir ("cam" "Camera"yı yakalamaz). Rengi koru seçeneği CAD renklerini saklar; aynı kurala düşen parçalar tek malzemeyi paylaşır. Kurallar renge göre de yazılabilir (CAD rengi, ΔE toleransıyla yakın tonlar); **Sahneden öğren** elle atanmış bir montajdan şablon çıkarır. Hazır şablon 23 kural içerir; kendi şablonunuzu canlı eşleşme önizlemesiyle düzenleyebilir, içe aktarırken otomatik uygulatabilirsiniz.
 - **Patlatılmış görünüm** (montaj açılımı): montajın parçaları bir kaydırıcıyla merkezden ya da X / Y / Z ekseni boyunca ayrılır, render anında güncellenir. Alt montajlar birlikte, tüm parçalar ayrı ya da kademeli (alt montajlar kendi içinde de açılır); gövde yerinde kalır, montajın tabanı zeminde kalır. Ayarlar ve açıklık projeyle kaydedilir, geri alınabilir, birleştirmek parçaları birebir eski yerine koyar; patlatılmış parçayı elle taşımak da korunur. Açılış / kapanış animasyonu kare dizisi olarak render edilir (isteğe bağlı kamera animasyonuyla birlikte).
 
 ---
@@ -360,7 +360,7 @@ build\release\photon_render.exe --hydra sahne.usda --camera /Kamera --spp 256 --
 `--tonemap aces2|agx|pbr-neutral|aces1|filmic|reinhard|linear|ocio` (projedekinin yerine),
 `--ocio-config yol.ocio --ocio-display "sRGB - Display" --ocio-view ... --ocio-look ...` (OCIO görünümü),
 `--filter blackman-harris --filter-width 1.5` (piksel filtresi), `--sampler blue-noise|sobol` (örnekleme
-deseni; varsayılan mavi gürültü), `--fnumber 8 --shutter-speed 1/125 --iso 100` (fotoğrafik pozlama; herhangi biri kipi açar), `--passes` (çıktı `.exr` ise tüm
+deseni; varsayılan mavi gürültü), `--seed N` (örnekleme tohumu; aynı tohum aynı görüntü, kare dizisinde kare numarası), `--fnumber 8 --shutter-speed 1/125 --iso 100` (fotoğrafik pozlama; herhangi biri kipi açar), `--passes` (çıktı `.exr` ise tüm
 render geçişleri tek dosyada), `--device auto|cpu|cuda:0` ve `--list-devices` (render cihazları). Model olarak `.obj`, `.gltf`, `.glb`, `.fbx`, `.abc`, `.usd`/`.usda`/`.usdc`/`.usdz` verilebilir.
 Projedeki görüntüleyici ayarları PNG/JPEG çıktısına uygulanır.
 

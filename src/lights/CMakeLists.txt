@@ -7,6 +7,7 @@ add_library(photon_lights STATIC
     shape_lights.cpp
     light_bounds.cpp
     light_sampler.cpp
+    emitter_overlap.cpp
     environment_light.cpp
     spot_light.cpp
     ies.cpp

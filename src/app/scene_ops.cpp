@@ -157,6 +157,13 @@ void Application::compileIfDirty() {
     auto scene = buildScene(false);
     m_s.compiled = scene;
     m_s.viewport.setScene(scene, interactive);
+    // Sahne uyarıları (atlanan sıfır ölçekli nesne, üst üste binen yayıcılar): değiştiğinde bir kez.
+    std::string warning;
+    for (const std::string& w : scene->warnings()) warning += (warning.empty() ? "" : " ") + w;
+    if (warning != m_lastSceneWarning) {
+        m_lastSceneWarning = warning;
+        if (!warning.empty()) setStatus(warning, true);
+    }
 }
 
 void Application::markDocumentChanged(bool interactive) {

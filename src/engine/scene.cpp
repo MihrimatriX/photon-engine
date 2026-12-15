@@ -9,6 +9,7 @@
 #include "geometry/sphere.h"
 #include "geometry/triangle.h"
 #include "lights/area_light.h"
+#include "lights/emitter_overlap.h"
 #include "lights/shape_lights.h"
 #include "materials/lambertian.h"
 #include "materials/labeled_material.h"
@@ -20,6 +21,7 @@ namespace photon {
 namespace {
 const std::string kEmptyName;
 constexpr int kMaxSceneLightGroups = 16;
+
 } // namespace
 
 void Scene::addShape(std::shared_ptr<Shape> shape) {
@@ -182,6 +184,26 @@ void Scene::refreshLightsAndMaterials() {
 
     m_lightSampler.build(m_lightPtrs, m_environment.get());
 
+    // ── Uyarılar ──
+    m_warnings.clear();
+    if (!m_degenerateNodes.empty()) {
+        std::string names;
+        for (size_t i = 0; i < m_degenerateNodes.size() && i < 3; ++i)
+            names += (i ? ", " : "") + m_degenerateNodes[i];
+        if (m_degenerateNodes.size() > 3) names += ", …";
+        m_warnings.push_back(std::to_string(m_degenerateNodes.size()) +
+                             " nesne sıfır ölçekli olduğu için render edilmedi (" + names +
+                             "). Ölçeğini Nesne sekmesinden düzeltin.");
+    }
+    if (const size_t pairs = countOverlappingEmitters(m_lightPtrs); pairs > 0) {
+        m_warnings.push_back(std::to_string(pairs) +
+                             " yayıcı yüzey çifti aynı düzlemde üst üste biniyor (ör. üst üste kopyalanmış "
+                             "LED'ler ya da ışıklar): bu bölgelerde ışık eksik hesaplanır. Çakışan kopyaları "
+                             "silin ya da aralarında boşluk bırakın.");
+    }
+    // Disk ışıkları yukarıdaki sayımın dışındadır: onları içeren eş düzlemli çiftler ayrıca bildirilir.
+    for (std::string& w : detectOverlappingLights(true)) m_warnings.push_back(std::move(w));
+
     // ── Light Linking & Shadow Linking tabloları ──
     m_lightLinks.clear();
     m_lightLinks.resize(m_lightPtrs.size());
@@ -236,22 +258,23 @@ void Scene::refreshLightsAndMaterials() {
     }
 }
 
-std::vector<std::string> Scene::detectOverlappingLights() const {
+std::vector<std::string> Scene::detectOverlappingLights(bool disksOnly) const {
     struct PlanarEmitter {
         size_t index = 0;
         Vec3f center{0.0f};
         Vec3f normal{0.0f, 1.0f, 0.0f};
         float radius = 0.0f;
+        bool disk = false;
     };
     std::vector<PlanarEmitter> emitters;
     for (size_t i = 0; i < m_lightPtrs.size(); ++i) {
         if (const auto* area = dynamic_cast<const AreaLight*>(m_lightPtrs[i])) {
             const Vec3f c = area->position() + (area->u() + area->v()) * 0.5f;
             const float r = 0.5f * (area->u() + area->v()).length();
-            emitters.push_back(PlanarEmitter{i, c, area->normal(), r});
+            emitters.push_back(PlanarEmitter{i, c, area->normal(), r, false});
         } else if (const auto* disk = dynamic_cast<const DiskLight*>(m_lightPtrs[i])) {
             const float r = std::max(disk->ex().length(), disk->ey().length());
-            emitters.push_back(PlanarEmitter{i, disk->center(), disk->normal(), r});
+            emitters.push_back(PlanarEmitter{i, disk->center(), disk->normal(), r, true});
         }
     }
     std::vector<std::string> out;
@@ -259,6 +282,7 @@ std::vector<std::string> Scene::detectOverlappingLights() const {
         for (size_t b = a + 1; b < emitters.size(); ++b) {
             const PlanarEmitter& ea = emitters[a];
             const PlanarEmitter& eb = emitters[b];
+            if (disksOnly && !ea.disk && !eb.disk) continue;
             // Paralel/antiparalel normaller
             if (std::abs(ea.normal.dot(eb.normal)) < 0.995f) continue;
             const Vec3f diff = eb.center - ea.center;
@@ -279,8 +303,7 @@ std::vector<std::string> Scene::detectOverlappingLights() const {
 
 void Scene::buildAccelerator() {
     PHOTON_PROFILE_SCOPE("Scene::buildAccelerator");
-    refreshLightsAndMaterials();
-    m_warnings = detectOverlappingLights();
+    refreshLightsAndMaterials(); // ışık örnekleyici, bağlantı tabloları ve sahne uyarıları
 
     m_built = true;
     m_embree.reset();
@@ -299,13 +322,14 @@ void Scene::reset() {
     m_shapes.clear();
     m_environment.reset();
     m_volumes.clear();
-    m_warnings.clear();
     m_bvh = BVH{};
     m_embree.reset();
     m_emissiveMaterials.clear();
     m_materials.clear();
     m_shapeOwner.clear();
     m_shapeNames.clear();
+    m_warnings.clear();
+    m_degenerateNodes.clear();
     m_materialNames.clear();
     m_emitterOfShape.clear();
     m_meshEmitterBase.clear();

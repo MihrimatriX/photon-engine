@@ -228,7 +228,12 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
         }
     }
 
-    if (node.type == SceneNodeType::Mesh && node.mesh) {
+    if (node.type == SceneNodeType::Mesh && node.mesh && !world0.isInvertible()) {
+        // Sıfır (ya da yassı) ölçek: tersi olmayan dönüşümle ışın nesne uzayına taşınamaz; eskiden
+        // ters yerine birim matris kullanılır ve nesne yanlış yerde/boyutta kesişirdi (F1.41).
+        // Hacmi olmayan nesne zaten görünmez: sahneye alınmaz, kullanıcıya adıyla bildirilir.
+        outScene.noteDegenerateNode(node.name);
+    } else if (node.type == SceneNodeType::Mesh && node.mesh) {
         std::shared_ptr<TriangleMesh> compiledMesh = node.mesh;
         if (dispMat && dispMat->displacementImage() && std::abs(dispMat->displacementScale()) > 1e-6f) {
             DisplacementParams dp;
@@ -271,6 +276,13 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
         Vec3f sy = world0.transformVector(Vec3f(0, 1, 0));
         Vec3f sz = world0.transformVector(Vec3f(0, 0, 1));
         float s = std::max({sx.length(), sy.length(), sz.length()});
+        if (!world0.isInvertible() || !(s > 0.0f)) {
+            outScene.noteDegenerateNode(node.name);
+            for (const auto& child : node.children)
+                compileNode(*child, outScene, world0, world1, isolateMaterials, overrideMaterial, hasShutter,
+                            shutterT0, shutterT1);
+            return;
+        }
         outScene.retainMaterial(mat);
         auto sphere = std::make_shared<Sphere>(center, node.sphereRadius * s, mat.get());
         sphere->setVisibilityMask(node.visibilityMask);

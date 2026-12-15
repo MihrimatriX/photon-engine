@@ -244,11 +244,11 @@ TEST(Stage56, MaterialTemplateRegexColorAndSceneLearning) {
     badRx.pattern = "[unclosed_group(";
     EXPECT_NO_THROW(EXPECT_FALSE(ruleMatches(badRx, PartNames{"Bolt_M12", {}, ""})));
 
-    // Renk toleransı eşleşmesi.
+    // Renk toleransı eşleşmesi (Field::Color: desende "#RRGGBB", tolerans CIELAB ΔE).
     MaterialRule col;
-    col.match = MaterialRule::Match::Color;
-    col.targetColor = Color3f(0.8f, 0.1f, 0.1f);
-    col.colorTolerance = 0.15f;
+    col.field = MaterialRule::Field::Color;
+    col.pattern = hexColor(Color3f(0.8f, 0.1f, 0.1f));
+    col.tolerance = 10.0f;
     col.materialId = "red_paint";
     PartNames nearRed{"PartA", {}, "", true, Color3f(0.75f, 0.12f, 0.12f)};
     PartNames farBlue{"PartB", {}, "", true, Color3f(0.1f, 0.2f, 0.9f)};
@@ -264,11 +264,11 @@ TEST(Stage56, MaterialTemplateRegexColorAndSceneLearning) {
     ASSERT_EQ(back.rules.size(), 2u);
     EXPECT_EQ(back.rules[0].match, MaterialRule::Match::Regex);
     EXPECT_EQ(back.rules[0].pattern, rx.pattern);
-    EXPECT_EQ(back.rules[1].match, MaterialRule::Match::Color);
-    EXPECT_NEAR(back.rules[1].targetColor.r, 0.8f, 1e-4f);
-    EXPECT_NEAR(back.rules[1].colorTolerance, 0.15f, 1e-4f);
+    EXPECT_EQ(back.rules[1].field, MaterialRule::Field::Color);
+    EXPECT_EQ(back.rules[1].pattern, col.pattern);
+    EXPECT_NEAR(back.rules[1].tolerance, 10.0f, 1e-4f);
 
-    // Sahneden şablon öğrenme (learnTemplateFromScene).
+    // Sahneden şablon öğrenme (learnTemplate).
     MaterialLibrary lib;
     MaterialPreset gold;
     gold.id = "gold_test";
@@ -294,7 +294,7 @@ TEST(Stage56, MaterialTemplateRegexColorAndSceneLearning) {
     g.root()->addChild(std::move(n1));
     g.root()->addChild(std::move(n2));
 
-    const MaterialTemplate learned = learnTemplateFromScene(*g.root(), lib, "Öğrenilen");
+    const MaterialTemplate learned = learnTemplate(*g.root(), lib, "Öğrenilen");
     ASSERT_EQ(learned.rules.size(), 2u);
     EXPECT_EQ(learned.rules[0].materialId, "gold_test");
     EXPECT_EQ(learned.rules[1].materialId, "blue_plastic");

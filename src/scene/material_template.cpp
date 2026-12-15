@@ -13,11 +13,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <limits>
 #include <map>
 #include <optional>
 #include <regex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace photon {
 
@@ -170,26 +170,41 @@ struct Prepared {
 
 Prepared prepare(std::string_view s) { return {foldName(s), nameTokens(s)}; }
 
+struct Lab {
+    float L = 0.0f, a = 0.0f, b = 0.0f;
+};
+
+/// Doğrusal sRGB → CIELAB (D65). ΔE = Lab uzayında Öklid uzaklığı (CIE 1976).
+Lab toLab(const Color3f& c) {
+    const float r = std::max(c.r, 0.0f), g = std::max(c.g, 0.0f), b = std::max(c.b, 0.0f);
+    const float X = (0.4124564f * r + 0.3575761f * g + 0.1804375f * b) / 0.95047f;
+    const float Y = 0.2126729f * r + 0.7151522f * g + 0.0721750f * b;
+    const float Z = (0.0193339f * r + 0.1191920f * g + 0.9503041f * b) / 1.08883f;
+    const auto f = [](float t) { return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.0f / 116.0f; };
+    const float fx = f(X), fy = f(Y), fz = f(Z);
+    return {116.0f * fy - 16.0f, 500.0f * (fx - fy), 200.0f * (fy - fz)};
+}
+
+float labDistance(const Lab& p, const Lab& q) {
+    return std::sqrt((p.L - q.L) * (p.L - q.L) + (p.a - q.a) * (p.a - q.a) + (p.b - q.b) * (p.b - q.b));
+}
+
 struct CompiledRule {
     MaterialRule::Field field = MaterialRule::Field::Any;
     MaterialRule::Match match = MaterialRule::Match::Word;
     bool all = false; ///< "*"
     std::vector<Prepared> alts;
     std::optional<std::regex> regex;
-    Color3f targetColor{0.5f, 0.5f, 0.5f};
-    float colorTolerance = 0.15f;
+    std::vector<Lab> colors; ///< Field::Color: desendeki renkler
+    float tolerance = 10.0f;
 };
 
 CompiledRule compileRule(const MaterialRule& r) {
     CompiledRule c;
     c.field = r.field;
     c.match = r.match;
-    c.targetColor = r.targetColor;
-    c.colorTolerance = std::max(0.0f, r.colorTolerance);
-    if (r.match == MaterialRule::Match::Color) {
-        return c;
-    }
-    if (r.match == MaterialRule::Match::Regex) {
+    c.tolerance = std::max(0.0f, r.tolerance);
+    if (r.match == MaterialRule::Match::Regex && r.field != MaterialRule::Field::Color) {
         // Güvenlik: aşırı uzun desenleri reddet, sözdizimi hatasını yakala (çökme yok).
         if (!r.pattern.empty() && r.pattern.size() <= 256) {
             try {
@@ -201,6 +216,11 @@ CompiledRule compileRule(const MaterialRule& r) {
         return c;
     }
     for (const std::string& a : alternatives(r.pattern)) {
+        if (r.field == MaterialRule::Field::Color) {
+            Color3f col;
+            if (parseHexColor(a, col)) c.colors.push_back(toLab(col));
+            continue;
+        }
         if (a == "*") c.all = true;
         Prepared p = prepare(a);
         if (!p.folded.empty()) c.alts.push_back(std::move(p));
@@ -244,7 +264,6 @@ bool nameMatches(const Prepared& name, const std::string& raw, const CompiledRul
                 if (name.folded.compare(0, alt.folded.size(), alt.folded) == 0) return true;
                 break;
             case MaterialRule::Match::Regex:
-            case MaterialRule::Match::Color:
                 break;
         }
     }
@@ -259,16 +278,15 @@ struct PreparedNames {
     Prepared material;
     std::string rawMaterial;
     bool hasColor = false;
-    Color3f color{0.0f};
+    Lab color;
 };
 
 bool compiledMatches(const CompiledRule& r, const PreparedNames& n) {
-    if (r.match == MaterialRule::Match::Color) {
+    if (r.field == MaterialRule::Field::Color) {
         if (!n.hasColor) return false;
-        const float dr = n.color.r - r.targetColor.r;
-        const float dg = n.color.g - r.targetColor.g;
-        const float db = n.color.b - r.targetColor.b;
-        return std::sqrt(dr * dr + dg * dg + db * db) <= r.colorTolerance;
+        for (const Lab& c : r.colors)
+            if (labDistance(c, n.color) <= r.tolerance) return true;
+        return false;
     }
     if (r.all) return true;
     if (r.match != MaterialRule::Match::Regex && r.alts.empty()) return false;
@@ -297,6 +315,7 @@ const char* fieldName(MaterialRule::Field f) {
     switch (f) {
         case MaterialRule::Field::Part: return "part";
         case MaterialRule::Field::Material: return "material";
+        case MaterialRule::Field::Color: return "color";
         default: return "any";
     }
 }
@@ -307,7 +326,6 @@ const char* matchName(MaterialRule::Match m) {
         case MaterialRule::Match::Exact: return "exact";
         case MaterialRule::Match::StartsWith: return "startsWith";
         case MaterialRule::Match::Regex: return "regex";
-        case MaterialRule::Match::Color: return "color";
         default: return "word";
     }
 }
@@ -345,6 +363,41 @@ std::string colorKey(const Color3f& c, const std::string& map) {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.4f,%.4f,%.4f|", c.r, c.g, c.b);
     return buf + map;
+}
+
+/// Renk kuralları için parçanın rengi: kaynak dosyadaki renk (CAD yükleyicileri "#RRGGBB" yazar),
+/// yoksa şimdiki malzemenin taban rengi. Dokulu taban renginde renk anlamlı değildir.
+bool partColor(const SceneNode& node, Color3f& out) {
+    if (parseHexColor(node.sourceMaterial, out)) return true;
+    if (!node.material) return false;
+    MaterialPreset src;
+    if (!currentColor(*node.material, out, src)) return false;
+    return src.albedoMap.empty();
+}
+
+int hexDigit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+float srgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+float linearToSrgb(float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+}
+
+/// Parça adının kökü: sondaki sıra numarası, kopya eki ve ayraçlar atılır ("Vida M3 (2)" → "vida m",
+/// "Conta_014" → "conta"). Katlanmış kelimeler boşlukla birleştirilir; Kelime kipinde desen olur.
+std::string nameStem(const std::string& name) {
+    std::vector<std::string> tokens = nameTokens(name);
+    while (!tokens.empty() && std::all_of(tokens.back().begin(), tokens.back().end(),
+                                          [](char ch) { return ch >= '0' && ch <= '9'; }))
+        tokens.pop_back();
+    std::string out;
+    for (const std::string& t : tokens) out += (out.empty() ? "" : " ") + t;
+    return out;
 }
 
 } // namespace
@@ -385,6 +438,34 @@ std::vector<std::string> nameTokens(std::string_view s) {
     return out;
 }
 
+bool parseHexColor(std::string_view text, Color3f& linear) {
+    size_t b = 0, e = text.size();
+    while (b < e && (text[b] == ' ' || text[b] == '\t')) ++b;
+    while (e > b && (text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
+    if (e - b < 2 || text[b] != '#') return false;
+    const std::string_view hex = text.substr(b + 1, e - b - 1);
+    if (hex.size() != 6 && hex.size() != 3) return false;
+    float ch[3];
+    for (int i = 0; i < 3; ++i) {
+        const int hi = hexDigit(hex.size() == 6 ? hex[static_cast<size_t>(i) * 2] : hex[static_cast<size_t>(i)]);
+        const int lo = hexDigit(hex.size() == 6 ? hex[static_cast<size_t>(i) * 2 + 1] : hex[static_cast<size_t>(i)]);
+        if (hi < 0 || lo < 0) return false;
+        ch[i] = srgbToLinear(static_cast<float>(hi * 16 + lo) / 255.0f);
+    }
+    linear = Color3f(ch[0], ch[1], ch[2]);
+    return true;
+}
+
+std::string hexColor(const Color3f& linear) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", static_cast<int>(std::lround(linearToSrgb(linear.r) * 255.0f)),
+                  static_cast<int>(std::lround(linearToSrgb(linear.g) * 255.0f)),
+                  static_cast<int>(std::lround(linearToSrgb(linear.b) * 255.0f)));
+    return buf;
+}
+
+float colorDeltaE(const Color3f& a, const Color3f& b) { return labDistance(toLab(a), toLab(b)); }
+
 bool ruleMatches(const MaterialRule& rule, const PartNames& names) {
     MaterialTemplate t;
     t.rules = {rule};
@@ -401,7 +482,7 @@ int matchTemplate(const MaterialTemplate& t, const PartNames& names) {
     n.material = prepare(names.material);
     n.rawMaterial = names.material;
     n.hasColor = names.hasColor;
-    n.color = names.color;
+    if (names.hasColor) n.color = toLab(names.color);
     for (size_t i = 0; i < groups.size(); ++i) {
         n.groups.push_back(&groups[i]);
         n.rawGroups.push_back(&names.groups[i]);
@@ -413,14 +494,7 @@ PartNames partNamesOf(const SceneNode& node, const SceneNode* root) {
     PartNames n;
     n.part = node.name;
     n.material = node.sourceMaterial;
-    if (node.material) {
-        Color3f c;
-        MaterialPreset dummy;
-        if (currentColor(*node.material, c, dummy)) {
-            n.hasColor = true;
-            n.color = c;
-        }
-    }
+    n.hasColor = partColor(node, n.color);
     if (&node == root) return n;
     for (const SceneNode* p = node.parent; p; p = p->parent) {
         if (!p->parent) break;                 // sahne kökü
@@ -434,6 +508,10 @@ PartNames partNamesOf(const SceneNode& node, const SceneNode* root) {
 std::vector<TemplateMatch> matchTemplateTree(const MaterialTemplate& t, SceneNode& root) {
     // Kurallar bir kez derlenir; grup adları grup başına bir kez hazırlanır (büyük montajda binlerce parça).
     const std::vector<CompiledRule> rules = compileTemplate(t);
+    // Parça rengi yalnız renk kuralı varsa çıkarılır (malzemeden preset üretmek ucuz değil).
+    const bool needColor = std::any_of(rules.begin(), rules.end(), [](const CompiledRule& r) {
+        return r.field == MaterialRule::Field::Color;
+    });
     std::unordered_map<const SceneNode*, Prepared> groupCache;
     std::vector<TemplateMatch> out;
     forEachPart(root, [&](SceneNode& node) {
@@ -442,13 +520,10 @@ std::vector<TemplateMatch> matchTemplateTree(const MaterialTemplate& t, SceneNod
         n.rawPart = node.name;
         n.material = prepare(node.sourceMaterial);
         n.rawMaterial = node.sourceMaterial;
-        if (node.material) {
-            Color3f c;
-            MaterialPreset dummy;
-            if (currentColor(*node.material, c, dummy)) {
-                n.hasColor = true;
-                n.color = c;
-            }
+        if (needColor) {
+            Color3f col;
+            n.hasColor = partColor(node, col);
+            if (n.hasColor) n.color = toLab(col);
         }
         if (&node != &root) {
             for (const SceneNode* p = node.parent; p; p = p->parent) {
@@ -516,58 +591,117 @@ TemplateApplyResult applyMaterialTemplate(const MaterialTemplate& t, SceneNode& 
     return r;
 }
 
-MaterialTemplate learnTemplateFromScene(const SceneNode& root, const MaterialLibrary& lib, std::string name) {
-    MaterialTemplate out;
-    out.name = std::move(name);
-    if (lib.presets().empty()) return out;
+MaterialTemplate learnTemplate(SceneNode& root, const MaterialLibrary& lib, const std::string& name, int* skipped) {
+    MaterialTemplate t;
+    t.name = name;
+    if (skipped) *skipped = 0;
 
-    auto nearestPresetId = [&](const Material& mat) -> std::string {
-        const MaterialPreset src = MaterialLibrary::presetFromMaterial(mat, "");
-        float bestDist = std::numeric_limits<float>::max();
-        std::string bestId;
-        for (const MaterialPreset& p : lib.presets()) {
-            float d = 0.0f;
-            if (p.kind != src.kind) d += 10.0f;
-            const float dr = p.baseColor.r - src.baseColor.r;
-            const float dg = p.baseColor.g - src.baseColor.g;
-            const float db = p.baseColor.b - src.baseColor.b;
-            d += std::sqrt(dr * dr + dg * dg + db * db);
-            d += std::abs(p.metallic - src.metallic) * 1.5f;
-            d += std::abs(p.roughness - src.roughness) * 1.2f;
-            d += std::abs(p.ior - src.ior) * 0.5f;
-            if (d < bestDist) {
-                bestDist = d;
-                bestId = p.id;
-            }
-        }
-        return bestId;
+    // Kütüphane imzaları: tam eşleşme ve rengi/renk dokusu yok sayılan eşleşme ("rengi koru").
+    const auto colorless = [](MaterialPreset p) {
+        p.baseColor = Color3f(0.0f);
+        p.albedoMap.clear();
+        return presetSignature(p);
     };
+    std::unordered_map<std::string, std::string> exact, byShape;
+    for (const MaterialPreset& p : lib.presets()) {
+        exact.emplace(presetSignature(p), p.id);
+        if (p.kind != MaterialKind::Glass) byShape.emplace(colorless(p), p.id);
+    }
 
-    std::unordered_map<std::string, bool> seenKey;
-    std::function<void(const SceneNode&)> walk = [&](const SceneNode& n) {
-        if ((n.type == SceneNodeType::Mesh || n.type == SceneNodeType::Sphere) && n.material) {
-            const std::string presetId = nearestPresetId(*n.material);
-            if (!presetId.empty()) {
-                MaterialRule r;
-                r.materialId = presetId;
-                r.match = MaterialRule::Match::Exact;
-                if (!n.sourceMaterial.empty()) {
-                    r.field = MaterialRule::Field::Material;
-                    r.pattern = n.sourceMaterial;
-                } else {
-                    r.field = MaterialRule::Field::Part;
-                    r.pattern = n.name;
-                }
-                const std::string dedupKey = std::to_string(static_cast<int>(r.field)) + "|" + foldName(r.pattern);
-                if (!r.pattern.empty() && seenKey.emplace(dedupKey, true).second)
-                    out.rules.push_back(std::move(r));
-            }
-        }
-        for (const auto& c : n.children)
-            if (c) walk(*c);
+    struct Group {
+        std::string materialId;
+        bool keepColor = false;
+        std::vector<const SceneNode*> parts;
     };
-    walk(root);
-    return out;
+    std::vector<Group> groups;
+    std::map<std::pair<std::string, bool>, size_t> groupOf;
+    std::unordered_map<const Material*, std::pair<std::string, bool>> memo;
+    std::vector<const SceneNode*> all;
+    forEachPart(root, [&](SceneNode& node) {
+        all.push_back(&node);
+        if (!node.material) return;
+        auto it = memo.find(node.material.get());
+        if (it == memo.end()) {
+            MaterialPreset p = MaterialLibrary::presetFromMaterial(*node.material, "");
+            p.roundEdges = 0.0f; // parçaya özgü ayar, malzemenin kimliği değil
+            std::pair<std::string, bool> found;
+            if (auto e = exact.find(presetSignature(p)); e != exact.end()) found = {e->second, false};
+            else if (auto s = byShape.find(colorless(p)); p.kind != MaterialKind::Glass && s != byShape.end())
+                found = {s->second, true};
+            it = memo.emplace(node.material.get(), found).first;
+        }
+        if (it->second.first.empty()) {
+            if (skipped) ++*skipped;
+            return;
+        }
+        auto [g, inserted] = groupOf.emplace(it->second, groups.size());
+        if (inserted) groups.push_back({it->second.first, it->second.second, {}});
+        groups[g->second].parts.push_back(&node);
+    });
+
+    // Her grup için adaylar sırayla denenir; aday kural tek başına uygulandığında TAM OLARAK grubun
+    // parçalarını yakalıyorsa (eksik yok, fazla yok) alınır. Böylece öğrenilen şablon aynı montajda
+    // aynı atamayı üretir ve başka parçaları boyamaz.
+    for (const Group& g : groups) {
+        const std::unordered_set<const SceneNode*> inGroup(g.parts.begin(), g.parts.end());
+        const auto valuesOf = [&](const std::function<std::string(const SceneNode&)>& key, std::string& pattern) {
+            std::unordered_set<std::string> seen;
+            pattern.clear();
+            for (const SceneNode* n : g.parts) {
+                const std::string k = key(*n);
+                if (k.empty()) return false;
+                if (seen.insert(k).second) pattern += (pattern.empty() ? "" : ", ") + k;
+            }
+            return seen.size() <= 24; // daha uzun liste bir kural değil, bir dökümdür
+        };
+        const auto exactlyThisGroup = [&](const MaterialRule& r) {
+            MaterialTemplate probe;
+            probe.rules = {r};
+            size_t hits = 0;
+            for (const TemplateMatch& m : matchTemplateTree(probe, root)) {
+                if (m.rule < 0) continue;
+                if (!inGroup.count(m.node)) return false;
+                ++hits;
+            }
+            return hits == inGroup.size();
+        };
+
+        struct Candidate {
+            MaterialRule::Field field;
+            MaterialRule::Match match;
+            std::function<std::string(const SceneNode&)> key;
+        };
+        const Candidate candidates[] = {
+            {MaterialRule::Field::Material, MaterialRule::Match::Exact,
+             [](const SceneNode& n) {
+                 Color3f c;
+                 return parseHexColor(n.sourceMaterial, c) ? std::string() : foldName(n.sourceMaterial);
+             }},
+            {MaterialRule::Field::Color, MaterialRule::Match::Word,
+             [](const SceneNode& n) {
+                 Color3f c;
+                 return parseHexColor(n.sourceMaterial, c) ? hexColor(c) : std::string();
+             }},
+            {MaterialRule::Field::Part, MaterialRule::Match::Word, [](const SceneNode& n) { return nameStem(n.name); }},
+            {MaterialRule::Field::Part, MaterialRule::Match::Exact, [](const SceneNode& n) { return foldName(n.name); }},
+        };
+        bool learned = false;
+        for (const Candidate& c : candidates) {
+            MaterialRule r;
+            r.materialId = g.materialId;
+            r.keepColor = g.keepColor;
+            r.field = c.field;
+            r.match = c.match;
+            r.tolerance = 4.0f; // renk kuralı: aynı rengin yuvarlama sapmaları, komşu tonlar değil
+            if (!valuesOf(c.key, r.pattern) || !exactlyThisGroup(r)) continue;
+            t.rules.push_back(std::move(r));
+            learned = true;
+            break;
+        }
+        // Ne adı ne rengi ayırt edici: kural yazmak başka parçaları da boyardı.
+        if (!learned && skipped) *skipped += static_cast<int>(g.parts.size());
+    }
+    return t;
 }
 
 json templateToJson(const MaterialTemplate& t) {
@@ -579,10 +713,7 @@ json templateToJson(const MaterialTemplate& t) {
         if (r.field != MaterialRule::Field::Any) jr["field"] = fieldName(r.field);
         if (r.match != MaterialRule::Match::Word) jr["match"] = matchName(r.match);
         if (r.keepColor) jr["keepColor"] = true;
-        if (r.match == MaterialRule::Match::Color) {
-            jr["targetColor"] = {r.targetColor.r, r.targetColor.g, r.targetColor.b};
-            jr["colorTolerance"] = r.colorTolerance;
-        }
+        if (r.field == MaterialRule::Field::Color) jr["tolerance"] = r.tolerance;
         rules.push_back(std::move(jr));
     }
     j["rules"] = std::move(rules);
@@ -599,22 +730,18 @@ MaterialTemplate templateFromJson(const json& j) {
         r.pattern = jr.value("pattern", std::string());
         r.materialId = jr.value("material", std::string());
         const std::string f = jr.value("field", std::string("any"));
-        r.field = f == "part" ? MaterialRule::Field::Part : f == "material" ? MaterialRule::Field::Material
-                                                                            : MaterialRule::Field::Any;
+        r.field = f == "part" ? MaterialRule::Field::Part
+                  : f == "material" ? MaterialRule::Field::Material
+                  : f == "color"    ? MaterialRule::Field::Color
+                                    : MaterialRule::Field::Any;
+        r.tolerance = std::clamp(jr.value("tolerance", 10.0f), 0.0f, 200.0f);
         const std::string m = jr.value("match", std::string("word"));
         r.match = m == "contains"     ? MaterialRule::Match::Contains
                   : m == "exact"      ? MaterialRule::Match::Exact
                   : m == "startsWith" ? MaterialRule::Match::StartsWith
                   : m == "regex"      ? MaterialRule::Match::Regex
-                  : m == "color"      ? MaterialRule::Match::Color
                                       : MaterialRule::Match::Word;
         r.keepColor = jr.value("keepColor", false);
-        if (jr.contains("targetColor") && jr["targetColor"].is_array() && jr["targetColor"].size() >= 3) {
-            r.targetColor = Color3f(jr["targetColor"][0].get<float>(),
-                                    jr["targetColor"][1].get<float>(),
-                                    jr["targetColor"][2].get<float>());
-        }
-        r.colorTolerance = jr.value("colorTolerance", 0.15f);
         t.rules.push_back(std::move(r));
     }
     return t;

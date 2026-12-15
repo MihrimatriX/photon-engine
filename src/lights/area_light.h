@@ -14,6 +14,8 @@
 
 namespace photon {
 
+class Material;
+
 /// @brief Rectangular area light. Radiance leaves the side the normal u × v points to, or both
 /// sides when two-sided (the engine's historical default; KeyShot/V-Ray/Cycles lights are one-sided).
 class AreaLight : public Light {

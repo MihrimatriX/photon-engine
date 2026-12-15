@@ -116,6 +116,18 @@ struct Mat4f {
         return s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
     }
 
+    /// Tersi var mı ve sonlu mu? Sıfır ölçek, çakışan eksenler ve NaN/sonsuz girişler false verir.
+    bool tryInverse(Mat4f& out) const {
+        const float det = determinant();
+        if (!(det != 0.0f) || !std::isfinite(det)) return false;
+        const Mat4f inv = inverse();
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c)
+                if (!std::isfinite(inv.data[r][c])) return false;
+        out = inv;
+        return true;
+    }
+
     // ── Inverse ──────────────────────────────────────────────
 
     /// Compute the inverse of this 4×4 matrix using cofactor expansion.
@@ -126,7 +138,10 @@ struct Mat4f {
     // Matematik: M⁻¹ = adj(M) / det(M); adj(M) = kofaktör matrisinin transpozu.
     // Her kofaktör bir 3×3 determinanttır; burada determinant() ile aynı s/c 2×2
     // minörleri yeniden kullanılarak her biri 3 çarpım-toplamla hesaplanır.
-    // det ≈ 0 (tekil matris, örn. sıfır ölçek) ise ters yoktur → birim matris döner ve *ok = false olur.
+    // det == 0 (tekil matris, örn. sıfır ölçek) ya da sonlu değilse ters yoktur → birim matris döner
+    // ve *ok = false olur. Eşik bilerek tam sıfırdır: mm ölçekli modelin (ölçek 1e-4, det 1e-12)
+    // tersi vardır. Birim matris sessiz bir yedektir: sonucu kullanan kod tersin geçerli olup
+    // olmadığını ok ile, tryInverse() ya da Transform::isInvertible() ile öğrenir (F1.41).
     constexpr Mat4f inverse(bool* ok) const {
         float s0 = data[0][0] * data[1][1] - data[1][0] * data[0][1];
         float s1 = data[0][0] * data[1][2] - data[1][0] * data[0][2];
@@ -144,7 +159,7 @@ struct Mat4f {
 
         float det = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
 
-        if (!(det * det > 1e-24f)) {
+        if (!(det != 0.0f) || det - det != 0.0f) { // sıfır, NaN ya da sonsuz
             if (ok) *ok = false;
             return Mat4f::identity();  // Singular matrix fallback
         }
@@ -274,7 +289,7 @@ struct Mat4f {
         );
     }
 
-    /// Symmetric perspective projection matrix (right-handed, OpenGL NDC depth ∈ [-1, 1]).
+    /// Symmetric perspective projection matrix (right-handed, OpenGL clip space: depth ∈ [−1, 1]).
     ///
     /// @param fovY   Vertical field of view in radians.
     /// @param aspect Aspect ratio (width / height).

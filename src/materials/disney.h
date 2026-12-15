@@ -160,6 +160,7 @@ public:
     bool transmitsShadows() const override { return m_opacity < 1.0f || m_opacityTex != nullptr; }
     Color3f shadowTransmittance(const SurfaceInteraction& si, const Vec3f& dir) const override;
 
+    /// Yayım rengi × gücü (dokusuz değer; doku varsa onunla çarpılır, glTF'teki gibi).
     const Color3f& emission() const { return m_emission; }
     Color3f emitted(const SurfaceInteraction& si) const override;
     bool hasEmission() const override {
