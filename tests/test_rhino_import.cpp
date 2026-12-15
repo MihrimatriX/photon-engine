@@ -394,3 +394,82 @@ TEST(RhinoImport, RealRhinoFiles) {
     }
 }
 #endif
+
+TEST(RhinoImport, LightsClippingPlanesAndEmbeddedTextures) {
+    // Minimal 1x1 kırmızı PNG (geçerli başlık + CRC)
+    static const unsigned char kPng1x1[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+        0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82};
+    const fs::path cacheDir = rhinoDir() / "embed_cache";
+    fs::create_directories(cacheDir);
+    setEmbeddedTextureCacheDir(pathToUtf8(cacheDir));
+
+    const fs::path p = rhinoDir() / "f420_extras.3dm";
+    ASSERT_TRUE(rhino_test::writeLightsClippingAndEmbedded(pathToUtf8(p), kPng1x1, sizeof(kPng1x1)));
+
+    const ImportedModel m = loadOrFail(p);
+    // 1. Gömülü PNG dokusu önbelleğe çıkarılmış ve "Bulunamayan dokular" uyarısı yok
+    ASSERT_EQ(m.meshes.size(), 1u); // kesme düzlemi mesh olarak gelmemeli!
+    auto mat = std::dynamic_pointer_cast<DisneyMaterial>(m.meshes[0].material);
+    ASSERT_NE(mat, nullptr);
+    EXPECT_FALSE(mat->albedoMap().empty());
+    EXPECT_TRUE(fs::is_regular_file(pathFromUtf8(mat->albedoMap())));
+    for (const std::string& w : m.warnings)
+        EXPECT_EQ(w.find("Bulunamayan dokular"), std::string::npos) << w;
+
+    // 2. Kesme düzlemi: Rhino z=500 mm, +Z → motor y=0.5 m, +Y (n·p + d = 0 → d = -0.5)
+    ASSERT_EQ(m.clippingPlanes.size(), 1u);
+    EXPECT_EQ(m.clippingPlanes[0].name, "Kesit");
+    EXPECT_TRUE(m.clippingPlanes[0].enabled);
+    EXPECT_NEAR(m.clippingPlanes[0].normal.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.clippingPlanes[0].normal.y, 1.0f, 1e-4f);
+    EXPECT_NEAR(m.clippingPlanes[0].normal.z, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.clippingPlanes[0].d, -0.5f, 1e-4f);
+
+    // 3. Beş ışık türü (nokta, yönlü, spot, dikdörtgen, tüp) Y-yukarı metre uzayında
+    ASSERT_EQ(m.lights.size(), 5u);
+    auto findLight = [&](const std::string& name) -> const ImportedLight* {
+        for (const auto& l : m.lights)
+            if (l.name == name) return &l;
+        return nullptr;
+    };
+    const ImportedLight* pt = findLight("NoktaIşık");
+    ASSERT_NE(pt, nullptr);
+    EXPECT_EQ(pt->type, ImportedLight::Type::Point);
+    EXPECT_NEAR(pt->position.y, 2.0f, 1e-4f);
+    EXPECT_NEAR(pt->radius, 0.1f, 1e-4f);
+
+    const ImportedLight* sun = findLight("Güneş");
+    ASSERT_NE(sun, nullptr);
+    EXPECT_EQ(sun->type, ImportedLight::Type::Directional);
+    EXPECT_NEAR(sun->direction.y, -1.0f, 1e-4f);
+
+    const ImportedLight* spot = findLight("SpotIşık");
+    ASSERT_NE(spot, nullptr);
+    EXPECT_EQ(spot->type, ImportedLight::Type::Spot);
+    EXPECT_NEAR(spot->coneAngleDeg, 50.0f, 1e-3f);
+    EXPECT_NEAR(spot->coneBlend, 0.4f, 1e-3f);
+
+    const ImportedLight* rect = findLight("PanelIşık");
+    ASSERT_NE(rect, nullptr);
+    EXPECT_EQ(rect->type, ImportedLight::Type::Area);
+    EXPECT_EQ(rect->areaShape, ImportedLight::AreaShape::Rectangle);
+    EXPECT_NEAR(rect->position.x, 0.5f, 1e-4f);
+    EXPECT_NEAR(rect->position.y, 1.5f, 1e-4f);
+    EXPECT_NEAR(rect->width, 1.0f, 1e-4f);
+    EXPECT_NEAR(rect->height, 0.5f, 1e-4f);
+
+    const ImportedLight* tube = findLight("TüpIşık");
+    ASSERT_NE(tube, nullptr);
+    EXPECT_EQ(tube->type, ImportedLight::Type::Area);
+    EXPECT_EQ(tube->areaShape, ImportedLight::AreaShape::Tube);
+    EXPECT_NEAR(tube->position.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(tube->position.y, 1.0f, 1e-4f);
+    EXPECT_NEAR(tube->width, 1.0f, 1e-4f);
+
+    setEmbeddedTextureCacheDir("");
+}
+

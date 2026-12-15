@@ -29,6 +29,7 @@
 #endif
 
 #include "io/gltf_loader.h"
+#include "io/ktx2_loader.h"
 #include "io/mtlx_graph.h"
 #include "core/color/transfer.h"
 #include "core/image/image_io.h"
@@ -486,11 +487,11 @@ std::string nodeName(const cgltf_node* node, size_t fallbackIndex) {
 bool decodableImageExtension(std::string ext) {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".exr" ||
-           ext == ".hdr" || (ext == ".webp" && webpSupported());
+           ext == ".hdr" || ext == ".ktx2" || (ext == ".webp" && webpSupported());
 }
 
 /// Görüntünün okunabilir dosya yolu. Dış dosya URI'si (yüzde kodlaması çözülür) olduğu gibi;
-/// data: URI ve .glb içine gömülü görüntüler içerik karmasıyla doku önbelleğine yazılır.
+/// data: URI, .glb içi gömülü görüntüler ve KTX2 verileri içerik karmasıyla doku önbelleğine yazılır.
 std::string imageFile(const cgltf_image* img, Ctx& ctx) {
     if (!img) return {};
     if (auto it = ctx.imageFiles.find(img); it != ctx.imageFiles.end()) return it->second;
@@ -500,9 +501,14 @@ std::string imageFile(const cgltf_image* img, Ctx& ctx) {
         uri.resize(cgltf_decode_uri(uri.data()));
         const fs::path p = ctx.baseDir / pathFromUtf8(uri);
         std::error_code ec;
+        std::string ext = pathToUtf8(p.extension());
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (!fs::is_regular_file(p, ec)) {
             ++ctx.missingTextures;
-        } else if (!decodableImageExtension(pathToUtf8(p.extension()))) {
+        } else if (ext == ".ktx2") {
+            file = cacheDecodedKtx2File(pathToUtf8(p));
+            if (file.empty()) ++ctx.unsupportedTextures;
+        } else if (!decodableImageExtension(ext)) {
             ++ctx.unsupportedTextures;
         } else {
             file = pathToUtf8(p);
@@ -519,7 +525,8 @@ std::string imageFile(const cgltf_image* img, Ctx& ctx) {
             cgltf_options options{};
             if (len % 4 == 0 && size > 0 && size <= kMaxGltfFileBytes &&
                 cgltf_load_buffer_base64(&options, size, b64, &bytes) == cgltf_result_success) {
-                file = cacheEmbeddedTexture(bytes, size);
+                const auto* u8 = static_cast<const uint8_t*>(bytes);
+                file = isKtx2Bytes(u8, size) ? cacheDecodedKtx2(u8, size) : cacheEmbeddedTexture(bytes, size);
                 std::free(bytes);
             }
         }
@@ -527,23 +534,29 @@ std::string imageFile(const cgltf_image* img, Ctx& ctx) {
     } else if (img->buffer_view) {
         const uint8_t* bytes = nullptr;
         size_t size = 0;
-        if (viewSpan(img->buffer_view, bytes, size)) file = cacheEmbeddedTexture(bytes, size);
+        if (viewSpan(img->buffer_view, bytes, size)) {
+            file = isKtx2Bytes(bytes, size) ? cacheDecodedKtx2(bytes, size) : cacheEmbeddedTexture(bytes, size);
+        }
         if (file.empty()) ++ctx.unsupportedTextures;
     }
     ctx.imageFiles[img] = file;
     return file;
 }
 
-/// Görünümün doku dosyası (yoksa boş). EXT_texture_webp görüntüsü yedek PNG/JPEG'den (texture.source)
-/// önce gelir: uzantının amacı daha küçük/aynı kalitede dokudur. KTX2/BasisU yalnız yedek varsa açılır.
+/// Görünümün doku dosyası (yoksa boş). EXT_texture_webp ve KHR_texture_basisu (KTX2) yedek
+/// PNG/JPEG'den önce denenir; çözülemezse yedek source görüntüsüne düşülür.
 std::string viewFile(const cgltf_texture_view& v, Ctx& ctx) {
     if (!v.texture) return {};
     if (v.texture->webp_image && webpSupported()) {
         const std::string file = imageFile(v.texture->webp_image, ctx);
         if (!file.empty()) return file;
     }
+    if (v.texture->basisu_image) {
+        const std::string file = imageFile(v.texture->basisu_image, ctx);
+        if (!file.empty()) return file;
+    }
     if (v.texture->image) return imageFile(v.texture->image, ctx);
-    if (v.texture->webp_image || v.texture->basisu_image) ++ctx.unsupportedTextures;
+    if (v.texture->webp_image) ++ctx.unsupportedTextures;
     return {};
 }
 
@@ -1184,6 +1197,14 @@ std::vector<ImportedMesh> meshParts(const cgltf_node* node, const cgltf_mesh* me
         im.name = name;
         if (prim.material && prim.material->name) im.materialName = prim.material->name;
         if (mesh->primitives_count > 1 && !im.materialName.empty()) im.name += " · " + im.materialName;
+        for (size_t mi = 0; mi < prim.mappings_count; ++mi) {
+            const cgltf_material_mapping& mp = prim.mappings[mi];
+            if (!mp.material) continue;
+            const MaterialOut vmat = convertMaterial(mp.material, ctx);
+            if (vmat.material) {
+                im.variantMaterials.emplace_back(static_cast<int>(mp.variant), vmat.material);
+            }
+        }
         parts.push_back(std::move(im));
     }
     return parts;
@@ -1456,6 +1477,102 @@ bool decodeMeshopt(Ctx& ctx) {
     return true;
 }
 
+/// glTF animasyon kanallarını (T/R/S) örnekler ve ImportedModel::nodeAnimations içine yazar.
+void readAnimations(Ctx& ctx) {
+    if (!ctx.data || !ctx.data->animations || ctx.data->animations_count == 0) return;
+
+    auto sampleTrack = [](const cgltf_animation_sampler* sm, float t, size_t comps, float* out) -> bool {
+        if (!sm || !sm->input || !sm->output || sm->input->count == 0) return false;
+        std::vector<float> times, vals;
+        if (!readFloats(sm->input, 1, times) || !readFloats(sm->output, comps, vals)) return false;
+        const size_t n = times.size();
+        const bool cubic = (sm->interpolation == cgltf_interpolation_type_cubic_spline);
+        const size_t stride = cubic ? comps * 3 : comps;
+        const size_t valOff = cubic ? comps : 0;
+        if (vals.size() < n * stride) return false;
+
+        if (n == 1 || t <= times.front()) {
+            for (size_t k = 0; k < comps; ++k) out[k] = vals[valOff + k];
+            return true;
+        }
+        if (t >= times.back()) {
+            for (size_t k = 0; k < comps; ++k) out[k] = vals[(n - 1) * stride + valOff + k];
+            return true;
+        }
+        size_t hi = 1;
+        while (hi < n && times[hi] < t) ++hi;
+        const size_t lo = hi - 1;
+        if (sm->interpolation == cgltf_interpolation_type_step) {
+            for (size_t k = 0; k < comps; ++k) out[k] = vals[lo * stride + valOff + k];
+            return true;
+        }
+        const float dt = std::max(1e-6f, times[hi] - times[lo]);
+        const float u = std::clamp((t - times[lo]) / dt, 0.0f, 1.0f);
+        for (size_t k = 0; k < comps; ++k) {
+            const float a = vals[lo * stride + valOff + k];
+            const float b = vals[hi * stride + valOff + k];
+            out[k] = a + (b - a) * u;
+        }
+        return true;
+    };
+
+    for (cgltf_size ai = 0; ai < ctx.data->animations_count; ++ai) {
+        const cgltf_animation& anim = ctx.data->animations[ai];
+        const std::string clipName = anim.name && *anim.name ? anim.name : ("Anim_" + std::to_string(ai + 1));
+
+        struct NodeChannels {
+            const cgltf_animation_sampler* tr = nullptr;
+            const cgltf_animation_sampler* rot = nullptr;
+            const cgltf_animation_sampler* sc = nullptr;
+            std::vector<float> times;
+        };
+        std::map<const cgltf_node*, NodeChannels> byNode;
+        for (cgltf_size ci = 0; ci < anim.channels_count; ++ci) {
+            const cgltf_animation_channel& ch = anim.channels[ci];
+            if (!nodeOwned(ctx.data, ch.target_node) || !ch.sampler || !ch.sampler->input) continue;
+            auto& nc = byNode[ch.target_node];
+            if (ch.target_path == cgltf_animation_path_type_translation) nc.tr = ch.sampler;
+            else if (ch.target_path == cgltf_animation_path_type_rotation) nc.rot = ch.sampler;
+            else if (ch.target_path == cgltf_animation_path_type_scale) nc.sc = ch.sampler;
+            else continue;
+            std::vector<float> ts;
+            if (readFloats(ch.sampler->input, 1, ts)) {
+                nc.times.insert(nc.times.end(), ts.begin(), ts.end());
+            }
+        }
+
+        for (auto& [node, nc] : byNode) {
+            if (nc.times.empty()) continue;
+            std::sort(nc.times.begin(), nc.times.end());
+            std::vector<float> uniq;
+            for (float t : nc.times) {
+                if (uniq.empty() || std::abs(t - uniq.back()) > 1e-4f) uniq.push_back(t);
+            }
+            const size_t nIdx = static_cast<size_t>(node - ctx.data->nodes);
+            ImportedNodeAnimation track;
+            track.clipName = clipName;
+            track.nodeName = nodeName(node, nIdx);
+            track.keys.reserve(uniq.size());
+            for (float t : uniq) {
+                ImportedNodeAnimKey k;
+                k.time = t;
+                if (node->has_translation) k.translation = Vec3f(node->translation[0], node->translation[1], node->translation[2]);
+                if (node->has_rotation) k.rotation = Vec4f(node->rotation[0], node->rotation[1], node->rotation[2], node->rotation[3]);
+                if (node->has_scale) k.scale = Vec3f(node->scale[0], node->scale[1], node->scale[2]);
+                float v3[3], v4[4];
+                if (nc.tr && sampleTrack(nc.tr, t, 3, v3)) k.translation = Vec3f(v3[0], v3[1], v3[2]);
+                if (nc.rot && sampleTrack(nc.rot, t, 4, v4)) {
+                    const float len = std::sqrt(v4[0] * v4[0] + v4[1] * v4[1] + v4[2] * v4[2] + v4[3] * v4[3]);
+                    if (len > 1e-6f) k.rotation = Vec4f(v4[0] / len, v4[1] / len, v4[2] / len, v4[3] / len);
+                }
+                if (nc.sc && sampleTrack(nc.sc, t, 3, v3)) k.scale = Vec3f(v3[0], v3[1], v3[2]);
+                track.keys.push_back(k);
+            }
+            ctx.model.nodeAnimations.push_back(std::move(track));
+        }
+    }
+}
+
 /// Dosyanın şart koştuğu (extensionsRequired) ama okunamayan uzantılar.
 std::vector<std::string> unsupportedRequired(const cgltf_data* data) {
     std::set<std::string> supported = {
@@ -1463,8 +1580,8 @@ std::vector<std::string> unsupportedRequired(const cgltf_data* data) {
         "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_clearcoat",
         "KHR_materials_sheen", "KHR_materials_specular", "KHR_materials_iridescence", "KHR_materials_anisotropy",
         "KHR_materials_dispersion", "KHR_materials_diffuse_transmission", "KHR_materials_variants",
-        "KHR_texture_transform", "KHR_mesh_quantization", "KHR_lights_punctual", "EXT_meshopt_compression",
-        "KHR_meshopt_compression", "EXT_mesh_gpu_instancing",
+        "KHR_texture_transform", "KHR_texture_basisu", "KHR_mesh_quantization", "KHR_lights_punctual",
+        "EXT_meshopt_compression", "KHR_meshopt_compression", "EXT_mesh_gpu_instancing",
 #ifdef PHOTON_HAS_DRACO
         "KHR_draco_mesh_compression",
 #endif
@@ -1486,8 +1603,8 @@ void addWarnings(Ctx& ctx) {
     };
     if (ctx.missingTextures) w.push_back(std::to_string(ctx.missingTextures) + " doku dosyası bulunamadı");
     if (ctx.unsupportedTextures)
-        w.push_back(std::to_string(ctx.unsupportedTextures) + " doku okunamadı (KTX2/BasisU henüz desteklenmiyor" +
-                    (webpSupported() ? ")" : "; bu derlemede WebP yok)"));
+        w.push_back(std::to_string(ctx.unsupportedTextures) + " doku okunamadı (KTX2 BasisLZ/UASTC" +
+                    (webpSupported() ? " desteklenmiyor)" : " veya WebP bu derlemede yok)"));
     if (!ctx.averaged.empty()) w.push_back("Dokuyla değil ortalama değerle alınan girişler: " + join(ctx.averaged));
     if (!ctx.approximated.empty()) w.push_back("Yaklaşık çevrilen özellikler: " + join(ctx.approximated));
     if (ctx.uvSetConflicts)
@@ -1499,9 +1616,6 @@ void addWarnings(Ctx& ctx) {
         w.push_back(std::to_string(ctx.specGloss) + " eski speküler-parlaklık malzemesi metal/pürüzlülüğe çevrildi");
     if (ctx.skinned) w.push_back(std::to_string(ctx.skinned) + " iskeletli mesh varsayılan duruşuyla alındı");
     if (ctx.skippedInstances) w.push_back(std::to_string(ctx.skippedInstances) + " örnek sınır nedeniyle atlandı");
-    if (ctx.data->animations_count) w.push_back("Animasyonlar alınmadı (ilk duruş kullanıldı)");
-    if (ctx.data->variants_count)
-        w.push_back(std::to_string(ctx.data->variants_count) + " malzeme varyantı var; varsayılan malzemeler kullanıldı");
 }
 
 /// Kök düğüm listesi: varsayılan sahne, yoksa ebeveynsiz düğümler.
@@ -1525,7 +1639,7 @@ std::vector<cgltf_node*> rootNodes(cgltf_data* data, bool& ok) {
 } // namespace
 
 // Akış: dosya boyutu → JSON ayrıştır → sayım/tampon sınırları → tamponları yükle → meshopt aç →
-// sahneyi gez → ışık/kamera. Herhangi bir adımda hata olursa yarım sonuç yerine boş model döner.
+// sahneyi gez → ışık/kamera/animasyon. Herhangi bir adımda hata olursa yarım sonuç yerine boş model döner.
 ImportedModel GltfLoader::loadModel(const std::string& path, std::string* error) {
     auto fail = [&](const std::string& msg) {
         if (error) *error = msg;
@@ -1552,6 +1666,11 @@ ImportedModel GltfLoader::loadModel(const std::string& path, std::string* error)
         return fail("glTF tamponları yüklenemedi: " + path);
     if (!decodeMeshopt(ctx)) return fail("glTF meshopt sıkıştırması açılamadı: " + path);
 
+    for (cgltf_size vi = 0; vi < data->variants_count; ++vi) {
+        const char* vn = data->variants[vi].name;
+        ctx.model.materialVariants.push_back(vn && *vn ? vn : ("Variant_" + std::to_string(vi + 1)));
+    }
+
     ctx.model.root.name = pathToUtf8(file.stem());
     bool rootsOk = true;
     const std::vector<cgltf_node*> roots = rootNodes(data, rootsOk);
@@ -1571,6 +1690,7 @@ ImportedModel GltfLoader::loadModel(const std::string& path, std::string* error)
         if (ctx.failed) return fail(ctx.error + ": " + path);
     }
     readLightsAndCameras(ctx);
+    readAnimations(ctx);
     addWarnings(ctx);
     return std::move(ctx.model);
 }
@@ -1599,16 +1719,35 @@ GltfLoadResult GltfLoader::load(const std::string& path, const Material* default
         if (!placed[k]) continue;
         const ImportedMesh& im = model.meshes[k];
         const Transform& w = world[k];
+        const Mat4f& wm = w.matrix();
+        const float det3 = wm(0, 0) * (wm(1, 1) * wm(2, 2) - wm(1, 2) * wm(2, 1)) -
+                           wm(0, 1) * (wm(1, 0) * wm(2, 2) - wm(1, 2) * wm(2, 0)) +
+                           wm(0, 2) * (wm(1, 0) * wm(2, 1) - wm(1, 1) * wm(2, 0));
         std::vector<Vec3f> pos(im.mesh->positions().size()), nrm(im.mesh->normals().size());
         for (size_t i = 0; i < pos.size(); ++i) pos[i] = w.transformPoint(im.mesh->positions()[i]);
         for (size_t i = 0; i < nrm.size(); ++i) {
             const Vec3f n = w.transformNormal(im.mesh->normals()[i]);
             nrm[i] = n.lengthSquared() > 0.0f ? n.normalized() : n;
         }
+        std::vector<uint32_t> idx = im.mesh->indices();
+        if (det3 < 0.0f) {
+            for (size_t i = 0; i + 2 < idx.size(); i += 3) std::swap(idx[i + 1], idx[i + 2]);
+        }
         std::shared_ptr<Material> mat = im.material;
         if (!mat && !defaultMaterial) mat = std::make_shared<Lambertian>(Color3f(0.8f));
-        result.meshes.push_back(std::make_shared<TriangleMesh>(pos, nrm, im.mesh->uvs(), im.mesh->indices(),
-                                                               mat ? mat.get() : defaultMaterial));
+        auto mesh = std::make_shared<TriangleMesh>(pos, nrm, im.mesh->uvs(), idx,
+                                                   mat ? mat.get() : defaultMaterial);
+        if (im.mesh->hasTangents()) {
+            std::vector<Vec4f> tans = im.mesh->tangents();
+            const float signFlip = det3 < 0.0f ? -1.0f : 1.0f;
+            for (Vec4f& t : tans) {
+                Vec3f tv = w.transformVector(Vec3f(t.x, t.y, t.z));
+                if (tv.lengthSquared() > 1e-12f) tv = tv.normalized();
+                t = Vec4f(tv.x, tv.y, tv.z, t.w * signFlip);
+            }
+            mesh->setTangents(std::move(tans));
+        }
+        result.meshes.push_back(std::move(mesh));
         result.materials.push_back(std::move(mat));
     }
     result.warnings = std::move(model.warnings);

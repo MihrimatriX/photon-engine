@@ -1,5 +1,6 @@
 // denoiser.cpp — OIDN sarmalayıcısı ve OIDN yoksa kullanılan yumuşatma yedeği.
 #include "engine/denoiser.h"
+#include "core/profiling/profiler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -70,6 +71,7 @@ Denoiser::Denoiser() : m_impl(std::make_unique<Impl>()) {}
 Denoiser::~Denoiser() = default;
 
 bool Denoiser::run(Image& color, const Image* albedo, const Image* normal, Quality quality) {
+    PHOTON_PROFILE_SCOPE("Denoiser::run");
     std::lock_guard<std::mutex> lock(m_mutex);
 #if !defined(PHOTON_ENABLE_OIDN)
     (void)albedo;

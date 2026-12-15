@@ -24,4 +24,8 @@ bool writeScene(const std::string& path, bool inches = false);
 /// yükleyici yeniden üçgenlemeyi reddedip dosyadaki meshe düşmeli.
 bool writeMismatchedRenderMesh(const std::string& path);
 
+/// Işıklar (nokta, yönlü, spot, dikdörtgen, çizgisel), kesme düzlemi (ON_ClippingPlaneSurface) ve
+/// gömülü PNG dokusu (ON_EmbeddedFile) içeren Rhino sahnesi (OCCT gerektirmez — düz mesh kullanır).
+bool writeLightsClippingAndEmbedded(const std::string& path, const unsigned char* pngBytes, size_t pngSize);
+
 } // namespace photon::rhino_test

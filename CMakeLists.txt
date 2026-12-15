@@ -685,6 +685,17 @@ if(PHOTON_BUILD_CLI)
     photon_copy_oidn_dlls(photon_render)
 endif()
 
+# ──────────────────────────────────────────────
+# C ABI Shared Library (Python ctypes / dış betikler)
+# ──────────────────────────────────────────────
+option(PHOTON_BUILD_PYTHON_C "Build photon_c C ABI shared library for Python bindings" ON)
+if(PHOTON_BUILD_PYTHON_C)
+    add_library(photon_c SHARED src/python/photon_c.cpp)
+    target_include_directories(photon_c PUBLIC "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(photon_c PRIVATE photon_scene photon_engine photon_core photon_build_flags)
+    photon_copy_oidn_dlls(photon_c)
+endif()
+
 # ponytail: ASan instruments photon_* only. vcpkg and FetchContent stay
 # uninstrumented. Upgrade: an ASan vcpkg triplet if those libs must be checked.
 if(PHOTON_ENABLE_ASAN)

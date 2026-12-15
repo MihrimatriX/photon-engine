@@ -70,6 +70,7 @@ add_executable(photon_tests
     test_displacement.cpp
     test_hair.cpp
     test_spectral.cpp
+    test_stage4_interop.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
 )
 

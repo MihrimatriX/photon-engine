@@ -24,6 +24,7 @@ target_sources(photon_core PRIVATE
     memory/arena_allocator.cpp
     platform/path.cpp
     platform/process.cpp
+    profiling/profiler.cpp
     io/zip.cpp
 )
 

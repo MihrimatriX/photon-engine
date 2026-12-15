@@ -18,6 +18,7 @@ add_library(photon_scene STATIC
     primitives.cpp
     realtime_scene.cpp
     ltc_lut.cpp
+    usd_exporter.cpp
 )
 
 target_link_libraries(photon_scene PUBLIC

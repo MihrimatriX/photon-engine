@@ -1,5 +1,6 @@
 // renderer.cpp — Piksel örnekleme, karo dağıtımı, iptal ve gürültü giderme akışı.
 #include "engine/renderer.h"
+#include "core/profiling/profiler.h"
 #include "engine/denoiser.h"
 #include "core/threading/parallel.h"
 #include "samplers/blue_noise_sampler.h"
@@ -431,6 +432,7 @@ bool Renderer::renderSamplePass(const Scene& scene, const Camera& camera, const 
 SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& camera, const RenderSettings& settings,
                                           Film& accum, int firstSample, int count, const std::atomic<bool>* cancel,
                                           AovFilms* aovs, RenderPassFilms* passes) {
+    PHOTON_PROFILE_SCOPE("Renderer::renderSamples");
     SampleBatchResult result;
     // Çağıranlar RenderSettings'i eşzamanlı değiştirebilir; boyutlar filmden alınır.
     const int w = accum.width();

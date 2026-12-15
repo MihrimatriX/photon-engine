@@ -286,3 +286,90 @@ TEST(RenderDeterminism, BothPatternsConvergeToTheSameImage) {
         }
     EXPECT_NEAR(sb / sa, 1.0, 0.01);
 }
+
+// F5.16: Çoklu sahne ve çoklu tohum (frameSeed) üzerinde BlueNoise vs Sobol düşük frekanslı
+// (5×5 kutu filtreli) MSE karşılaştırması: mavi gürültü algısal/gürültü-giderici düşük frekans
+// hatasını belirgin biçimde düşürür, piksel ortalaması yansız kalır.
+TEST(RenderDeterminism, BlueNoiseLowFreqMseAcrossScenesAndSeeds) {
+    auto makeBoxScene = []() {
+        auto s = std::make_shared<Scene>();
+        auto white = std::make_shared<Lambertian>(Color3f(0.72f));
+        auto red = std::make_shared<Lambertian>(Color3f(0.75f, 0.15f, 0.12f));
+        auto blue = std::make_shared<Lambertian>(Color3f(0.15f, 0.25f, 0.75f));
+        auto metal = std::make_shared<DisneyMaterial>(Color3f(0.85f, 0.78f, 0.65f), 0.85f, 0.28f, 0.5f);
+        s->retainMaterial(white);
+        s->retainMaterial(red);
+        s->retainMaterial(blue);
+        s->retainMaterial(metal);
+        auto quad = [&](Vec3f a, Vec3f b, Vec3f c, Vec3f d, const Material* m) {
+            Vec3f n = (b - a).cross(c - a).normalized();
+            s->addShape(std::make_shared<TriangleMesh>(
+                std::vector<Vec3f>{a, b, c, d}, std::vector<Vec3f>{n, n, n, n},
+                std::vector<Vec2f>{}, std::vector<uint32_t>{0, 1, 2, 0, 2, 3}, m));
+        };
+        quad(Vec3f(-2, 0, -2), Vec3f(-2, 0, 2), Vec3f(2, 0, 2), Vec3f(2, 0, -2), white.get());
+        quad(Vec3f(-2, 0, -2), Vec3f(2, 0, -2), Vec3f(2, 3, -2), Vec3f(-2, 3, -2), white.get());
+        quad(Vec3f(-2, 0, 2), Vec3f(-2, 0, -2), Vec3f(-2, 3, -2), Vec3f(-2, 3, 2), red.get());
+        quad(Vec3f(2, 0, -2), Vec3f(2, 0, 2), Vec3f(2, 3, 2), Vec3f(2, 3, -2), blue.get());
+        s->addShape(std::make_shared<Sphere>(Vec3f(-0.55f, 0.55f, -0.3f), 0.55f, metal.get()));
+        s->addShape(std::make_shared<Sphere>(Vec3f(0.65f, 0.45f, 0.25f), 0.45f, white.get()));
+        s->addLight(std::make_shared<AreaLight>(Vec3f(-0.7f, 2.85f, -0.7f), Vec3f(1.4f, 0.0f, 0.0f),
+                                                Vec3f(0.0f, 0.0f, 1.4f), Color3f(12.0f)));
+        s->buildAccelerator();
+        return s;
+    };
+
+    auto lowFreqMse = [](const Image& img, const Image& ref) {
+        const int w = img.width(), h = img.height(), r = 2;
+        double sum2 = 0.0;
+        int cnt = 0;
+        for (int y = r; y < h - r; ++y) {
+            for (int x = r; x < w - r; ++x) {
+                Color3f acc(0.0f);
+                for (int dy = -r; dy <= r; ++dy)
+                    for (int dx = -r; dx <= r; ++dx)
+                        acc += img.getPixel(x + dx, y + dy) - ref.getPixel(x + dx, y + dy);
+                acc = acc / static_cast<float>((2 * r + 1) * (2 * r + 1));
+                sum2 += static_cast<double>(acc.r * acc.r + acc.g * acc.g + acc.b * acc.b) / 3.0;
+                ++cnt;
+            }
+        }
+        return sum2 / std::max(1, cnt);
+    };
+
+    struct SceneCase {
+        const char* name;
+        std::shared_ptr<Scene> scene;
+        PerspectiveCamera cam;
+    };
+    const SceneCase cases[] = {
+        {"studio_sphere", makeRenderScene(),
+         PerspectiveCamera(Vec3f(0, 1.2f, 3.5f), Vec3f(0, 0.5f, 0), Vec3f(0, 1, 0), 45.0f, 1.0f)},
+        {"cornell_box", makeBoxScene(),
+         PerspectiveCamera(Vec3f(0, 1.4f, 4.4f), Vec3f(0, 1.0f, 0), Vec3f(0, 1, 0), 42.0f, 1.0f)},
+    };
+
+    Renderer renderer;
+    for (const auto& sc : cases) {
+        RenderSettings refRs;
+        refRs.width = refRs.height = 48;
+        refRs.samplesPerPixel = 128;
+        refRs.maxBounces = 4;
+        refRs.samplingPattern = SamplingPattern::Sobol;
+        const Image ref = renderer.render(*sc.scene, sc.cam, refRs);
+
+        double blueMse = 0.0, sobolMse = 0.0;
+        for (uint32_t seed = 0; seed < 4; ++seed) {
+            RenderSettings rs = refRs;
+            rs.samplesPerPixel = 2;
+            rs.frameSeed = seed;
+            rs.samplingPattern = SamplingPattern::BlueNoise;
+            blueMse += lowFreqMse(renderer.render(*sc.scene, sc.cam, rs), ref);
+            rs.samplingPattern = SamplingPattern::Sobol;
+            sobolMse += lowFreqMse(renderer.render(*sc.scene, sc.cam, rs), ref);
+        }
+        std::printf("  [F5.16 %s @2spp] low-freq MSE blue/sobol = %.3f (%.5f vs %.5f)\n",
+                    sc.name, blueMse / std::max(sobolMse, 1e-12), blueMse * 0.25, sobolMse * 0.25);
+        EXPECT_LT(blueMse, sobolMse * 0.85) << sc.name;
+    }
+}

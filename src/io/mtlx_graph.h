@@ -56,20 +56,33 @@ int componentsOf(const std::string& type);
 /// "0.5, 0.25, 1" gibi MaterialX değer dizgisini okur ("true"/"false" dahil).
 Value parseValue(const std::string& s);
 
-/// Grafikte kullanılan bir görüntü: doğrusal renk (+ isteğe bağlı alfa), adres kipleri, varsayılan.
-struct GraphImage {
-    std::shared_ptr<const Image> rgb;       ///< doğrusal
-    std::shared_ptr<std::vector<float>> alpha; ///< w·h, isteğe bağlı (yoksa 1)
-    int uMode = 2, vMode = 2;               ///< 0 constant, 1 clamp, 2 periodic, 3 mirror
-    Value fallback;                         ///< "default": görüntü yoksa ya da constant kipte dışarıda
-    std::string key;                        ///< önbellek anahtarı (dosya + renk uzayı)
-    int width() const { return rgb ? rgb->width() : 0; }
-    int height() const { return rgb ? rgb->height() : 0; }
-    Value sample(float s, float t) const;   ///< MaterialX UV'si (t yukarı)
+/// UDIM çoklu karo dilimi (1001 + uTile + 10 * vTile).
+struct UdimTile {
+    int uTile = 0;
+    int vTile = 0;
+    std::shared_ptr<const Image> rgb;
+    std::shared_ptr<std::vector<float>> alpha;
 };
+
+/// Grafikte kullanılan bir görüntü: doğrusal renk (+ isteğe bağlı alfa), UDIM karoları, adres kipleri.
+struct GraphImage {
+    std::shared_ptr<const Image> rgb;          ///< doğrusal (tekli görüntü)
+    std::shared_ptr<std::vector<float>> alpha; ///< w·h, isteğe bağlı (yoksa 1)
+    std::vector<UdimTile> udimTiles;           ///< doluysa (floor(s), floor(t)) karosundan örnekler
+    int uMode = 2, vMode = 2;                  ///< 0 constant, 1 clamp, 2 periodic, 3 mirror
+    Value fallback;                            ///< "default": görüntü yoksa ya da constant kipte dışarıda
+    std::string key;                           ///< önbellek anahtarı (dosya + renk uzayı)
+    int width() const { return rgb ? rgb->width() : (udimTiles.empty() || !udimTiles[0].rgb ? 0 : udimTiles[0].rgb->width()); }
+    int height() const { return rgb ? rgb->height() : (udimTiles.empty() || !udimTiles[0].rgb ? 0 : udimTiles[0].rgb->height()); }
+    Value sample(float s, float t) const;      ///< MaterialX UV'si (t yukarı; UDIM destekli)
+};
+
+/// "<UDIM>" içeren bir dosya yolundan diskte var olan 1001..1099 karolarını (udim, yol) olarak bulur.
+std::vector<std::pair<int, std::string>> resolveUdimTiles(const std::string& pattern);
 
 enum class Op : uint8_t {
     Constant, TexCoord, Image,
+    Position, Normal,
     Add, Subtract, Multiply, Divide, Modulo, Power, Min, Max, Atan2,
     Abs, Floor, Ceil, Round, Fract, Sign, Sqrt, Exp, Ln, Sin, Cos, Tan, Asin, Acos,
     Invert, Clamp, Mix, Remap, Smoothstep, IfGreater, IfGreaterEq, IfEqual,
@@ -78,7 +91,9 @@ enum class Op : uint8_t {
     Combine, Extract, Convert, Luminance, RgbToHsv, HsvToRgb,
     RampLR, RampTB, SplitLR, SplitTB,
     Noise2d, Fractal2d, CellNoise2d, WorleyNoise2d,
+    Noise3d, Fractal3d, CellNoise3d, WorleyNoise3d, Triplanar,
     Plus, Minus, Difference, Burn, Dodge, Screen, Inside, Outside, Premult, Unpremult,
+    Over, In, Out, Mask, Matte,
 };
 
 struct Node {
@@ -102,10 +117,14 @@ public:
 
     /// @p out'un bağlı olduğu düğümler, topolojik sırada.
     std::vector<int> schedule(int out) const;
-    /// Grafik UV'ye (texcoord ya da görüntü) bağlı mı?
+    /// Grafik UV'ye veya 3B konuma/normale bağlı mı?
     bool varying(int out) const;
+    /// Grafik 3B konum/normal/triplanar düğümü kullanıyor mu?
+    bool uses3D(int out) const;
     /// Tek bir UV noktasında değerlendirir (MaterialX UV'si, t yukarı).
     Value eval(int out, Vec2f st) const;
+    /// 3B yüzey noktasında değerlendirir (Position/Normal/Noise3d/Triplanar düğümleri için).
+    Value eval3D(int out, Vec3f pos, Vec3f normal, Vec2f st = Vec2f(0.0f)) const;
     /// @p out'un yapısal özeti (düğümler, sabitler, görüntü anahtarları): aynı özet aynı pişirme sonucu
     /// demektir, pişmiş doku önbelleğinin anahtarıdır.
     uint64_t hash(int out) const;
@@ -148,6 +167,12 @@ Value perlinNoise2dVec3(float x, float y);
 float cellNoise2d(float x, float y);
 Value cellNoise2dVec3(float x, float y);
 Value worleyNoise2d(float x, float y, float jitter, int style, int components);
+
+float perlinNoise3d(Vec3f p);
+Value perlinNoise3dVec3(Vec3f p);
+float cellNoise3d(Vec3f p);
+Value cellNoise3dVec3(Vec3f p);
+Value worleyNoise3d(Vec3f p, float jitter, int style, int components);
 
 /// Bir düğüm örneğinin girişlerini çözen arayüz (USD gölgelendiricisi ya da kütüphane alt grafiği).
 class InputResolver {

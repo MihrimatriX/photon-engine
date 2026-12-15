@@ -1,5 +1,6 @@
 // scene.cpp — Render sahnesine şekil/ışık ekleme, ışık bağlama/gruplama tabloları ve kesişim sorguları.
 #include "engine/scene.h"
+#include "core/profiling/profiler.h"
 #include "geometry/cylinder.h"
 #include "geometry/disk.h"
 #include "geometry/hair_curves.h"
@@ -236,6 +237,7 @@ void Scene::refreshLightsAndMaterials() {
 }
 
 void Scene::buildAccelerator() {
+    PHOTON_PROFILE_SCOPE("Scene::buildAccelerator");
     refreshLightsAndMaterials();
 
     m_built = true;

@@ -1,6 +1,7 @@
 // rhino_testkit.cpp — Rhino test dosyaları (openNURBS ONX_Model yazıcısı). Bkz. rhino_testkit.h.
 #include "rhino_testkit.h"
 
+#include <cstring>
 #include <mutex>
 
 #include "opennurbs_public.h"
@@ -214,6 +215,121 @@ bool writeMismatchedRenderMesh(const std::string& path) {
     half->ComputeVertexNormals();
     brep.m_F[0].SetMesh(ON::render_mesh, half);
     addGeometry(model, brep, attrs(layer, L"Kare"));
+    return write(model, path);
+}
+
+bool writeLightsClippingAndEmbedded(const std::string& path, const unsigned char* pngBytes, size_t pngSize) {
+    begin();
+    ONX_Model model;
+    model.m_settings.m_ModelUnitsAndTolerances.m_unit_system = ON_UnitSystem::Millimeters;
+    const int layer = model.AddDefaultLayer(L"Sahne", ON_Color::Black);
+
+    // Gömülü PNG dosyası (diskte olmayan sahte bir yol ile referans verilir; 3DM bitmap tablosu)
+    const wchar_t* fakePath = L"C:\\nonexistent_machine\\embedded_albedo.png";
+    if (pngBytes && pngSize > 0) {
+        ON_EmbeddedBitmap eb;
+        eb.Create(pngSize);
+        if (!eb.m_buffer) return false;
+        std::memcpy(const_cast<void*>(eb.m_buffer), pngBytes, pngSize);
+        eb.m_buffer_crc32 = ON_CRC32(0, pngSize, pngBytes);
+        ON_FileReference fr;
+        fr.SetFullPath(fakePath, false);
+        eb.SetFileReference(fr);
+        model.AddModelComponent(eb, true);
+    }
+
+    ON_Material texMat;
+    texMat.SetName(L"Gömülü Doku");
+    texMat.ToPhysicallyBased();
+    texMat.PhysicallyBased()->SetBaseColor(ON_4fColor(1.0f, 1.0f, 1.0f, 1.0f));
+    ON_Texture tex;
+    tex.m_type = ON_Texture::TYPE::diffuse_texture;
+    tex.m_bOn = true;
+    tex.m_image_file_reference.SetFullPath(fakePath, false);
+    texMat.AddTexture(tex);
+    const int matIdx = addMaterial(model, texMat);
+    if (matIdx < 0) return false;
+
+    // Mesh nesnesi (OCCT olmadan da okunur)
+    {
+        ON_Mesh quad(1, 4, false, true);
+        quad.SetVertex(0, ON_3dPoint(0, 0, 0));
+        quad.SetVertex(1, ON_3dPoint(1000, 0, 0));
+        quad.SetVertex(2, ON_3dPoint(1000, 1000, 0));
+        quad.SetVertex(3, ON_3dPoint(0, 1000, 0));
+        quad.SetTextureCoord(0, 0.0f, 0.0f);
+        quad.SetTextureCoord(1, 1.0f, 0.0f);
+        quad.SetTextureCoord(2, 1.0f, 1.0f);
+        quad.SetTextureCoord(3, 0.0f, 1.0f);
+        quad.SetQuad(0, 0, 1, 2, 3);
+        quad.ComputeVertexNormals();
+        ON_3dmObjectAttributes a = attrs(layer, L"Zemin");
+        a.SetMaterialSource(ON::material_from_object);
+        a.m_material_index = matIdx;
+        addGeometry(model, quad, a);
+    }
+
+    // Kesme düzlemi (z = 500 mm, normal +Z → motor uzayında y = 0.5 m, normal +Y)
+    {
+        ON_Plane pl(ON_3dPoint(0, 0, 500), ON_3dVector::ZAxis);
+        ON_ClippingPlaneSurface cp(pl);
+        cp.m_clipping_plane.m_plane = pl;
+        cp.m_clipping_plane.m_bEnabled = true;
+        addGeometry(model, cp, attrs(layer, L"Kesit"));
+    }
+
+    // 1. Nokta ışığı (0, 0, 2000 mm → (0, 2, 0) m)
+    {
+        ON_Light pt;
+        pt.SetStyle(ON::world_point_light);
+        pt.SetLocation(ON_3dPoint(0, 0, 2000));
+        pt.SetDiffuse(ON_Color(255, 255, 255));
+        pt.SetIntensity(12.0);
+        pt.SetRadius(100.0); // 0.1 m
+        addGeometry(model, pt, attrs(layer, L"NoktaIşık"));
+    }
+    // 2. Yönlü ışık (-Z yönü → -Y yönü)
+    {
+        ON_Light dir;
+        dir.SetStyle(ON::world_directional_light);
+        dir.SetLocation(ON_3dPoint(0, 0, 3000));
+        dir.SetDirection(ON_3dVector(0, 0, -1));
+        dir.SetIntensity(3.5);
+        addGeometry(model, dir, attrs(layer, L"Güneş"));
+    }
+    // 3. Spot ışık
+    {
+        ON_Light spot;
+        spot.SetStyle(ON::world_spot_light);
+        spot.SetLocation(ON_3dPoint(1000, 0, 2000));
+        spot.SetDirection(ON_3dVector(0, 0, -2000));
+        spot.SetSpotAngleDegrees(25.0);
+        spot.SetHotSpot(0.6);
+        spot.SetIntensity(20.0);
+        addGeometry(model, spot, attrs(layer, L"SpotIşık"));
+    }
+    // 4. Dikdörtgen alan ışığı (köşe (0,0,1500), kenarlar (1000,0,0) ve (0,500,0))
+    {
+        ON_Light rect;
+        rect.SetStyle(ON::world_rectangular_light);
+        rect.SetLocation(ON_3dPoint(0, 0, 1500));
+        rect.SetLength(ON_3dVector(1000, 0, 0));
+        rect.SetWidth(ON_3dVector(0, 500, 0));
+        rect.SetDirection(ON_3dVector(0, 0, -1000));
+        rect.SetIntensity(8.0);
+        addGeometry(model, rect, attrs(layer, L"PanelIşık"));
+    }
+    // 5. Çizgisel ışık (tüp)
+    {
+        ON_Light lin;
+        lin.SetStyle(ON::world_linear_light);
+        lin.SetLocation(ON_3dPoint(-500, 0, 1000));
+        lin.SetLength(ON_3dVector(1000, 0, 0));
+        lin.SetWidth(ON_3dVector(0, 50, 0));
+        lin.SetIntensity(6.0);
+        addGeometry(model, lin, attrs(layer, L"TüpIşık"));
+    }
+
     return write(model, path);
 }
 

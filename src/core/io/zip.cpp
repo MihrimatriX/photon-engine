@@ -338,4 +338,15 @@ bool ZipReader::extractAll(const fs::path& dir, std::string* error) const {
     return true;
 }
 
+bool zlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out) {
+    if (!src || srcLen == 0 || srcLen > static_cast<size_t>(INT_MAX)) return false;
+    int outLen = 0;
+    std::unique_ptr<char, decltype(&std::free)> inflated(
+        stbi_zlib_decode_malloc(reinterpret_cast<const char*>(src), static_cast<int>(srcLen), &outLen), &std::free);
+    if (!inflated || outLen < 0) return false;
+    out.assign(reinterpret_cast<const uint8_t*>(inflated.get()),
+               reinterpret_cast<const uint8_t*>(inflated.get()) + outLen);
+    return true;
+}
+
 } // namespace photon

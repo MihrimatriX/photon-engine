@@ -51,4 +51,30 @@ float tpdfDither(int x, int y, int channel) {
     return u0 - u1;
 }
 
+namespace {
+constexpr double kPqM1 = 2610.0 / 16384.0;
+constexpr double kPqM2 = (2523.0 / 4096.0) * 128.0;
+constexpr double kPqC1 = 3424.0 / 4096.0;
+constexpr double kPqC2 = (2413.0 / 4096.0) * 32.0;
+constexpr double kPqC3 = (2392.0 / 4096.0) * 32.0;
+} // namespace
+
+float pqDecode(float encoded) {
+    const double e = std::clamp(static_cast<double>(encoded), 0.0, 1.0);
+    if (e <= 0.0) return 0.0f;
+    const double ep = std::pow(e, 1.0 / kPqM2);
+    const double num = std::max(ep - kPqC1, 0.0);
+    const double den = std::max(kPqC2 - kPqC3 * ep, 1e-12);
+    return static_cast<float>(10000.0 * std::pow(num / den, 1.0 / kPqM1));
+}
+
+float pqEncode(float linearNits) {
+    const double y = std::clamp(static_cast<double>(linearNits) / 10000.0, 0.0, 1.0);
+    if (y <= 0.0) return 0.0f;
+    const double ym = std::pow(y, kPqM1);
+    const double num = kPqC1 + kPqC2 * ym;
+    const double den = 1.0 + kPqC3 * ym;
+    return static_cast<float>(std::pow(num / den, kPqM2));
+}
+
 } // namespace photon

@@ -31,6 +31,7 @@
 #include "core/image/image_io.h"
 #include "core/color/transfer.h"
 #include "core/platform/path.h"
+#include "core/profiling/profiler.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -142,6 +143,7 @@ std::vector<float> displayValues(const Image& img, const Image* alpha, ToneMapOp
 // Dither piksel konumunun saf fonksiyonu olduğu için aynı render aynı dosyayı üretir.
 bool saveImagePNG(const Image& img, const std::string& path, ToneMapOperator tmo, float exposureEV,
                   bool dither) {
+    PHOTON_PROFILE_SCOPE("ImageIO::savePNG");
     const int w = img.width();
     const int h = img.height();
     if (w <= 0 || h <= 0) return false;
@@ -213,6 +215,7 @@ bool saveRGBA8PNG(const uint8_t* rgba, int w, int h, const std::string& path, bo
 }
 
 bool saveImageEXR(const Image& img, const std::string& path, ExrCompression compression) {
+    PHOTON_PROFILE_SCOPE("ImageIO::saveEXR");
     const int w = img.width();
     const int h = img.height();
     if (w <= 0 || h <= 0) return false;
@@ -283,6 +286,7 @@ bool saveImageEXR(const Image& img, const std::string& path, ExrCompression comp
 bool saveMultiLayerEXR(const std::string& path, const Image& beauty, const Image* alpha,
                        const std::vector<ExrLayer>& layers,
                        const std::vector<std::pair<std::string, std::string>>& stringAttributes) {
+    PHOTON_PROFILE_SCOPE("ImageIO::saveMultiLayerEXR");
     const int w = beauty.width(), h = beauty.height();
     if (w <= 0 || h <= 0) return false;
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
@@ -657,6 +661,188 @@ std::optional<Image> loadOpacityImage(const std::string& path) {
     if (!loadRGBA8(path, px, w, h)) return std::nullopt;
     if (auto alpha = alphaImageFromRGBA8(px.data(), w, h)) return alpha;
     return loadImageLDR(path, TextureEncoding::Linear);
+}
+
+namespace {
+
+uint32_t pngCrc32(const uint8_t* data, size_t len) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        c ^= data[i];
+        for (int k = 0; k < 8; ++k) c = (c & 1u) ? (0xEDB88320u ^ (c >> 1u)) : (c >> 1u);
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+
+void writeBe32(std::vector<uint8_t>& dst, uint32_t v) {
+    dst.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+    dst.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+    dst.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    dst.push_back(static_cast<uint8_t>(v & 0xFFu));
+}
+
+uint32_t readBe32(const uint8_t* p) {
+    return (static_cast<uint32_t>(p[0]) << 24u) | (static_cast<uint32_t>(p[1]) << 16u) |
+           (static_cast<uint32_t>(p[2]) << 8u) | static_cast<uint32_t>(p[3]);
+}
+
+bool injectPngChunkAfterIhdr(const std::vector<uint8_t>& png, const char tag[4],
+                             const uint8_t* payload, size_t payloadLen,
+                             std::vector<uint8_t>& out) {
+    // PNG imzası (8 bayt) + IHDR kutucuğu (4 len + 4 type + 13 data + 4 crc = 25 bayt) = 33 bayt
+    if (png.size() < 33 || std::memcmp(png.data() + 12, "IHDR", 4) != 0) return false;
+    const uint32_t ihdrLen = readBe32(png.data() + 8);
+    const size_t insertPos = 8u + 4u + 4u + static_cast<size_t>(ihdrLen) + 4u;
+    if (insertPos > png.size()) return false;
+
+    std::vector<uint8_t> chunk;
+    chunk.reserve(12 + payloadLen);
+    writeBe32(chunk, static_cast<uint32_t>(payloadLen));
+    chunk.insert(chunk.end(), tag, tag + 4);
+    chunk.insert(chunk.end(), payload, payload + payloadLen);
+    const uint32_t crc = pngCrc32(chunk.data() + 4, 4 + payloadLen);
+    writeBe32(chunk, crc);
+
+    out.clear();
+    out.reserve(png.size() + chunk.size());
+    out.insert(out.end(), png.begin(), png.begin() + static_cast<ptrdiff_t>(insertPos));
+    out.insert(out.end(), chunk.begin(), chunk.end());
+    out.insert(out.end(), png.begin() + static_cast<ptrdiff_t>(insertPos), png.end());
+    return true;
+}
+
+} // namespace
+
+bool saveImagePNGColorSpace(const Image& img, const std::string& path,
+                            ToneMapOperator tmo, float exposureEV,
+                            OutputColorSpace outSpace, bool dither, float peakNits) {
+    PHOTON_PROFILE_SCOPE("ImageIO::savePNGColorSpace");
+    const int w = img.width(), h = img.height();
+    if (w <= 0 || h <= 0) return false;
+
+    PngCicp cicp{};
+    std::vector<uint8_t> ldrData(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+    const float expScale = std::exp2(exposureEV);
+
+    if (outSpace == OutputColorSpace::Rec2100PQ) {
+        cicp = {9, 16, 0, 1}; // BT.2020 primaries, SMPTE ST.2084 PQ, Identity, Full Range
+        const float nitsScale = std::max(1.0f, peakNits);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                Color3f c = img.getPixel(x, y) * expScale;
+                c = Color3f(std::isfinite(c.r) ? std::max(0.0f, c.r) : 0.0f,
+                            std::isfinite(c.g) ? std::max(0.0f, c.g) : 0.0f,
+                            std::isfinite(c.b) ? std::max(0.0f, c.b) : 0.0f);
+                const Color3f r2020 = rec709ToRec2020(c);
+                const float enc[3] = {
+                    pqEncode(r2020.r * nitsScale),
+                    pqEncode(r2020.g * nitsScale),
+                    pqEncode(r2020.b * nitsScale),
+                };
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+                for (int ch = 0; ch < 3; ++ch) {
+                    ldrData[idx + static_cast<size_t>(ch)] =
+                        quantizeUnorm8(enc[ch], dither ? tpdfDither(x, y, ch) : 0.0f);
+                }
+            }
+        }
+    } else if (outSpace == OutputColorSpace::DisplayP3) {
+        cicp = {12, 13, 0, 1}; // Display P3 primaries, sRGB transfer, Identity, Full Range
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const Color3f lin709 = toneMapLinear(img.getPixel(x, y), tmo, exposureEV);
+                const Color3f linP3 = rec709ToDisplayP3(lin709);
+                const float enc[3] = {srgbEncode(linP3.r), srgbEncode(linP3.g), srgbEncode(linP3.b)};
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+                for (int ch = 0; ch < 3; ++ch) {
+                    ldrData[idx + static_cast<size_t>(ch)] =
+                        quantizeUnorm8(enc[ch], dither ? tpdfDither(x, y, ch) : 0.0f);
+                }
+            }
+        }
+    } else {
+        cicp = {1, 13, 0, 1}; // sRGB / Rec.709
+        const std::vector<float> display = displayValues(img, nullptr, tmo, exposureEV);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+                for (int ch = 0; ch < 3; ++ch) {
+                    ldrData[idx + static_cast<size_t>(ch)] =
+                        quantizeUnorm8(display[idx + static_cast<size_t>(ch)], dither ? tpdfDither(x, y, ch) : 0.0f);
+                }
+            }
+        }
+    }
+
+    std::vector<uint8_t> rawPng;
+    auto writeCb = [](void* ctx, void* data, int size) {
+        auto* dst = static_cast<std::vector<uint8_t>*>(ctx);
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        dst->insert(dst->end(), bytes, bytes + size);
+    };
+    if (!stbi_write_png_to_func(writeCb, &rawPng, w, h, 3, ldrData.data(), w * 3)) return false;
+
+    const uint8_t payload[4] = {cicp.colorPrimaries, cicp.transferFunction, cicp.matrixCoeffs, cicp.fullRange};
+    std::vector<uint8_t> finalPng;
+    if (!injectPngChunkAfterIhdr(rawPng, "cICP", payload, 4, finalPng)) return false;
+
+    std::ofstream out(pathFromUtf8(path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(finalPng.data()), static_cast<std::streamsize>(finalPng.size()));
+    return static_cast<bool>(out);
+}
+
+std::optional<PngCicp> readPngCicp(const std::string& path) {
+    const std::vector<unsigned char> bytes = readWholeFile(path);
+    if (bytes.size() < 20) return std::nullopt;
+    static constexpr uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (std::memcmp(bytes.data(), kSig, 8) != 0) return std::nullopt;
+    size_t pos = 8;
+    while (pos + 12 <= bytes.size()) {
+        const uint32_t len = readBe32(bytes.data() + pos);
+        const char* tag = reinterpret_cast<const char*>(bytes.data() + pos + 4);
+        if (pos + 12 + len > bytes.size()) break;
+        if (std::memcmp(tag, "cICP", 4) == 0 && len == 4) {
+            const uint32_t expectedCrc = readBe32(bytes.data() + pos + 8 + len);
+            const uint32_t actualCrc = pngCrc32(bytes.data() + pos + 4, 4 + len);
+            if (expectedCrc != actualCrc) return std::nullopt;
+            const uint8_t* p = bytes.data() + pos + 8;
+            return PngCicp{p[0], p[1], p[2], p[3]};
+        }
+        pos += 12 + len;
+    }
+    return std::nullopt;
+}
+
+bool saveImageEXRColorSpace(const Image& img, const std::string& path,
+                            OutputColorSpace outSpace, ExrCompression compression) {
+    PHOTON_PROFILE_SCOPE("ImageIO::saveEXRColorSpace");
+    const int w = img.width(), h = img.height();
+    if (w <= 0 || h <= 0) return false;
+
+    Image converted(w, h);
+    const char* csName = "Linear Rec.709 (sRGB)";
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const Color3f c = img.getPixel(x, y);
+            if (outSpace == OutputColorSpace::LinearACEScg) {
+                converted.setPixel(x, y, rec709ToAcescg(c));
+                csName = "ACEScg";
+            } else if (outSpace == OutputColorSpace::LinearRec2020 || outSpace == OutputColorSpace::Rec2100PQ) {
+                converted.setPixel(x, y, rec709ToRec2020(c));
+                csName = "Linear Rec.2020";
+            } else if (outSpace == OutputColorSpace::DisplayP3) {
+                converted.setPixel(x, y, rec709ToDisplayP3(c));
+                csName = "Linear Display P3";
+            } else {
+                converted.setPixel(x, y, c);
+            }
+        }
+    }
+    (void)compression;
+    const std::vector<std::pair<std::string, std::string>> attrs = {
+        {"colorSpace", csName},
+    };
+    return saveMultiLayerEXR(path, converted, nullptr, {}, attrs);
 }
 
 } // namespace photon

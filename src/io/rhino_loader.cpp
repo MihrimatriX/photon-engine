@@ -67,7 +67,7 @@ void linkClassIds() {
     (void)ON_Group::Cast(p), (void)ON_HatchPattern::Cast(p), (void)ON_HistoryRecord::Cast(p);
     (void)ON_Layer::Cast(p), (void)ON_Linetype::Cast(p), (void)ON_Material::Cast(p), (void)ON_Texture::Cast(p);
     (void)ON_TextureMapping::Cast(p), (void)ON_UserData::Cast(p), (void)ON_UnknownUserData::Cast(p);
-    (void)ON_UserStringList::Cast(p), (void)ON_SubD::Cast(p);
+    (void)ON_UserStringList::Cast(p), (void)ON_SubD::Cast(p), (void)ON_EmbeddedFile::Cast(p);
 }
 
 std::string utf8(const ON_wString& s) {
@@ -480,11 +480,12 @@ struct Ctx {
     std::unordered_map<ON_UUID, Object, UuidHash> objects;
     std::unordered_map<ON_UUID, Geom, UuidHash> geoms;
     std::unordered_map<std::string, std::shared_ptr<Material>> materials;
+    std::unordered_map<std::string, std::string> embeddedTextures; ///< küçük harfli yol/ad → önbellek yolu
     std::set<std::string> missingTextures;
     size_t renderMeshFaces = 0;   ///< Open CASCADE yerine dosyadaki meshi kullanılan yüz
     size_t missingFaces = 0;      ///< hiç üçgeni olmayan yüz
     size_t meshlessObjects = 0;   ///< Open CASCADE'siz derlemede meshi olmayan NURBS nesnesi
-    size_t lights = 0;
+    size_t unsupportedLights = 0; ///< desteklenmeyen/ortam Rhino ışığı
     int unnamed = 0;
 #ifdef PHOTON_HAS_OCCT
     BrepMesher mesher;
@@ -493,6 +494,157 @@ struct Ctx {
     Ctx(ONX_Model& m, std::filesystem::path d, CadQuality q) : model(m), dir(std::move(d)), quality(q) {}
 
     std::string nextName(const char* prefix) { return std::string(prefix) + " " + std::to_string(++unnamed); }
+
+    static std::string normalizeKey(std::string s) {
+        for (char& c : s) {
+            if (c == '\\') c = '/';
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return s;
+    }
+
+    static std::string baseNameOf(const std::string& pathStr) {
+        const size_t slash = pathStr.find_last_of("/\\");
+        return slash == std::string::npos ? pathStr : pathStr.substr(slash + 1);
+    }
+
+    /// .3dm içine gömülü doku/bitmap bileşenlerini önbelleğe çıkarır (F4.20).
+    void indexEmbeddedTextures() {
+        auto registerEntry = [&](const std::string& rawName, const std::string& cached) {
+            if (cached.empty() || rawName.empty()) return;
+            const std::string fullKey = normalizeKey(rawName);
+            const std::string baseKey = normalizeKey(baseNameOf(rawName));
+            if (!fullKey.empty()) embeddedTextures.emplace(fullKey, cached);
+            if (!baseKey.empty()) embeddedTextures.emplace(baseKey, cached);
+        };
+
+        // Modern Rhino 6/7/8 gömülü dosyaları (ON_EmbeddedFile)
+        ONX_ModelComponentIterator efit(model, ON_ModelComponent::Type::EmbeddedFile);
+        for (const ON_ModelComponent* mc = efit.FirstComponent(); mc; mc = efit.NextComponent()) {
+            const ON_EmbeddedFile* ef = ON_EmbeddedFile::Cast(mc);
+            if (!ef || ef->Error() || ef->Length() == 0) continue;
+            ON_Buffer buf;
+            if (!ef->SaveToBuffer(buf) || buf.Size() == 0) continue;
+            std::vector<unsigned char> bytes(static_cast<size_t>(buf.Size()));
+            buf.SeekFromStart(0);
+            if (buf.Read(buf.Size(), bytes.data()) != buf.Size()) continue;
+            const std::string cached = cacheEmbeddedTexture(bytes.data(), bytes.size());
+            registerEntry(utf8(ef->Filename()), cached);
+            registerEntry(utf8(ef->Name()), cached);
+        }
+
+        // Eski Rhino gömülü bitmap bileşenleri (ON_EmbeddedBitmap)
+        ONX_ModelComponentIterator imit(model, ON_ModelComponent::Type::Image);
+        for (const ON_ModelComponent* mc = imit.FirstComponent(); mc; mc = imit.NextComponent()) {
+            const ON_EmbeddedBitmap* eb = ON_EmbeddedBitmap::Cast(mc);
+            if (!eb || !eb->m_buffer || eb->m_sizeof_buffer == 0) continue;
+            const std::string cached = cacheEmbeddedTexture(eb->m_buffer, eb->m_sizeof_buffer);
+            registerEntry(utf8(eb->FileReference().FullPath()), cached);
+            registerEntry(utf8(eb->FileReference().RelativePath()), cached);
+            registerEntry(utf8(eb->Name()), cached);
+        }
+    }
+
+    /// Rhino ON_Light → motor dünya uzayında ImportedLight (F4.20).
+    void addLight(const ON_Light& l, const ON_3dmObjectAttributes* a, const Transform& rootXform, double metersPerUnit) {
+        if (!l.IsEnabled()) return;
+        ImportedLight il;
+        il.name = a ? utf8(a->Name()) : std::string();
+        if (il.name.empty()) il.name = utf8(l.m_light_name);
+        if (il.name.empty()) il.name = nextName("Işık");
+
+        Color3f col = linear(l.Diffuse());
+        if (col.isBlack()) col = Color3f(1.0f);
+        il.color = col;
+
+        const double powerW = l.PowerWatts();
+        const double rawI = std::max(0.0, l.Intensity());
+        const float baseIntensity = static_cast<float>(powerW > 0.0 ? powerW : rawI);
+
+        auto toWorldPt = [&](const ON_3dPoint& p) {
+            return rootXform.transformPoint(Vec3f(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)));
+        };
+        auto toWorldDir = [&](const ON_3dVector& v, const Vec3f& fallback) {
+            const Vec3f w = rootXform.transformVector(Vec3f(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)));
+            const float lenSq = w.lengthSquared();
+            return lenSq > 1e-12f ? (w / std::sqrt(lenSq)) : fallback;
+        };
+
+        const ON_3dPoint loc = l.Location();
+        const ON_3dVector dir = l.Direction();
+        const float aimDist = static_cast<float>(std::max(0.05, dir.Length() * metersPerUnit));
+
+        if (l.IsPointLight()) {
+            il.type = ImportedLight::Type::Point;
+            il.position = toWorldPt(loc);
+            il.radius = static_cast<float>(std::max(0.0, l.Radius()) * metersPerUnit);
+            il.intensity = baseIntensity;
+        } else if (l.IsDirectionalLight()) {
+            il.type = ImportedLight::Type::Directional;
+            il.position = toWorldPt(loc);
+            il.direction = toWorldDir(dir, Vec3f(0.0f, -1.0f, 0.0f));
+            il.intensity = baseIntensity;
+        } else if (l.IsSpotLight()) {
+            il.type = ImportedLight::Type::Spot;
+            il.position = toWorldPt(loc);
+            il.direction = toWorldDir(dir, Vec3f(0.0f, -1.0f, 0.0f));
+            il.aimDistance = aimDist;
+            il.coneAngleDeg = std::clamp(2.0f * static_cast<float>(l.SpotAngleDegrees()), 1.0f, 179.0f);
+            il.coneBlend = std::clamp(1.0f - static_cast<float>(l.HotSpot()), 0.0f, 1.0f);
+            il.intensity = baseIntensity;
+        } else if (l.IsRectangularLight()) {
+            il.type = ImportedLight::Type::Area;
+            il.areaShape = ImportedLight::AreaShape::Rectangle;
+            il.twoSided = false;
+            const ON_3dVector lenVec = l.Length();
+            const ON_3dVector widVec = l.Width();
+            const ON_3dPoint center = loc + (lenVec + widVec) * 0.5;
+            il.position = toWorldPt(center);
+            ON_3dVector emitDir = dir;
+            if (emitDir.LengthSquared() < 1e-12) emitDir = ON_CrossProduct(lenVec, widVec);
+            il.direction = toWorldDir(emitDir, Vec3f(0.0f, -1.0f, 0.0f));
+            il.aimDistance = aimDist;
+            il.width = static_cast<float>(std::max(1e-4, lenVec.Length() * metersPerUnit));
+            il.height = static_cast<float>(std::max(1e-4, widVec.Length() * metersPerUnit));
+            il.intensity = baseIntensity;
+        } else if (l.IsLinearLight()) {
+            il.type = ImportedLight::Type::Area;
+            il.areaShape = ImportedLight::AreaShape::Tube;
+            il.twoSided = true;
+            const ON_3dVector lenVec = l.Length();
+            const ON_3dPoint center = loc + lenVec * 0.5;
+            il.position = toWorldPt(center);
+            il.direction = toWorldDir(lenVec, Vec3f(1.0f, 0.0f, 0.0f));
+            il.width = static_cast<float>(std::max(1e-4, lenVec.Length() * metersPerUnit));
+            const double wLen = l.Width().Length() * metersPerUnit;
+            il.height = static_cast<float>(wLen > 1e-4 ? wLen : 0.02);
+            il.intensity = baseIntensity;
+        } else {
+            ++unsupportedLights;
+            return;
+        }
+        out.lights.push_back(std::move(il));
+    }
+
+    /// Rhino ON_ClippingPlaneSurface → motor dünya uzayında ImportedClippingPlane (F4.20).
+    void addClippingPlane(const ON_ClippingPlaneSurface& cp, const ON_3dmObjectAttributes* a, const Transform& rootXform) {
+        const ON_Plane& pl = cp.m_clipping_plane.m_plane.IsValid() ? cp.m_clipping_plane.m_plane : cp.m_plane;
+        if (!pl.IsValid()) return;
+        const Vec3f origin = rootXform.transformPoint(
+            Vec3f(static_cast<float>(pl.origin.x), static_cast<float>(pl.origin.y), static_cast<float>(pl.origin.z)));
+        const Vec3f nRaw = rootXform.transformVector(
+            Vec3f(static_cast<float>(pl.zaxis.x), static_cast<float>(pl.zaxis.y), static_cast<float>(pl.zaxis.z)));
+        const float nLenSq = nRaw.lengthSquared();
+        if (nLenSq < 1e-12f) return;
+        const Vec3f n = nRaw / std::sqrt(nLenSq);
+        ImportedClippingPlane icp;
+        icp.name = a ? utf8(a->Name()) : std::string();
+        if (icp.name.empty()) icp.name = nextName("Kesme Düzlemi");
+        icp.normal = n;
+        icp.d = -n.dot(origin);
+        icp.enabled = cp.m_clipping_plane.m_bEnabled;
+        out.clippingPlanes.push_back(std::move(icp));
+    }
 
     // ── Malzemeler ──
 
@@ -528,12 +680,16 @@ struct Ctx {
         if (!full.empty()) candidates.push_back(pathFromUtf8(full));
         if (!rel.empty()) candidates.push_back(dir / pathFromUtf8(rel));
         // Windows yolu başka makinede: dosya adını .3dm'nin yanında ara.
-        std::string name = full.empty() ? rel : full;
-        const size_t slash = name.find_last_of("/\\");
-        if (slash != std::string::npos) name = name.substr(slash + 1);
+        std::string name = baseNameOf(full.empty() ? rel : full);
         if (!name.empty()) candidates.push_back(dir / pathFromUtf8(name));
         for (const fs::path& p : candidates)
             if (fs::is_regular_file(p, ec)) return pathToUtf8(p);
+        // Diskte bulunamadıysa .3dm içine gömülü dokulardan/bitmaplerden çöz.
+        for (const std::string& raw : {full, rel, name}) {
+            if (raw.empty()) continue;
+            auto it = embeddedTextures.find(normalizeKey(raw));
+            if (it != embeddedTextures.end()) return it->second;
+        }
         if (!name.empty()) missingTextures.insert(name);
         return {};
     }
@@ -596,7 +752,9 @@ struct Ctx {
             if (!t.m_bOn) continue;
             const ON_Texture::TYPE type = t.m_type;
             if (type != ON_Texture::TYPE::diffuse_texture && type != ON_Texture::TYPE::opacity_texture &&
-                type != ON_Texture::TYPE::pbr_roughness_texture && type != ON_Texture::TYPE::pbr_metallic_texture)
+                type != ON_Texture::TYPE::bump_texture && type != ON_Texture::TYPE::pbr_roughness_texture &&
+                type != ON_Texture::TYPE::pbr_metallic_texture && type != ON_Texture::TYPE::pbr_emission_texture &&
+                type != ON_Texture::TYPE::pbr_displacement_texture)
                 continue;
             const std::string file = texturePath(t.m_image_file_reference);
             if (file.empty()) continue;
@@ -608,8 +766,11 @@ struct Ctx {
                 break;
             }
             case ON_Texture::TYPE::opacity_texture: d->setOpacityMap(file); break;
+            case ON_Texture::TYPE::bump_texture: d->setNormalMap(file); break;
             case ON_Texture::TYPE::pbr_roughness_texture: d->setRoughnessMap(file); break;
             case ON_Texture::TYPE::pbr_metallic_texture: d->setMetalnessMap(file); break;
+            case ON_Texture::TYPE::pbr_emission_texture: d->setEmissionMap(file); break;
+            case ON_Texture::TYPE::pbr_displacement_texture: d->setDisplacementMap(file); break;
             default: break;
             }
         }
@@ -882,8 +1043,13 @@ ImportedModel RhinoLoader::load(const std::string& path, std::string* error, Cad
         if (ut.m_unit_system.UnitSystem() == ON::LengthUnitSystem::None || !(metersPerUnit > 0.0) || !std::isfinite(metersPerUnit))
             metersPerUnit = unitMetersIfNone > 0.0 ? unitMetersIfNone : 1.0;
 
+        // Rhino: Z yukarı, dosyanın birimi → motor: Y yukarı, metre.
+        const Transform rootXform = Transform::rotateX(-0.5f * PI) * Transform::scale(Vec3f(static_cast<float>(metersPerUnit)));
+        ctx.indexEmbeddedTextures();
+
         // Nesneler; blok tanımlarının nesneleri yalnız örnekleriyle gelir.
         std::vector<ON_UUID> topLevel;
+        std::unordered_map<ON_UUID, bool, UuidHash> seenLightIds;
         ON_BoundingBox box;
         ONX_ModelComponentIterator it(model, ON_ModelComponent::Type::ModelGeometry);
         for (const ON_ModelComponent* mc = it.FirstComponent(); mc; mc = it.NextComponent()) {
@@ -894,12 +1060,34 @@ ImportedModel RhinoLoader::load(const std::string& path, std::string* error, Cad
             const ON_UUID id = o.attributes ? o.attributes->m_uuid : mc->Id();
             ctx.objects[id] = o;
             if (o.attributes && o.attributes->IsInstanceDefinitionObject()) continue;
-            if (ON_Light::Cast(o.geometry)) ++ctx.lights;
+            if (const ON_ClippingPlaneSurface* cp = ON_ClippingPlaneSurface::Cast(o.geometry)) {
+                ctx.addClippingPlane(*cp, o.attributes, rootXform);
+                continue;
+            }
+            if (const ON_Light* light = ON_Light::Cast(o.geometry)) {
+                if (seenLightIds.emplace(id, true).second)
+                    ctx.addLight(*light, o.attributes, rootXform, metersPerUnit);
+                continue;
+            }
             const bool surfaceLike = ON_Brep::Cast(o.geometry) || ON_Extrusion::Cast(o.geometry) || ON_Surface::Cast(o.geometry) ||
                                      ON_Mesh::Cast(o.geometry) || ON_SubD::Cast(o.geometry) || ON_InstanceRef::Cast(o.geometry);
             if (!surfaceLike) continue;
             topLevel.push_back(id);
             box.Union(o.geometry->BoundingBox());
+        }
+
+        // Rhino ışık tablosu (ON_ModelComponent::Type::RenderLight)
+        ONX_ModelComponentIterator rlit(model, ON_ModelComponent::Type::RenderLight);
+        for (const ON_ModelComponent* mc = rlit.FirstComponent(); mc; mc = rlit.NextComponent()) {
+            const ON_ModelGeometryComponent* mg = ON_ModelGeometryComponent::Cast(mc);
+            if (!mg) continue;
+            const ON_Light* light = ON_Light::Cast(mg->Geometry(nullptr));
+            if (!light) continue;
+            const ON_3dmObjectAttributes* a = mg->Attributes(nullptr);
+            if (a && a->IsInstanceDefinitionObject()) continue;
+            const ON_UUID id = a ? a->m_uuid : mc->Id();
+            if (seenLightIds.emplace(id, true).second)
+                ctx.addLight(*light, a, rootXform, metersPerUnit);
         }
 
         // Kullanılan geometri (blok içleri dahil) hazırlanır, B-rep'ler tek seferde üçgenlenir.
@@ -973,11 +1161,10 @@ ImportedModel RhinoLoader::load(const std::string& path, std::string* error, Cad
             out.root.children = std::move(only.children);
         }
 
-        // Rhino: Z yukarı, dosyanın birimi → motor: Y yukarı, metre.
         out.root.name = pathToUtf8(pathFromUtf8(path).stem());
-        out.root.local = Transform::rotateX(-0.5f * PI) * Transform::scale(Vec3f(static_cast<float>(metersPerUnit)));
+        out.root.local = rootXform;
 
-        if (out.meshes.empty()) {
+        if (out.meshes.empty() && out.lights.empty()) {
             ImportedModel empty;
             if (error)
                 *error = ctx.meshlessObjects > 0
@@ -993,7 +1180,8 @@ ImportedModel RhinoLoader::load(const std::string& path, std::string* error, Cad
         if (ctx.meshlessObjects > 0)
             out.warnings.push_back(std::to_string(ctx.meshlessObjects) +
                                    " NURBS nesnesinin kayıtlı meshi yok (Open CASCADE'siz derleme): atlandı");
-        if (ctx.lights > 0) out.warnings.push_back(std::to_string(ctx.lights) + " Rhino ışığı alınmadı (yalnız geometri ve malzemeler)");
+        if (ctx.unsupportedLights > 0)
+            out.warnings.push_back(std::to_string(ctx.unsupportedLights) + " desteklenmeyen Rhino ışığı atlandı");
         if (!ctx.missingTextures.empty()) {
             std::string list;
             for (const std::string& n : ctx.missingTextures) list += (list.empty() ? "" : ", ") + n;
