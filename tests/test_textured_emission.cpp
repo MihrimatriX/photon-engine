@@ -93,10 +93,12 @@ TEST(TexturedEmission, TriangleLightSamplesTextureAtThePoint) {
     int bright = 0, dark = 0;
     for (int i = 0; i < 2000; ++i) {
         const LightSample ls = light.sampleLi(ref, sampler.get2D());
-        if (!(ls.pdf > 0.0f)) continue;
+        // Siyah bölgeye düşen örnek katkısızdır: Li = 0 ve pdf = 0 döner (yön ve uzaklık yine doludur).
+        if (!(ls.distance > 0.0f)) continue;
         const Vec3f p = ref.point + ls.wi * ls.distance;
         // Doku kenarlarında çift doğrusal süzme (ve u = 0'da sarma) geçiş verir; kenarlar ölçülmez.
         if (p.x > 0.03f && p.x < 0.47f) {
+            EXPECT_GT(ls.pdf, 0.0f);
             EXPECT_NEAR(ls.Li.g, 8.0f, 1e-3f);
             ++bright;
         } else if (p.x > 0.53f && p.x < 0.97f) {
