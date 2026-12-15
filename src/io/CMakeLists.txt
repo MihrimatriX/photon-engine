@@ -5,9 +5,11 @@
 add_library(photon_io STATIC
     obj_loader.cpp
     gltf_loader.cpp
+    ktx2_loader.cpp
     imported_model.cpp
     fbx_loader.cpp
     mtlx_graph.cpp
+    mtlx_exporter.cpp
 )
 
 target_link_libraries(photon_io PUBLIC

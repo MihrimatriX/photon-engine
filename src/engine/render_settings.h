@@ -61,17 +61,29 @@ struct RenderSettings {
     /// örnek; sınırsız ilerlemeli render için güvenli). RenderSession, örnek sayısı baştan belli
     /// olan son render'da bunu hedef örnek sayısına çeker; bütçeyi aşan örnekler Owen-Sobol'dur.
     int blueNoiseBudget = 0;
-    /// Örnekleme tohumu: aynı tohum aynı görüntüyü verir (bit bit). Animasyon, turntable ve
-    /// patlatma karelerinde kare numarasıdır: desen kareler arasında sabit kalırsa gürültü
-    /// görüntünün üstünde duran bir "kirli cam" gibi görünür ve zamansal gürültü giderme onu
-    /// ayrıntı sanar (F5.16). Tek karede 0 kalır ki sonuç yinelenebilir olsun.
+    /// Örnekleme tohumu (kullanıcı ayarı, --seed): aynı tohum aynı görüntüyü verir (bit bit).
+    /// Animasyon, turntable ve patlatma karelerinde buna ek olarak @ref frameSeed kare numarasını
+    /// taşır: desen kareler arasında sabit kalırsa gürültü görüntünün üstünde duran bir "kirli cam"
+    /// gibi görünür ve zamansal gürültü giderme onu ayrıntı sanar (F5.16).
     uint32_t seed = 0;
 
     // ── Prodüksiyon özellikleri (v0.4 / v0.5) ──
     bool motionBlur = false;           ///< Kamera ve nesne hareket bulanıklığı (t ∈ [0, 1])
     float shutterAngle = 180.0f;       ///< Enstantane açısı (derece, 180° = kare süresinin yarısı)
     bool pathGuiding = false;          ///< SD-Tree yol kılavuzluğu (Müller 2017)
+    bool enableMnee = false;           ///< Kırılma kostikleri için Manifold Next Event Estimation (Hanika 2015)
+    bool spectralMode = false;         ///< 4 kanallı hero dalga boylu tam spektral taşıma
+    uint32_t frameSeed = 0;            ///< Kare başına örnekleme tohumu (animasyonda sabit gürültü desenini kırar, F5.16)
     GpuMode gpuMode = GpuMode::Auto;   ///< GPU shader yürütme stratejisi
+
+    /// CPU örnekleyici tohumu: sabit taban + kullanıcı tohumu (seed) + kare tohumu (frameSeed),
+    /// altın oranla dağıtılır. İkisi de 0 iken eski görüntü bit bit korunur.
+    uint64_t samplerSeed() const {
+        return (12345ull + 0x9E3779B97F4A7C15ull * static_cast<uint64_t>(seed)) ^
+               (static_cast<uint64_t>(frameSeed) * 0x9E3779B97F4A7C15ull);
+    }
+    /// GPU çekirdeğine giden 32 bit tohum (seed = 0 iken frameSeed'in kendisi).
+    uint32_t gpuSeed() const { return frameSeed + seed * 0x9E3779B9u; }
 };
 
 inline const char* samplingPatternName(SamplingPattern p) {

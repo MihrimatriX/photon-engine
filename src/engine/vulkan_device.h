@@ -101,12 +101,17 @@ private:
                       bool deviceAddress = false);
     uint32_t findMemoryType(uint32_t typeBits, vk::VkFlags props) const;
     bool createPipelines(std::string* error);
+    bool compileComputePipe(const uint32_t* spv, size_t spvBytes, vk::VkPipelineLayout pl, vk::VkPipeline& out);
+    bool ensureComputePipeline();
+    bool ensureRtPipeline();
+    bool ensureWfPipelines(bool wantRt);
     void destroyPipelines();
     void destroyTlas();
     void destroyAllBlas();
 
     void rebuildMaterialsAndTextures();
     void rebuildLightsAndLinks();
+    void rebuildVolumes();
     void rebuildGeometryAndBvh(bool keepBlasCache);
     bool buildOrReuseBlasForMesh(const TriangleMesh* mesh, CachedBlas& out);
     bool buildBlasForStandalone(const std::vector<float>& verts, CachedBlas& out);
@@ -156,6 +161,7 @@ private:
     std::shared_ptr<const Scene> m_scene;
     MaterialSlotMap m_matMap;
     std::unordered_map<uint64_t, uint32_t> m_uidToLinkSlot;
+    std::unordered_map<uint32_t, uint32_t> m_emitterLightToPrim; ///< lightIdx → primIdx (dokulu TriangleLight)
     GpuBuffer m_uboBuf;
     GpuBuffer m_primBuf;
     GpuBuffer m_bvhBuf;
@@ -166,7 +172,11 @@ private:
     GpuBuffer m_envPixBuf;
     GpuBuffer m_linkBuf;
     GpuBuffer m_motionBuf;
-    GpuBuffer m_bsdfLutBuf; ///< binding 20: mikro-yüzey enerji tabloları (bir kez yüklenir)
+    GpuBuffer m_bsdfLutBuf;  ///< binding 20: mikro-yüzey enerji tabloları (bir kez yüklenir)
+    GpuBuffer m_primTanBuf;  ///< binding 21: ilkel köşe teğetleri (anizotropi + normal haritası)
+    GpuBuffer m_volBuf;      ///< binding 22: heterojen hacim tanımlayıcıları (F7.22)
+    GpuBuffer m_volDataBuf;  ///< binding 23: hacim voksel + majorant float havuzu
+    GpuBuffer m_labelBuf;    ///< binding 24: GPU etiket izdüşümleri (F4.25)
 
     // Çıktı ve Wavefront tamponları
     GpuBuffer m_outBeautyBuf;
@@ -197,6 +207,7 @@ private:
     uint32_t m_secBvhRoot = 0;
     bool m_hasSecBvh = false;
     uint32_t m_lightCount = 0;
+    uint32_t m_volumeCount = 0;
     uint32_t m_envW = 0;
     uint32_t m_envH = 0;
     bool m_hasEnv = false;

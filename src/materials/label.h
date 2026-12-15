@@ -32,16 +32,20 @@ struct LabelImage {
 std::shared_ptr<const LabelImage> loadLabelImage(const std::string& path);
 
 struct Label {
+    /// Etiket izdüşüm kipi (F4.25): düzlemsel, silindirik (şişe/kutu), küresel (top/kubbe).
+    enum class Projection : uint8_t { Planar = 0, Cylindrical = 1, Spherical = 2 };
+
     std::string image;                        ///< dosya yolu
     std::shared_ptr<const LabelImage> pixels; ///< yüklü görüntü (kopyalar paylaşır, değişmez)
 
     // Yerleşim (parçanın nesne uzayında).
+    Projection projection = Projection::Planar;
     Vec3f center{0.0f, 0.0f, 0.0f};
     Vec3f normal{0.0f, 0.0f, 1.0f}; ///< etiketin baktığı yön (yüzeyin dış normali)
     Vec3f up{0.0f, 1.0f, 0.0f};     ///< görüntünün üstü bu yöne bakar (normale dik olması gerekmez)
     float width = 0.1f;             ///< nesne birimi; yükseklik görüntünün en-boy oranından
     float rotation = 0.0f;          ///< derece, normal çevresinde
-    float depth = 0.0f;             ///< izdüşüm derinliği (± normal boyunca); 0 = otomatik
+    float depth = 0.0f;             ///< izdüşüm derinliği / silindir-küre yarıçapı; 0 = otomatik
     bool flip = false;              ///< yatay aynalama
     bool twoSided = false;          ///< arkaya bakan yüzlere de (ters sarımlı modeller, ince levhalar)
 

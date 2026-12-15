@@ -9,8 +9,10 @@
 //   • SubD: Catmull-Clark ile kaliteye göre 2–5 kez bölünür, köşeler limit yüzeyine oturtulur.
 //   • Mesh: olduğu gibi (normaller ve doku koordinatlarıyla).
 // Yapı korunur: katman ağacı (gizli katmanlar gizli düğüm), nesne adları, bloklar (aynı bloğun
-// örnekleri geometriyi paylaşır), malzemeler (PBR ve klasik Rhino malzemesi, doku dosyaları), yüz
-// başına malzeme kanalları. Malzemesiz ama nesne rengi verilmiş nesneler o rengi alır.
+// örnekleri geometriyi paylaşır), malzemeler (PBR ve klasik Rhino malzemesi, doku dosyaları ve
+// gömülü dokular/bitmapler), yüz başına malzeme kanalları, ışıklar (nokta/yönlü/spot/dikdörtgen/
+// çizgisel) ve kesme düzlemleri (ON_ClippingPlaneSurface). Malzemesiz ama nesne rengi verilmiş
+// nesneler o rengi alır.
 // Birim ve eksen dosyadan: kök düğüm metreye ve Y yukarıya çevirir (Rhino Z yukarıdır).
 #pragma once
 

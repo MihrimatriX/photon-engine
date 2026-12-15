@@ -26,10 +26,11 @@ struct MaterialRule {
     /// çoğu zaman yoktur ama renk vardır; aynı parça ailesinin renkleri de dosyadan dosyaya
     /// birkaç ton oynar ("kırmızıya yakın her şey → kırmızı ABS").
     enum class Field { Any, Part, Material, Color };
-    enum class Match { Word, Contains, Exact, StartsWith };
+    /// Regex: desen ECMAScript düzenli ifadesidir (büyük/küçük harf duyarsız); Color alanında kullanılmaz.
+    enum class Match { Word, Contains, Exact, StartsWith, Regex };
     Field field = Field::Any;  ///< Any: parça adı, üst grupları ve kaynak malzeme adı
     Match match = Match::Word;
-    std::string pattern;       ///< virgülle ayrılmış seçenekler ("vida, screw, bolt"); "*" her parça
+    std::string pattern;       ///< virgülle ayrılmış seçenekler ("vida, screw, bolt"); "*" her parça; Regex kipinde düzenli ifade
     std::string materialId;    ///< kütüphane malzemesi (MaterialPreset::id)
     /// Parçanın şimdiki rengini (ve renk dokusunu) koru: CAD'de renk anlamlıdır, malzeme türü değil.
     bool keepColor = false;
@@ -51,7 +52,7 @@ std::string foldName(std::string_view s);
 /// Adın kelimeleri (katlanmış): ayraçlar, harf ↔ rakam ve küçük → BÜYÜK harf geçişleri bölünür.
 std::vector<std::string> nameTokens(std::string_view s);
 
-/// Bir parçanın şablonla eşleşen adları.
+/// Bir parçanın şablonla eşleşen adları (ve isteğe bağlı mevcut taban rengi).
 struct PartNames {
     std::string part;
     std::vector<std::string> groups; ///< üst gruplar (en yakından uzağa)

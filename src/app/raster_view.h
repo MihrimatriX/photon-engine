@@ -57,12 +57,35 @@ public:
         bool boxMapping = false;
         float texScale = 1.0f;
     };
+    /// Gerçek zamanlı modda etiket izdüşümü (LabeledMaterial ile aynı 3 izdüşüm: düzlem, silindir, küre).
+    struct Label {
+        int mode = 0;               ///< 0 = Planar, 1 = Cylindrical, 2 = Spherical
+        Vec3f origin;
+        Vec3f axisU;
+        Vec3f axisV;
+        Vec3f normal;
+        Vec3f rightUnit;
+        Vec3f upUnit;
+        Vec3f normalUnit;
+        float worldWidth = 1.0f;
+        float worldHeight = 1.0f;
+        float worldRadius = 1.0f;
+        float opacity = 1.0f;
+        float roughness = 0.25f;
+        float metallic = 0.0f;
+        float specular = 0.5f;
+        bool flip = false;
+        bool twoSided = false;
+        std::shared_ptr<const Image> color;
+        std::shared_ptr<const Image> alpha;
+    };
     struct Item {
         std::shared_ptr<const TriangleMesh> mesh; ///< Yerel uzayda geometri (dokuda önbelleklenir)
         Mat4f model;                              ///< Dünya dönüşümü
         Color3f color{0.7f};                      ///< Katı modda yüzey rengi (malzemenin taban rengi)
         bool selected = false;
         std::shared_ptr<const Material> material; ///< Gerçek zamanlı mod (yoksa color ile mat plastik)
+        std::vector<Label> labels;                ///< Gerçek zamanlı modda parça üstündeki etiketler (en çok 3)
     };
     /// Gerçek zamanlı modun sahne girdileri.
     struct Realtime {
@@ -113,6 +136,14 @@ public:
     /// ImGui'de uv (0,1)-(1,0) ile çevrilerek gösterilir.
     unsigned int render(const Frame& f, const std::vector<Item>& items, ViewMode mode, bool overlay);
 
+    /// GPU viewport HDR ton eşleme gölgelendiricisi kullanılabilir mi (F3.5).
+    bool canTonemap() const { return m_ready && m_progTonemap != 0 && m_emptyVao != 0; }
+    /// Doğrusal HDR RGBA32F tamponunu GPU'ya yükler, seçili ton eğrisi + sRGB + TPDF titreşim uygular
+    /// ve RGBA8 çıktı dokusunun GL kimliğini döndürür (satır 0 = üst; ImGui varsayılan UV ile uyumlu).
+    unsigned int tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV);
+    /// Önceden yüklenmiş HDR dokuyu yeniden yüklemeden yeni ton eğrisi / pozlamayla ton eşler.
+    unsigned int retonemapHdr(ToneMapOperator tmo, float exposureEV);
+
 private:
     struct GpuMesh {
         unsigned int vao = 0, vbo = 0, ibo = 0;
@@ -123,8 +154,14 @@ private:
         unsigned int tex = 0;
         std::weak_ptr<const Image> source;
     };
+    struct LabelGpuTexture {
+        unsigned int tex = 0;
+        std::weak_ptr<const Image> colorSource;
+        std::weak_ptr<const Image> alphaSource;
+    };
     GpuMesh* upload(const std::shared_ptr<const TriangleMesh>& mesh);
     unsigned int texture(const std::shared_ptr<const Image>& image, bool srgb);
+    unsigned int labelTexture(const std::shared_ptr<const Image>& color, const std::shared_ptr<const Image>& alpha);
     void purge();
     bool ensureTargets(int w, int h);
     bool ensureHdrTargets(int w, int h);
@@ -146,8 +183,11 @@ private:
     unsigned int m_progBloomDown = 0;  ///< 5 aşamalı HDR Bloom aşağı örnekleme + Karis eşik
     unsigned int m_progBloomUp = 0;    ///< 5 aşamalı HDR Bloom tent yukarı örnekleme
     unsigned int m_progPost = 0;       ///< Son birleştirme + GPU Imager + 64³ ToneLut → m_tex
+    unsigned int m_progTonemap = 0;    ///< Viewport HDR → sRGB GPU ton eşleme gölgelendiricisi (F3.5)
     unsigned int m_quadVao = 0, m_quadVbo = 0, m_quadIbo = 0; ///< Birim zemin dörtgeni (y = 0, x,z ∈ [0,1])
     unsigned int m_emptyVao = 0;
+    unsigned int m_tonemapSrcTex = 0, m_tonemapFbo = 0, m_tonemapOutTex = 0;
+    int m_tonemapW = 0, m_tonemapH = 0;
     unsigned int m_envTex = 0, m_lutTex = 0;
     unsigned int m_ltc1Tex = 0, m_ltc2Tex = 0, m_iesTex = 0;
     int m_iesSlices = 0;
@@ -164,6 +204,7 @@ private:
     static constexpr int kBloomLevels = 5;
     static constexpr int kHiZLevels = 5;
     std::unordered_map<const Image*, GpuTexture> m_textures[2]; ///< [0] doğrusal, [1] sRGB
+    std::unordered_map<const Image*, LabelGpuTexture> m_labelTextures; ///< RGBA (sRGB + alfa) etiket dokuları
     unsigned int m_gridVao = 0, m_gridVbo = 0;
     int m_gridVerts = 0;
     unsigned int m_msFbo = 0, m_msColor = 0, m_msDepth = 0; ///< 4× çok örnekli hedef (Katı/Tel/Normal)

@@ -23,6 +23,8 @@ public:
 
     float pdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const override;
 
+    Color3f evalPdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si, float& pdfOut) const override;
+
     /// Tek yüzlü yayıcıda (ışık geometrisi) arka yüze çarpan ışın emisyon görmez.
     Color3f emitted(const SurfaceInteraction& si) const override {
         return m_oneSidedEmission && !si.frontFace ? Color3f::black() : m_emission;

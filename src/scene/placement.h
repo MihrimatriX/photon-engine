@@ -50,6 +50,11 @@ void rotateNodeAboutCenter(SceneNode& node, int axis, float degrees);
 /// eğik yüzeyde kutu yüzeye gömülmez.
 Vec3f surfaceSnapShift(const AABB& box, const Vec3f& point, const Vec3f& normal);
 
+/// Yüzeye oturtma + normal hizalama (F4.34): düğümün +Y eksenini @p normal yönüne en kısa
+/// yayla döndürür ve dönmüş sınır kutusunu @p point noktasındaki yüzeye teğet oturtacak yeni
+/// yerel dönüşümü (localTransform) döner.
+Transform surfaceSnapAlignTransform(const SceneNode& node, const Vec3f& point, const Vec3f& normal);
+
 /// Tutamacın döndürme / ölçekleme merkezi.
 enum class PivotMode : int {
     Center = 0, ///< sınır kutusunun ortası (içe aktarılan parçaların orijini çoğu zaman modelin dışındadır)

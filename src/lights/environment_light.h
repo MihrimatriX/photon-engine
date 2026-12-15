@@ -86,9 +86,9 @@ public:
     float pdfLi(const Vec3f& wi) const;
     float pdfLi(const Vec3f& wi, const Vec3f& normal) const;
 
-    /// Son marjinal CDF değeri. Haritada enerji varsa ~1, yoksa 0.
+    /// Dağılımın toplam enerjisi varsa 1, yoksa 0.
     float distributionIntegral() const {
-        return m_full.marginalCdf.empty() ? 0.0f : m_full.marginalCdf.back();
+        return m_full.valid() ? 1.0f : 0.0f;
     }
 
     /// MIS telafisi açık mı (görüntüde ortalamanın üstünde kalan bölge var)?
@@ -101,17 +101,23 @@ public:
     float intensity() const { return m_intensity; }
 
 private:
-    /// Equirect görüntü üzerinde parçalı sabit 2B dağılım: satır marjinali × satır içi koşullu.
+    /// Vose (1991) O(1) takma ad (alias) tablosu girdisi.
+    struct AliasEntry {
+        float prob = 1.0f; ///< Birincil öğeyi seçme eşiği ∈ [0, 1]
+        int alias = 0;     ///< Eşik aşılırsa seçilen yedek indeks
+    };
+
+    /// Equirect görüntü üzerinde parçalı sabit 2B dağılım: satır × sütun Vose alias tabloları (O(1)).
     struct Distribution {
         float funcInt = 0.0f;
-        std::vector<float> func;          // piksel başına ağırlık (parlaklık · sinθ)
-        std::vector<float> marginalCdf;   // height + 1 eleman, önek toplamı, son = 1
-        std::vector<float> condCdf;       // satır başına width + 1
-        bool valid() const { return funcInt > 0.0f && !marginalCdf.empty(); }
+        std::vector<float> func;              // piksel başına ağırlık (parlaklık · sinθ)
+        std::vector<AliasEntry> marginalAlias; // height eleman (satır seçimi)
+        std::vector<AliasEntry> condAlias;     // height × width eleman (satır içi sütun seçimi)
+        bool valid() const { return funcInt > 0.0f && !marginalAlias.empty(); }
     };
 
     void buildDistribution();
-    void buildCdf(Distribution& d) const;
+    void buildAliasTables(Distribution& d) const;
     LightSample sampleImage(const Distribution& d, const Vec2f& sample) const;
     float solidAnglePdf(const Distribution& d, const Vec3f& wi) const;
     float solidAnglePdf(const Vec3f& wi) const { return solidAnglePdf(m_mis, wi); }

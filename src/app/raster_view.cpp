@@ -309,6 +309,89 @@ uniform vec4 uFootGap[8];  // 32 yükseklik, dörder paketli (eski sürücüleri
 uniform float uSelected;
 uniform vec3 uAccent;
 
+#define MAXLBL 3
+uniform int uLabelCount;
+uniform vec4 uLblOrigin[MAXLBL];   // xyz origin, w mode (0 Planar, 1 Cylindrical, 2 Spherical)
+uniform vec4 uLblAxisU[MAXLBL];    // xyz axisU, w worldWidth
+uniform vec4 uLblAxisV[MAXLBL];    // xyz axisV, w worldHeight
+uniform vec4 uLblNormal[MAXLBL];   // xyz normal, w worldRadius
+uniform vec4 uLblRight[MAXLBL];    // xyz rightUnit, w opacity
+uniform vec4 uLblUp[MAXLBL];       // xyz upUnit, w flags (bit0 flip, bit1 twoSided)
+uniform vec4 uLblNUnit[MAXLBL];    // xyz normalUnit, w roughness
+uniform vec4 uLblMat[MAXLBL];      // x metallic, y specular
+uniform sampler2D tLabel0;
+uniform sampler2D tLabel1;
+uniform sampler2D tLabel2;
+
+vec4 sampleLabelTex(int idx, vec2 uv) {
+    if (idx == 0) return texture(tLabel0, uv);
+    if (idx == 1) return texture(tLabel1, uv);
+    return texture(tLabel2, uv);
+}
+
+void applyLabels(vec3 p, vec3 ng, inout vec3 base, inout float rough, inout float metal, inout float spec) {
+    for (int i = 0; i < MAXLBL; ++i) {
+        if (i >= uLabelCount) break;
+        int mode = int(uLblOrigin[i].w + 0.5);
+        int flags = int(uLblUp[i].w + 0.5);
+        bool flip = (flags & 1) != 0;
+        bool twoSided = (flags & 2) != 0;
+        float s = 0.0, t = 0.0;
+        bool inside = false;
+        if (mode == 0) {
+            vec3 d = p - uLblOrigin[i].xyz;
+            s = dot(d, uLblAxisU[i].xyz) + 0.5;
+            t = dot(d, uLblAxisV[i].xyz) + 0.5;
+            if (s >= 0.0 && s <= 1.0 && t >= 0.0 && t <= 1.0 && abs(dot(d, uLblNormal[i].xyz)) <= 1.0) {
+                if (twoSided || dot(ng, uLblNormal[i].xyz) > 0.0) inside = true;
+            }
+        } else if (mode == 1) {
+            float R = uLblNormal[i].w;
+            vec3 c = uLblOrigin[i].xyz - uLblNUnit[i].xyz * R;
+            vec3 q = p - c;
+            float qr = dot(q, uLblRight[i].xyz);
+            float qn = dot(q, uLblNUnit[i].xyz);
+            float qu = dot(q, uLblUp[i].xyz);
+            float rho = length(vec2(qr, qn));
+            if (rho > 1e-6 && abs(rho - R) <= R * 0.85) {
+                float phi = atan(qr, qn);
+                s = (R * phi) / uLblAxisU[i].w + 0.5;
+                t = qu / uLblAxisV[i].w + 0.5;
+                if (s >= 0.0 && s <= 1.0 && t >= 0.0 && t <= 1.0) {
+                    vec3 rad = uLblRight[i].xyz * qr + uLblNUnit[i].xyz * qn;
+                    if (twoSided || dot(ng, rad) > 0.0) inside = true;
+                }
+            }
+        } else {
+            float R = uLblNormal[i].w;
+            vec3 c = uLblOrigin[i].xyz - uLblNUnit[i].xyz * R;
+            vec3 q = p - c;
+            float rLen = length(q);
+            if (rLen > 1e-6 && abs(rLen - R) <= R * 0.85) {
+                float qr = dot(q, uLblRight[i].xyz);
+                float qn = dot(q, uLblNUnit[i].xyz);
+                float qu = dot(q, uLblUp[i].xyz);
+                float phi = atan(qr, qn);
+                float theta = asin(clamp(qu / rLen, -1.0, 1.0));
+                s = (R * phi) / uLblAxisU[i].w + 0.5;
+                t = (R * theta) / uLblAxisV[i].w + 0.5;
+                if (s >= 0.0 && s <= 1.0 && t >= 0.0 && t <= 1.0) {
+                    if (twoSided || dot(ng, q) > 0.0) inside = true;
+                }
+            }
+        }
+        if (!inside) continue;
+        vec2 luv = vec2(flip ? 1.0 - s : s, 1.0 - t);
+        vec4 tex = sampleLabelTex(i, luv);
+        float a = clamp(uLblRight[i].w * tex.a, 0.0, 1.0);
+        if (a <= 0.0) continue;
+        base = mix(base, tex.rgb, a);
+        rough = mix(rough, uLblNUnit[i].w, a);
+        metal = mix(metal, uLblMat[i].x, a);
+        spec = mix(spec, uLblMat[i].y, a);
+    }
+}
+
 vec3 shIrradiance(vec3 n) {
     vec3 e = uSH[0] * 0.282095
            + uSH[1] * (0.488603 * n.y) + uSH[2] * (0.488603 * n.z) + uSH[3] * (0.488603 * n.x)
@@ -502,6 +585,8 @@ void main() {
         vec3 pn = normalize(cotangentFrame(N, vW, uv) * t);
         N = dot(pn, N) < 0.0 ? -pn : pn;
     }
+    float specVal = uSpec;
+    if (uLabelCount > 0 && uGlass == 0) applyLabels(vW, ng, base, rough, metal, specVal);
 
     float NoV = max(dot(N, V), 1e-4);
     float a = max(rough * rough, 0.002);
@@ -513,7 +598,7 @@ void main() {
         diffC = vec3(0.0);
         coat = 0.0;
     } else {
-        f0 = mix(vec3(0.08 * uSpec), base, metal);
+        f0 = mix(vec3(0.08 * specVal), base, metal);
         diffC = base * (1.0 - metal);
     }
     if (uGlass == 1) {
@@ -1112,6 +1197,101 @@ void main() {
 }
 )";
 
+// Viewport HDR → sRGB GPU ton eşleme gölgelendiricisi (F3.5): tone_mapping.cpp ile birebir eğriler.
+const char* kViewportTonemapFragmentSrc = R"(#version 330 core
+in vec2 vNdc;
+out vec4 oColor;
+uniform sampler2D tHdr;
+uniform int uTmo;
+uniform float uExposure;
+
+float srgbEncode1(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+vec3 srgbEncode3(vec3 c) { return vec3(srgbEncode1(c.r), srgbEncode1(c.g), srgbEncode1(c.b)); }
+
+vec3 hable(vec3 x) {
+    const float A = 0.15, B = 0.50, C = 0.10, D = 0.20, E = 0.02, F = 0.30;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
+}
+
+vec3 agxSrgb(vec3 hdr) {
+    const mat3 inset = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const mat3 outset = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    const float minEv = -12.47393;
+    const float maxEv = 4.026069;
+    vec3 v = inset * hdr;
+    vec3 lg = log2(max(v, vec3(1e-10)));
+    vec3 x = clamp((lg - minEv) / (maxEv - minEv), 0.0, 1.0);
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    vec3 y = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    return clamp(outset * y, 0.0, 1.0);
+}
+
+vec3 pbrNeutral(vec3 c) {
+    const float startCompression = 0.76;
+    const float desaturation = 0.15;
+    float x = min(c.r, min(c.g, c.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    c -= vec3(offset);
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak < startCompression) return c;
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    c *= newPeak / peak;
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return mix(c, vec3(newPeak), g);
+}
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+    vec4 px = texelFetch(tHdr, ivec2(gl_FragCoord.xy), 0);
+    vec3 c = px.rgb * exp2(uExposure);
+    if (isnan(c.r) || isinf(c.r) || c.r < 0.0) c.r = 0.0;
+    if (isnan(c.g) || isinf(c.g) || c.g < 0.0) c.g = 0.0;
+    if (isnan(c.b) || isinf(c.b) || c.b < 0.0) c.b = 0.0;
+
+    vec3 srgb;
+    if (uTmo == 0) {
+        srgb = srgbEncode3(c / (vec3(1.0) + c));
+    } else if (uTmo == 1) {
+        srgb = srgbEncode3((c * (vec3(1.0) + c / 16.0)) / (vec3(1.0) + c));
+    } else if (uTmo == 2) {
+        srgb = srgbEncode3(clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0));
+    } else if (uTmo == 3) {
+        vec3 ws = vec3(1.0) / hable(vec3(11.2));
+        srgb = srgbEncode3(clamp(hable(c) * ws, 0.0, 1.0));
+    } else if (uTmo == 4) {
+        srgb = agxSrgb(c);
+    } else if (uTmo == 5) {
+        srgb = srgbEncode3(clamp(pbrNeutral(c), 0.0, 1.0));
+    } else {
+        srgb = srgbEncode3(clamp(c, 0.0, 1.0));
+    }
+
+    vec2 fc = floor(gl_FragCoord.xy);
+    vec3 dither = vec3(
+        hash12(fc + vec2(0.0, 0.0)) - hash12(fc + vec2(17.0, 31.0)),
+        hash12(fc + vec2(5.0, 13.0)) - hash12(fc + vec2(23.0, 41.0)),
+        hash12(fc + vec2(11.0, 29.0)) - hash12(fc + vec2(37.0, 53.0))
+    ) / 255.0;
+    oColor = vec4(clamp(srgb + dither, 0.0, 1.0), clamp(px.a, 0.0, 1.0));
+}
+)";
+
 GLuint compile(GLenum type, const char* src) {
     const GLuint s = gl_glCreateShader(type);
     gl_glShaderSource(s, 1, &src, nullptr);
@@ -1220,6 +1400,8 @@ bool RasterView::init() {
     m_progBloomDown = link(kBgVertexSrc, kBloomDownFragmentSrc);
     m_progBloomUp = link(kBgVertexSrc, kBloomUpFragmentSrc);
     m_progPost = linkSources(kBgVertexSrc, head + kRealtimeCommonSrc + kPostFragmentSrc);
+    m_progTonemap = link(kBgVertexSrc, kViewportTonemapFragmentSrc);
+    gl_glGenVertexArrays(1, &m_emptyVao);
     if (m_progPbr && m_progDepth && m_progBg) {
         // Birim zemin dörtgeni (konum, normal, uv); dünya dönüşümü GroundQuad'dan.
         const float q[4][8] = {{0, 0, 0, 0, 1, 0, 0, 0}, {1, 0, 0, 0, 1, 0, 1, 0}, {1, 0, 1, 0, 1, 0, 1, 1}, {0, 0, 1, 0, 1, 0, 0, 1}};
@@ -1237,7 +1419,6 @@ bool RasterView::init() {
                                      reinterpret_cast<const void*>(static_cast<size_t>(a * 3) * sizeof(float)));
             gl_glEnableVertexAttribArray(a);
         }
-        gl_glGenVertexArrays(1, &m_emptyVao);
         gl_glBindVertexArray(0);
         // Heitz 2016 LTC1 & LTC2 64×64 RGBA32F tablolarını bir kez yükle
         const LtcTables& ltc = getLtcTables();
@@ -1328,6 +1509,11 @@ void RasterView::releaseHdrTargets() {
 void RasterView::release() {
     if (!m_ready) return;
     releaseHdrTargets();
+    if (m_tonemapFbo) gl_glDeleteFramebuffers(1, &m_tonemapFbo);
+    if (m_tonemapSrcTex) glDeleteTextures(1, &m_tonemapSrcTex);
+    if (m_tonemapOutTex) glDeleteTextures(1, &m_tonemapOutTex);
+    m_tonemapFbo = m_tonemapSrcTex = m_tonemapOutTex = 0;
+    m_tonemapW = m_tonemapH = 0;
     for (auto& [k, g] : m_meshes) {
         gl_glDeleteVertexArrays(1, &g.vao);
         gl_glDeleteBuffers(1, &g.vbo);
@@ -1353,10 +1539,13 @@ void RasterView::release() {
     gl_glDeleteProgram(m_progBloomDown);
     gl_glDeleteProgram(m_progBloomUp);
     gl_glDeleteProgram(m_progPost);
+    gl_glDeleteProgram(m_progTonemap);
+    m_progTonemap = 0;
     gl_glDeleteVertexArrays(1, &m_quadVao);
     gl_glDeleteBuffers(1, &m_quadVbo);
     gl_glDeleteBuffers(1, &m_quadIbo);
     gl_glDeleteVertexArrays(1, &m_emptyVao);
+    m_emptyVao = 0;
     gl_glDeleteFramebuffers(1, &m_shadowFbo);
     glDeleteTextures(1, &m_shadowTex);
     gl_glDeleteFramebuffers(1, &m_glassFbo);
@@ -1372,6 +1561,8 @@ void RasterView::release() {
         for (auto& [k, t] : map) glDeleteTextures(1, &t.tex);
         map.clear();
     }
+    for (auto& [k, t] : m_labelTextures) glDeleteTextures(1, &t.tex);
+    m_labelTextures.clear();
     m_shadowFbo = m_shadowTex = m_glassFbo = m_glassTex = m_envTex = m_lutTex = 0;
     m_ltc1Tex = m_ltc2Tex = m_iesTex = 0;
     m_iesSlices = 0;
@@ -1453,6 +1644,47 @@ unsigned int RasterView::texture(const std::shared_ptr<const Image>& image, bool
     return t.tex;
 }
 
+unsigned int RasterView::labelTexture(const std::shared_ptr<const Image>& color,
+                                      const std::shared_ptr<const Image>& alpha) {
+    if (!color || color->width() <= 0 || color->height() <= 0) return 0;
+    auto it = m_labelTextures.find(color.get());
+    if (it != m_labelTextures.end() && it->second.colorSource.lock() == color &&
+        it->second.alphaSource.lock() == alpha)
+        return it->second.tex;
+    if (it != m_labelTextures.end()) {
+        glDeleteTextures(1, &it->second.tex);
+        m_labelTextures.erase(it);
+    }
+    int w = 0, h = 0;
+    std::vector<uint8_t> bytes = imageBytes(*color, true, 1024, w, h);
+    if (alpha && alpha->width() > 0 && alpha->height() > 0) {
+        for (int y = 0; y < h; ++y) {
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
+            for (int x = 0; x < w; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
+                const float a = std::clamp(alpha->sampleBilinear(u, v).r, 0.0f, 1.0f);
+                bytes[(static_cast<size_t>(y) * w + x) * 4 + 3] = static_cast<uint8_t>(std::lround(a * 255.0f));
+            }
+        }
+    }
+    LabelGpuTexture t;
+    t.colorSource = color;
+    t.alphaSource = alpha;
+    glGenTextures(1, &t.tex);
+    glBindTexture(GL_TEXTURE_2D, t.tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, kSrgb8Alpha8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    gl_glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    m_labelTextures[color.get()] = t;
+    return t.tex;
+}
+
 // Gölge atlasları (~80 MB) yalnız gerçek zamanlı mod ilk kez açılınca ayrılır.
 bool RasterView::ensureShadowTargets() {
     if (m_shadowFbo) return m_shadowOk;
@@ -1506,6 +1738,14 @@ void RasterView::purge() {
                 ++it;
             }
         }
+    for (auto it = m_labelTextures.begin(); it != m_labelTextures.end();) {
+        if (it->second.colorSource.expired()) {
+            glDeleteTextures(1, &it->second.tex);
+            it = m_labelTextures.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 // Nesneler bir kez yaratılır; boyut değişince yalnız depolamaları yeniden ayrılır.
@@ -1957,6 +2197,9 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
     set1i(p, "tLtc1", 10);
     set1i(p, "tLtc2", 11);
     set1i(p, "tIes", 12);
+    set1i(p, "tLabel0", 13);
+    set1i(p, "tLabel1", 14);
+    set1i(p, "tLabel2", 15);
     set1i(p, "uIesSlices", m_iesSlices);
     float sh[27] = {};
     if (rt.env)
@@ -2055,6 +2298,43 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
         set1f(p, "uTexScale", m.texScale);
         set1f(p, "uSelected", selected ? 1.0f : 0.0f);
     };
+    auto setLabels = [&](const std::vector<Label>& labels) {
+        float lOrig[12] = {}, lU[12] = {}, lV[12] = {}, lN[12] = {};
+        float lR[12] = {}, lUp[12] = {}, lNu[12] = {}, lMat[12] = {};
+        int count = 0;
+        for (const Label& lb : labels) {
+            if (count >= 3) break;
+            const GLuint t = labelTexture(lb.color, lb.alpha);
+            if (!t) continue;
+            gl_glActiveTexture(kTexture0 + static_cast<GLenum>(13 + count));
+            glBindTexture(GL_TEXTURE_2D, t);
+            const int o = count * 4;
+            lOrig[o] = lb.origin.x; lOrig[o + 1] = lb.origin.y; lOrig[o + 2] = lb.origin.z;
+            lOrig[o + 3] = static_cast<float>(lb.mode);
+            lU[o] = lb.axisU.x; lU[o + 1] = lb.axisU.y; lU[o + 2] = lb.axisU.z; lU[o + 3] = lb.worldWidth;
+            lV[o] = lb.axisV.x; lV[o + 1] = lb.axisV.y; lV[o + 2] = lb.axisV.z; lV[o + 3] = lb.worldHeight;
+            lN[o] = lb.normal.x; lN[o + 1] = lb.normal.y; lN[o + 2] = lb.normal.z; lN[o + 3] = lb.worldRadius;
+            lR[o] = lb.rightUnit.x; lR[o + 1] = lb.rightUnit.y; lR[o + 2] = lb.rightUnit.z; lR[o + 3] = lb.opacity;
+            const int flags = (lb.flip ? 1 : 0) | (lb.twoSided ? 2 : 0);
+            lUp[o] = lb.upUnit.x; lUp[o + 1] = lb.upUnit.y; lUp[o + 2] = lb.upUnit.z;
+            lUp[o + 3] = static_cast<float>(flags);
+            lNu[o] = lb.normalUnit.x; lNu[o + 1] = lb.normalUnit.y; lNu[o + 2] = lb.normalUnit.z;
+            lNu[o + 3] = lb.roughness;
+            lMat[o] = lb.metallic; lMat[o + 1] = lb.specular;
+            ++count;
+        }
+        set1i(p, "uLabelCount", count);
+        if (count > 0) {
+            gl_glUniform4fv(loc(p, "uLblOrigin"), count, lOrig);
+            gl_glUniform4fv(loc(p, "uLblAxisU"), count, lU);
+            gl_glUniform4fv(loc(p, "uLblAxisV"), count, lV);
+            gl_glUniform4fv(loc(p, "uLblNormal"), count, lN);
+            gl_glUniform4fv(loc(p, "uLblRight"), count, lR);
+            gl_glUniform4fv(loc(p, "uLblUp"), count, lUp);
+            gl_glUniform4fv(loc(p, "uLblNUnit"), count, lNu);
+            gl_glUniform4fv(loc(p, "uLblMat"), count, lMat);
+        }
+    };
     std::vector<const Item*> glass;
     set1i(p, "uGlass", 0);
     for (const Item& it : items) {
@@ -2067,10 +2347,12 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
         Material fallback;
         fallback.baseColor = it.color;
         setMaterial(it.material ? *it.material : fallback, it.selected);
+        setLabels(it.labels);
         setMat(p, "uModel", it.model);
         setMat(p, "uNormal", it.model.inverse(), false);
         drawMesh(*g);
     }
+    set1i(p, "uLabelCount", 0);
 
     // ── 4. Zemin ──
     if (rt.ground) {
@@ -2289,11 +2571,84 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
     gl_glBindSampler(2, 0);
     gl_glBindSampler(7, 0);
     gl_glBindSampler(8, 0);
-    for (int u = 12; u >= 0; --u) {
+    for (int u = 15; u >= 0; --u) {
         gl_glActiveTexture(kTexture0 + static_cast<GLenum>(u));
         glBindTexture(GL_TEXTURE_2D, 0);
         if (u == 1) glBindTexture(kTexture3D, 0);
     }
+}
+
+unsigned int RasterView::tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV) {
+    if (!canTonemap() || !rgbaFloat || w <= 0 || h <= 0) return 0;
+    if (w != m_tonemapW || h != m_tonemapH || !m_tonemapSrcTex || !m_tonemapFbo || !m_tonemapOutTex) {
+        if (m_tonemapFbo) gl_glDeleteFramebuffers(1, &m_tonemapFbo);
+        if (m_tonemapSrcTex) glDeleteTextures(1, &m_tonemapSrcTex);
+        if (m_tonemapOutTex) glDeleteTextures(1, &m_tonemapOutTex);
+        m_tonemapFbo = m_tonemapSrcTex = m_tonemapOutTex = 0;
+        m_tonemapW = m_tonemapH = 0;
+
+        glGenTextures(1, &m_tonemapSrcTex);
+        glBindTexture(GL_TEXTURE_2D, m_tonemapSrcTex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
+        glTexImage2D(GL_TEXTURE_2D, 0, kRgba32f, w, h, 0, GL_RGBA, GL_FLOAT, rgbaFloat);
+
+        glGenTextures(1, &m_tonemapOutTex);
+        glBindTexture(GL_TEXTURE_2D, m_tonemapOutTex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
+        glTexImage2D(GL_TEXTURE_2D, 0, kRgba8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        gl_glGenFramebuffers(1, &m_tonemapFbo);
+        gl_glBindFramebuffer(kFramebuffer, m_tonemapFbo);
+        gl_glFramebufferTexture2D(kFramebuffer, kColorAttachment0, GL_TEXTURE_2D, m_tonemapOutTex, 0);
+        const bool ok = gl_glCheckFramebufferStatus(kFramebuffer) == kFramebufferComplete;
+        gl_glBindFramebuffer(kFramebuffer, 0);
+        if (!ok) {
+            gl_glDeleteFramebuffers(1, &m_tonemapFbo);
+            glDeleteTextures(1, &m_tonemapSrcTex);
+            glDeleteTextures(1, &m_tonemapOutTex);
+            m_tonemapFbo = m_tonemapSrcTex = m_tonemapOutTex = 0;
+            return 0;
+        }
+        m_tonemapW = w;
+        m_tonemapH = h;
+    } else {
+        glBindTexture(GL_TEXTURE_2D, m_tonemapSrcTex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_FLOAT, rgbaFloat);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    return retonemapHdr(tmo, exposureEV);
+}
+
+unsigned int RasterView::retonemapHdr(ToneMapOperator tmo, float exposureEV) {
+    if (!canTonemap() || !m_tonemapFbo || !m_tonemapSrcTex || !m_tonemapOutTex || m_tonemapW <= 0 || m_tonemapH <= 0)
+        return 0;
+    gl_glBindFramebuffer(kFramebuffer, m_tonemapFbo);
+    glViewport(0, 0, m_tonemapW, m_tonemapH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    gl_glUseProgram(m_progTonemap);
+    gl_glActiveTexture(kTexture0);
+    glBindTexture(GL_TEXTURE_2D, m_tonemapSrcTex);
+    gl_glBindSampler(0, 0);
+    set1i(m_progTonemap, "tHdr", 0);
+    set1i(m_progTonemap, "uTmo", static_cast<int>(tmo));
+    set1f(m_progTonemap, "uExposure", exposureEV);
+    gl_glBindVertexArray(m_emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    gl_glBindVertexArray(0);
+    gl_glUseProgram(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gl_glBindFramebuffer(kFramebuffer, 0);
+    return m_tonemapOutTex;
 }
 
 } // namespace photon

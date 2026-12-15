@@ -13,6 +13,7 @@ add_executable(photon_app WIN32
     material_templates.cpp
     explode.cpp
     live_link.cpp
+    file_watcher.cpp
     ui_common.cpp
     ui_layout.cpp
     ui_library.cpp

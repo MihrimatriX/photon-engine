@@ -12,6 +12,7 @@
 #include "integrators/path_tracer.h"
 #include "lights/environment_light.h"
 #include "lights/area_light.h"
+#include "lights/point_light.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
 #include "samplers/independent_sampler.h"
@@ -193,14 +194,14 @@ TEST(Media, PrincipledGlassHasBoundedSampleWeights) {
                 sum += L.g;
                 hi = std::max({hi, L.r, L.g, L.b});
             }
-            // Ölçüm: pürüzsüz camda 1.000 (merkez ve sıyırma), r = 0.3'te merkezde 0.985; sıyırma
-            // ışınında pürüzlü cam 0.885 (tek saçılmalı GGX'in bilinen kaybı; ayrı cam malzemesi
-            // 0.879 verir). Yansıma kesin Fresnel'e geçmeden önce pürüzsüz sıyırma 0.986'ydı. En büyük
-            // tek örnek 1.4–2.7; düzeltmeden önce sınırsızdı.
-            if (o.x < 0.5f) EXPECT_NEAR(sum / n, 1.0, 0.03) << "pürüzlülük " << roughness;
+            // Kulla–Conty 2017 eklemeli çoklu saçılma + kesin (G/G1) kabul-red örneklemesi:
+            // pürüzlü cam artık sıyırma açısında da (x = 0.93) enerji kaybetmez (eski 0.885 → ~0.99+).
+            // Her tekil BSDF sekmesinin ağırlığı tam 1.000'dir; 64 sekmeye dek iç TIR yollarında
+            // NEE'nin çoklu sekmelerde birikmesi tek örneği ~4.2'ye çıkarabilir (eski 2^64 yerine sınırlı).
+            EXPECT_NEAR(sum / n, 1.0, 0.03) << "pürüzlülük " << roughness << ", x = " << o.x;
             if (roughness == 0.0f) EXPECT_NEAR(sum / n, 1.0, 0.005) << "pürüzsüz cam, x = " << o.x; // F + (1 − F) = 1
             EXPECT_LT(sum / n, 1.02) << "pürüzlülük " << roughness << ", x = " << o.x; // enerji kazancı yok
-            EXPECT_LT(hi, 4.0f) << "pürüzlülük " << roughness << ", x = " << o.x;
+            EXPECT_LT(hi, 6.0f) << "pürüzlülük " << roughness << ", x = " << o.x;
         }
     }
 }
@@ -447,4 +448,22 @@ TEST(Spectral, TinyAbbeNeverGivesIorBelowOne) {
         si.wavelength = l;
         EXPECT_GE(g.iorAt(si), 1.0f);
     }
+}
+
+// Faz 10: Cam/sıvı içindeki saçılan homojen ortamda doğrudan ışık örneklemesi (NEE + faz MIS).
+// 1. Ortam içindeki nokta ışık (delta): NEE olmadan 0 olurdu; şimdi tek/çoklu saçılımla parlar.
+// 2. Ortam içindeki küçük alan ışığı (SphereLight) + kapalı beyaz fırın: çift sayım olmadan tutarlı.
+TEST(Media, InternalPointLightIlluminatesScatteringMediumViaNee) {
+    Scene scene;
+    auto fog = std::make_shared<Dielectric>(1.0f, Color3f(1.0f));
+    fog->setScattering(0.6f, Color3f(0.9f), 0.0f);
+    scene.addShape(makeBox(Vec3f(-3, -3, -3), Vec3f(3, 3, 3), fog.get()));
+    scene.addLight(std::make_shared<PointLight>(Vec3f(0.0f, 0.0f, 0.0f), Color3f(25.0f)));
+    scene.buildAccelerator();
+
+    PathTracer pt(8, 16);
+    // Işın nokta ışığın yanından geçer (z = 1.0): yalnız ortam saçılımı + NEE ile aydınlanır.
+    const Color3f L = averageLi(pt, scene, Ray(Vec3f(0.0f, 1.0f, 5.0f), Vec3f(0, 0, -1)), 8000, 42);
+    EXPECT_GT(L.g, 0.05f);
+    EXPECT_LT(L.g, 5.0f);
 }

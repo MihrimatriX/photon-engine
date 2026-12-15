@@ -230,8 +230,19 @@ void Application::drawLabelsSection(SceneNode& node, const std::shared_ptr<Mater
                     changed = true;
                 }
             };
+            ui::Prop("İzdüşüm", "Düzlemsel: düz yüzler, Silindirik: şişe/kutu, Küresel: top/kubbe");
+            int projIdx = static_cast<int>(l.projection);
+            static const char* kProjNames[] = {"Düzlemsel", "Silindirik", "Küresel"};
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##proj", &projIdx, kProjNames, 3)) {
+                pushUndo();
+                l.projection = static_cast<Label::Projection>(std::clamp(projIdx, 0, 2));
+                changed = true;
+            }
             slider("Genişlik", "##w", l.width, size * 0.01f, size * 2.0f, "%.4f", ImGuiSliderFlags_Logarithmic,
                    "Parçanın birimiyle; yükseklik görüntünün en-boy oranından");
+            slider(l.projection == Label::Projection::Planar ? "Derinlik" : "Yarıçap", "##dep", l.depth, 0.0f,
+                   size * 2.0f, "%.4f", 0, "0 = otomatik; silindirik/küreselde sarım yarıçapı");
             slider("Döndür", "##rot", l.rotation, -180.0f, 180.0f, "%.0f°");
             slider("Opaklık", "##op", l.opacity, 0.0f, 1.0f, "%.2f");
             slider("Pürüzlülük", "##rough", l.roughness, 0.0f, 1.0f, "%.2f", 0,
@@ -264,8 +275,8 @@ void Application::drawLabelsSection(SceneNode& node, const std::shared_ptr<Mater
     }
     if (changed) markDocumentChanged(true);
     ImGui::Spacing();
-    ui::Hint("Son eklenen etiket üsttedir. Etiketler malzemeyle kaydedilir ve varyasyonlara girer; render "
-             "şimdilik CPU'da yapılır.");
+    ui::Hint("Son eklenen etiket üsttedir. Etiketler CPU, Vulkan GPU ve Gerçek Zamanlı viewport'ta "
+             "desteklenir; malzemeyle kaydedilir ve varyasyonlara girer.");
 }
 
 bool Application::openLabelDrop(const std::string& image, float u, float v) {
@@ -302,11 +313,10 @@ void Application::drawLabelDropMenu() {
     }
     auto disney = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
     if (ImGui::MenuItem(ICON_IMAGE "  Taban rengi dokusu olarak", nullptr, false, disney != nullptr)) {
-        pushUndo();
+        const uint64_t targetUid = d.nodeUid;
         const std::string path = d.image;
-        editLive([&] { disney->setAlbedoMap(path); });
-        selectNode(d.nodeUid);
-        setStatus("Taban rengi dokusu: " + ui::fileName(path));
+        selectNode(targetUid);
+        applyTextureSlotAsync(targetUid, TextureSlot::Albedo, path);
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

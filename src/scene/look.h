@@ -34,6 +34,13 @@ struct Look {
         AllParts = 15,
     };
 
+    struct RenderOverride {
+        bool enabled = false;
+        int width = 0;
+        int height = 0;
+        int spp = 0;
+    };
+
     std::string name;
     uint8_t parts = Materials | Visibility;
     std::vector<std::pair<uint64_t, std::shared_ptr<Material>>> materials; ///< düğüm uid → malzeme
@@ -41,9 +48,26 @@ struct Look {
     nlohmann::json camera = nlohmann::json::object();                       ///< uygulama tanımlı
     EnvironmentDesc environment;
     std::vector<LightDesc> lights;
+    RenderOverride renderOverride; ///< Varyasyona özel çözünürlük / SPP geçersiz kılma (F4.23)
+    std::string thumbnailKey;      ///< Önizleme küçük resim önbellek anahtarı (F4.23)
 
     bool has(Part p) const { return (parts & p) != 0; }
 };
+
+/// Renk (malzeme) × Model Seti (görünürlük) Kartezyen çarpım matrisi (F4.23).
+struct LookMatrix {
+    std::vector<Look> colorLooks;
+    std::vector<Look> modelSetLooks;
+};
+
+/// İki varyasyonu birleştirir: @p overlay alanları (parça maskesine göre) @p base üzerine yazılır.
+Look mergeLooks(const Look& base, const Look& overlay, std::string name);
+
+/// Renk × Model Seti matrisindeki tüm kombinasyonları tek boyutlu Look listesine açar (F4.23).
+std::vector<Look> expandLookMatrix(const LookMatrix& matrix);
+
+/// Varyasyon içeriğinden deterministik küçük resim önbellek anahtarı (16-hex) üretir (F4.23).
+std::string computeLookThumbnailKey(const Look& look);
 
 /// Sahnenin şu anki halinden varyasyon (kamera hariç: onu uygulama doldurur). @p copyMaterials false ise
 /// malzemeler kopyalanmaz, aynı nesnelere işaret eder: geçici geri yükleme için (toplu render).

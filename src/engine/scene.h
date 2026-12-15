@@ -46,6 +46,13 @@ public:
     /// Ortam haritası / arka plan ışığı.
     void setEnvironment(std::shared_ptr<EnvironmentLight> envLight);
 
+    /// BVH / Embree hızlandırıcısını yeniden kurmadan ortamı ve ışık gruplarını günceller (F3.8).
+    void updateEnvironment(std::shared_ptr<EnvironmentLight> envLight);
+
+    /// BVH / Embree'ye dokunmadan ışık örnekleyicisini, ışık/gölge bağlarını, ışık gruplarını
+    /// ve gölge geçirgenlik / etiket bayraklarını yerinde yeniler (F3.8).
+    void refreshLightsAndMaterials();
+
     void setBackground(const Background& bg) { m_background = bg; }
     const Background& background() const { return m_background; }
 
@@ -72,6 +79,10 @@ public:
     /// En yakın kesişim.
     bool intersect(Ray& ray, SurfaceInteraction& isect) const;
 
+    /// 8 ışınlı SIMD paket kesişimi (Embree rtcIntersect8; BVH yedekte skaler).
+    /// Etiketli malzemelerde her isabet için resolveAt uygulanır.
+    int intersect8(Ray rays[8], SurfaceInteraction isects[8], bool hits[8], int count = 8) const;
+
     /// Gölge ışını: [tMin, tMax] aralığında herhangi bir engel var mı?
     bool intersectAny(const Ray& ray) const;
 
@@ -92,9 +103,10 @@ public:
     /// Sahnede gölge ışınlarını geçiren (ince duvarlı cam) bir malzeme var mı? Varsa
     /// integratör gölge testini geçirgenlik toplayan yavaş yoldan yapar.
     bool hasShadowTransmitters() const { return m_shadowTransmitters; }
-    /// Etiketli malzeme var mı (retainMaterial ile eklenen LabeledMaterial)? GPU yolu henüz etiket
-    /// çizmez: deviceForScene böyle sahneleri CPU'ya yönlendirir.
+    /// Etiketli malzeme var mı (retainMaterial ile eklenen LabeledMaterial)?
     bool hasLabels() const { return m_hasLabels; }
+    /// Saç / kürk eğrileri var mı? GPU yolu henüz eğri izlemez: deviceForScene CPU'ya yönlendirir.
+    bool hasHair() const { return m_hasHair; }
 
     /// Gölge yakalayıcı yüzey (otomatik zemin). Kamera onu görmez; gölgesini görür.
     void setShadowCatcher(const void* shape) { m_shadowCatcher = shape; }
@@ -150,6 +162,11 @@ public:
     int lightGroupIndex(int lightIdx) const;
     int envLightGroupIndex() const { return m_envLightGroupIndex; }
 
+    /// Eşdüzlemli çakışan alan/disk ışık çiftlerini algılar ve uyarı iletileri üretir (sınırlayan
+    /// daire testi: kabadır). @p disksOnly: yalnız en az biri disk olan çiftler; dikdörtgen alan
+    /// ışıkları ve yayıcı üçgenler countOverlappingEmitters ile kesin olarak sayılır.
+    std::vector<std::string> detectOverlappingLights(bool disksOnly = false) const;
+
 private:
     struct CompiledLightLink {
         LightLinkSet::Mode mode = LightLinkSet::Mode::All;
@@ -185,6 +202,7 @@ private:
     const void* m_shadowCatcher = nullptr;
     bool m_shadowTransmitters = false;
     bool m_hasLabels = false;
+    bool m_hasHair = false;
 
     std::vector<CompiledLightLink> m_lightLinks;
     bool m_hasLightLinks = false;

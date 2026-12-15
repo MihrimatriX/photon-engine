@@ -32,6 +32,9 @@ public:
 
     void build(const std::vector<std::shared_ptr<Shape>>& shapes);
     bool intersect(Ray& ray, SurfaceInteraction& isect) const;
+    /// 8 ışınlı SIMD paket kesişimi (rtcIntersect8): birincil/uyumlu ışın demetleri için.
+    /// @p count ∈ [1, 8]; dönen değer isabet eden ışın sayısıdır.
+    int intersect8(Ray rays[8], SurfaceInteraction isects[8], bool hits[8], int count = 8) const;
     bool intersectAny(const Ray& ray) const;
     AABB bounds() const { return m_bounds; }
 

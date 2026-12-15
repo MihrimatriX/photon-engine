@@ -56,6 +56,12 @@ public:
         float coverage = -1.0f;
     };
 
+    /// Önceden SIMD 8-ışın paketiyle izlenmiş birincil kesişim (F2.18).
+    struct PrecomputedPrimary {
+        bool hit = false;
+        SurfaceInteraction isect;
+    };
+
     Color3f Li(const Ray& ray, const Scene& scene, Sampler& sampler) const override {
         return Li(ray, scene, sampler, nullptr);
     }
@@ -64,7 +70,7 @@ public:
     /// sahnenin arka plan modu (düz renk / şeffaf) ıskalayan kamera ışınına uygulanır.
     /// Böylece AOV için ayrı bir birincil ışın atmaya gerek kalmaz.
     Color3f Li(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
-               LightPasses* passes = nullptr) const;
+               LightPasses* passes = nullptr, const PrecomputedPrimary* precomputed = nullptr) const;
 
     /// Yüzey altı rastgele yürüyüşü (Chiang 2016 / Cycles): @p entry noktasından @p dir
     /// yönünde cismin içine girilir; homojen ortamda serbest uçuş + Henyey–Greenstein
@@ -89,12 +95,25 @@ public:
         m_trainGuiding = trainField;
     }
 
+    /// Kırılma kostikleri için Manifold Next Event Estimation (MNEE, Hanika 2015).
+    void setEnableMnee(bool enable) { m_enableMnee = enable; }
+    bool enableMnee() const { return m_enableMnee; }
+
+    /// 4 kanallı hero dalga boylu tam spektral taşıma kipi.
+    void setSpectralMode(bool enable) { m_spectralMode = enable; }
+    bool spectralMode() const { return m_spectralMode; }
+
 private:
+    Color3f LiSpectral(const Ray& ray, const Scene& scene, Sampler& sampler, PrimaryHit* primary,
+                       LightPasses* passes, const PrecomputedPrimary* precomputed) const;
+
     float m_clampIndirect = 0.0f;
     int m_maxDepth;
     int m_russianRouletteDepth;
     float m_aoStrength;
     int m_shadowQuality;
+    bool m_enableMnee = false;
+    bool m_spectralMode = false;
     const GuidingField* m_sampleGuiding = nullptr;
     GuidingField* m_trainGuiding = nullptr;
 };

@@ -93,10 +93,9 @@ const std::vector<DeviceInfo>& enumerateDevices();
 /// enumerateDevices()'daki bir kimlik. Yoksa nullptr döner ve @p error nedenini yazar.
 std::unique_ptr<RenderDevice> createDevice(const std::string& id = "auto", std::string* error = nullptr);
 
-/// Sahnenin istediği bir özelliği desteklemeyen cihaz isteğini CPU'ya çevirir. Bugün: heterojen
-/// hacimler (OpenVDB) yalnız CPU yol izleyicisinde; GPU yolu gelene kadar hacimli sahne CPU'da
-/// render edilir, böylece hacim hiçbir cihazda sessizce kaybolmaz. İstek bir GPU'ya gidecekken
-/// çevrildiyse @p note kullanıcıya gösterilecek nedeni alır.
+/// Sahnenin istediği bir özelliği desteklemeyen cihaz isteğini CPU'ya çevirir. Bugün: saç/kürk
+/// eğrileri yalnız CPU yol izleyicisinde; hacimler ve etiketler GPU'da desteklenir. İstek bir
+/// GPU'ya gidecekken çevrildiyse @p note kullanıcıya gösterilecek nedeni alır.
 std::string deviceForScene(const std::string& requested, const Scene* scene, std::string* note = nullptr);
 
 } // namespace photon

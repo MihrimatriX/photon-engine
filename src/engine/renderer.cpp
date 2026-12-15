@@ -1,17 +1,20 @@
 // renderer.cpp — Piksel örnekleme, karo dağıtımı, iptal ve gürültü giderme akışı.
 #include "engine/renderer.h"
+#include "core/profiling/profiler.h"
 #include "engine/denoiser.h"
 #include "core/threading/parallel.h"
 #include "samplers/blue_noise_sampler.h"
 #include "samplers/sobol_sampler.h"
 #include "integrators/path_tracer.h"
 #include "integrators/path_guiding.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
 #include "geometry/triangle.h"
 #include "materials/disney.h"
 #include "materials/dielectric.h"
+#include "materials/hair_bsdf.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
 #include <algorithm>
@@ -27,12 +30,6 @@
 namespace photon {
 
 namespace {
-
-ThreadPool* makePoolOverride(const RenderSettings& settings, std::unique_ptr<ThreadPool>& owned) {
-    if (settings.numThreads <= 0) return nullptr;
-    owned = std::make_unique<ThreadPool>(static_cast<size_t>(settings.numThreads));
-    return owned.get();
-}
 
 // Raster (x, y)'de y = 0 ÜSTTE; kameranın ekran uzayında v = 0 ALTTA.
 Vec2f rasterToScreen(float x, float y, int width, int height) {
@@ -55,6 +52,12 @@ Color3f primaryAlbedo(const SurfaceInteraction& si) {
         return glass->tint();
     if (const auto* mirror = dynamic_cast<const Mirror*>(si.material))
         return mirror->reflectance();
+    if (const auto* hair = dynamic_cast<const HairMaterial*>(si.material)) {
+        const Color3f& s = hair->sigmaA();
+        return Color3f(std::exp(-std::sqrt(std::max(0.0f, s.r))),
+                       std::exp(-std::sqrt(std::max(0.0f, s.g))),
+                       std::exp(-std::sqrt(std::max(0.0f, s.b))));
+    }
     return Color3f(0.5f);
 }
 
@@ -108,6 +111,8 @@ CryptoLookup buildCryptoLookup(const Scene& scene, RenderPassFilms& passes) {
             registerMat(sph->material());
         } else if (const auto* tri = dynamic_cast<const Triangle*>(shape.get())) {
             registerMat(tri->material());
+        } else if (const auto* hair = dynamic_cast<const HairCurves*>(shape.get())) {
+            registerMat(hair->material());
         }
     }
 
@@ -134,13 +139,8 @@ struct PixelSample {
     float cryptoMatHash = 0.0f;
 };
 
-// Tek bir alt-piksel örneği. AOV istendiğinde ya da arka plan modu ortam değilse
-// path tracer ilk kesişimi bize bildirir (ayrı bir birincil ışın atılmaz): ıskalayan
-// kamera ışınına arka plan rengi/şeffaflık uygulanır, çarpanda albedo ve normal alınır.
-PixelSample tracePixel(const Scene& scene, const Camera& camera, PathTracer& integrator,
-                       const PixelFilterSampler& filter, Sampler& sampler, int x, int y, int sampleIndex,
-                       int width, int height, bool wantAovs, bool wantPasses = false, bool motionBlur = false,
-                       const CryptoLookup* crypto = nullptr) {
+Ray generatePrimaryRay(const Camera& camera, const PixelFilterSampler& filter, Sampler& sampler,
+                       int x, int y, int sampleIndex, int width, int height, bool motionBlur) {
     sampler.startPixel(x, y);
     sampler.startSample(sampleIndex);
 
@@ -154,15 +154,21 @@ PixelSample tracePixel(const Scene& scene, const Camera& camera, PathTracer& int
                          : camera.generateRay(screen.x, screen.y, lensSample);
     ray.coneWidth = camera.pixelConeWidth(height);
     ray.coneSpread = camera.pixelConeSpread(height);
+    if (ray.visibilityMask == VisAll) ray.visibilityMask = VisCamera;
+    return ray;
+}
 
+PixelSample shadePrimaryRay(const Scene& scene, PathTracer& integrator, const Ray& ray, Sampler& sampler,
+                            bool wantAovs, bool wantPasses, const CryptoLookup* crypto,
+                            const PathTracer::PrecomputedPrimary* precomputed = nullptr) {
     PixelSample out;
     const Background& bg = scene.background();
     if (!wantAovs && !wantPasses && bg.mode == Background::Mode::Environment) {
-        out.L = integrator.Li(ray, scene, sampler);
+        out.L = integrator.Li(ray, scene, sampler, nullptr, nullptr, precomputed);
         return out;
     }
     PathTracer::PrimaryHit primary;
-    out.L = integrator.Li(ray, scene, sampler, &primary, wantPasses ? &out.light : nullptr);
+    out.L = integrator.Li(ray, scene, sampler, &primary, wantPasses ? &out.light : nullptr, precomputed);
     if (wantPasses && primary.hit) {
         out.depth = (primary.isect.point - ray.origin).length();
         out.position = primary.isect.point;
@@ -202,6 +208,17 @@ PixelSample tracePixel(const Scene& scene, const Camera& camera, PathTracer& int
         out.alpha = 0.0f;
     }
     return out;
+}
+
+// Tek bir alt-piksel örneği. AOV istendiğinde ya da arka plan modu ortam değilse
+// path tracer ilk kesişimi bize bildirir (ayrı bir birincil ışın atılmaz): ıskalayan
+// kamera ışınına arka plan rengi/şeffaflık uygulanır, çarpanda albedo ve normal alınır.
+PixelSample tracePixel(const Scene& scene, const Camera& camera, PathTracer& integrator,
+                       const PixelFilterSampler& filter, Sampler& sampler, int x, int y, int sampleIndex,
+                       int width, int height, bool wantAovs, bool wantPasses = false, bool motionBlur = false,
+                       const CryptoLookup* crypto = nullptr) {
+    const Ray ray = generatePrimaryRay(camera, filter, sampler, x, y, sampleIndex, width, height, motionBlur);
+    return shadePrimaryRay(scene, integrator, ray, sampler, wantAovs, wantPasses, crypto, nullptr);
 }
 
 void addPasses(RenderPassFilms* passes, int x, int y, const PixelSample& s) {
@@ -415,6 +432,7 @@ bool Renderer::renderSamplePass(const Scene& scene, const Camera& camera, const 
 SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& camera, const RenderSettings& settings,
                                           Film& accum, int firstSample, int count, const std::atomic<bool>* cancel,
                                           AovFilms* aovs, RenderPassFilms* passes) {
+    PHOTON_PROFILE_SCOPE("Renderer::renderSamples");
     SampleBatchResult result;
     // Çağıranlar RenderSettings'i eşzamanlı değiştirebilir; boyutlar filmden alınır.
     const int w = accum.width();
@@ -451,14 +469,22 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
         m_guidingIter = 0;
     }
 
-    // Tohum: sabit taban + kullanıcının/karenin tohumu (altın oranla dağıtılır; 0 eski görüntüyü verir).
-    const uint64_t samplerSeed = 12345ull + 0x9E3779B97F4A7C15ull * static_cast<uint64_t>(settings.seed);
+    // Tohum: sabit taban + kullanıcının tohumu + kare tohumu (RenderSettings::samplerSeed).
+    const uint64_t samplerSeed = settings.samplerSeed();
     std::unique_ptr<Sampler> baseSampler = createRenderSampler(settings, w, h, samplerSeed);
     PathTracer integrator(settings.maxBounces, 3, settings.aoStrength, settings.shadowQuality);
     integrator.setClampIndirect(settings.clampIndirect);
+    integrator.setEnableMnee(settings.enableMnee);
+    integrator.setSpectralMode(settings.spectralMode);
     const PixelFilterSampler filter(settings.filter);
-    std::unique_ptr<ThreadPool> ownedPool;
-    ThreadPool* pool = makePoolOverride(settings, ownedPool);
+    ThreadPool* pool = nullptr;
+    if (settings.numThreads > 0) {
+        if (!m_pool || m_poolThreads != settings.numThreads) {
+            m_pool = std::make_unique<ThreadPool>(static_cast<size_t>(settings.numThreads));
+            m_poolThreads = settings.numThreads;
+        }
+        pool = m_pool.get();
+    }
 
     // Uyarlamalı örnekleme: kendisi ve 3×3 komşuları gürültü eşiğinin altına inen piksel bu
     // partiyi atlar (komşuluk: temiz bölgenin içinde gürültülü tek piksel kalmasın). Parti
@@ -467,16 +493,17 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
     const float threshold = std::max(1e-4f, settings.noiseThreshold);
     const int minSpp = std::max(2, settings.minAdaptiveSamples);
     const bool adaptive = settings.adaptiveSampling;
-    std::vector<uint8_t> skipMask;
+    bool useSkipMask = false;
     if (adaptive && firstSample >= minSpp) {
-        std::vector<uint8_t> clean(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+        const size_t npix = static_cast<size_t>(w) * static_cast<size_t>(h);
+        m_cleanBuf.assign(npix, 0);
         parallelFor2D(w, h, [&](int xBegin, int xEnd, int yBegin, int yEnd) {
             for (int y = yBegin; y < yEnd; ++y)
                 for (int x = xBegin; x < xEnd; ++x)
-                    clean[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
+                    m_cleanBuf[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
                         accum.relativeError(x, y) < threshold ? 1 : 0;
         }, 64, pool, cancel);
-        skipMask.assign(clean.size(), 0);
+        m_skipBuf.assign(npix, 0);
         parallelFor2D(w, h, [&](int xBegin, int xEnd, int yBegin, int yEnd) {
             for (int y = yBegin; y < yEnd; ++y)
                 for (int x = xBegin; x < xEnd; ++x) {
@@ -484,11 +511,12 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
                     for (int dy = -1; dy <= 1 && all; ++dy)
                         for (int dx = -1; dx <= 1 && all; ++dx) {
                             const int nx = std::clamp(x + dx, 0, w - 1), ny = std::clamp(y + dy, 0, h - 1);
-                            all = clean[static_cast<size_t>(ny) * static_cast<size_t>(w) + static_cast<size_t>(nx)] != 0;
+                            all = m_cleanBuf[static_cast<size_t>(ny) * static_cast<size_t>(w) + static_cast<size_t>(nx)] != 0;
                         }
-                    skipMask[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] = all ? 1 : 0;
+                    m_skipBuf[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] = all ? 1 : 0;
                 }
         }, 64, pool, cancel);
+        useSkipMask = true;
     }
 
     const bool wantAovs = aovs != nullptr;
@@ -509,30 +537,87 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
             integrator.setGuiding(nullptr, nullptr);
         }
 
+        const bool usePackets = scene.usesEmbree();
         const bool completed = parallelFor2D(w, h, [&](int xBegin, int xEnd, int yBegin, int yEnd) {
             // Sobol karıştırması partiler boyunca SABİT kalmalı; yoksa ardışık örnekler
             // aynı dizinin devamı olmaz ve tabakalanma kaybolur. Piksel ayrışması içeride.
             // Tohum karodan ve iş parçacığından bağımsız: görüntü iş parçacığı sayısına göre
             // bit bit aynıdır (F2.9) ve mavi gürültülü dizi karo sınırlarında kesilmez.
             const uint64_t tileSeed = samplerSeed; // karo boyutundan bağımsız, deterministik
-            std::unique_ptr<Sampler> tileSampler = baseSampler->clone(tileSeed);
             uint64_t local = 0;
-            for (int y = yBegin; y < yEnd; ++y) {
-                // Satır başında iptal kontrolü: büyük karolarda bile tepki ~ms.
-                if (cancel && cancel->load(std::memory_order_relaxed)) break;
-                for (int x = xBegin; x < xEnd; ++x) {
-                    if (!skipMask.empty() && skipMask[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)])
-                        continue;
-                    for (int s = curSample; s < chunkEnd; ++s) {
-                        PixelSample ps = tracePixel(scene, camera, integrator, filter, *tileSampler, x, y, s, w, h,
-                                                    wantAovs, wantPasses, settings.motionBlur, cryptoLookup.get());
-                        accum.addSample(x, y, ps.L);
-                        if (wantAovs) addAovs(aovs, x, y, ps);
-                        if (wantPasses) addPasses(passes, x, y, ps);
-                        ++local;
-                        if (adaptive && s + 1 < chunkEnd && s + 1 >= minSpp && ((s + 1) & 7) == 0 &&
-                            accum.relativeError(x, y) < threshold)
-                            break;
+            if (!usePackets) {
+                std::unique_ptr<Sampler> tileSampler = baseSampler->clone(tileSeed);
+                for (int y = yBegin; y < yEnd; ++y) {
+                    if (cancel && cancel->load(std::memory_order_relaxed)) break;
+                    for (int x = xBegin; x < xEnd; ++x) {
+                        if (useSkipMask && m_skipBuf[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)])
+                            continue;
+                        for (int s = curSample; s < chunkEnd; ++s) {
+                            PixelSample ps = tracePixel(scene, camera, integrator, filter, *tileSampler, x, y, s, w, h,
+                                                        wantAovs, wantPasses, settings.motionBlur, cryptoLookup.get());
+                            accum.addSample(x, y, ps.L);
+                            if (wantAovs) addAovs(aovs, x, y, ps);
+                            if (wantPasses) addPasses(passes, x, y, ps);
+                            ++local;
+                            if (adaptive && s + 1 < chunkEnd && s + 1 >= minSpp && ((s + 1) & 7) == 0 &&
+                                accum.relativeError(x, y) < threshold)
+                                break;
+                        }
+                    }
+                }
+            } else {
+                // 4×2 uzamsal piksel blokları: birincil kamera ışınları Embree rtcIntersect8 ile
+                // tek SIMD paketinde izlenir; her şerit kendi deterministik örnekleyicisini korur.
+                std::unique_ptr<Sampler> laneSamplers[8];
+                for (int i = 0; i < 8; ++i) laneSamplers[i] = baseSampler->clone(tileSeed);
+                for (int y0 = yBegin; y0 < yEnd; y0 += 2) {
+                    if (cancel && cancel->load(std::memory_order_relaxed)) break;
+                    const int y1 = std::min(y0 + 2, yEnd);
+                    for (int x0 = xBegin; x0 < xEnd; x0 += 4) {
+                        const int x1 = std::min(x0 + 4, xEnd);
+                        int px[8], py[8];
+                        bool laneDone[8] = {};
+                        int nBlock = 0;
+                        for (int y = y0; y < y1; ++y) {
+                            for (int x = x0; x < x1; ++x) {
+                                if (useSkipMask &&
+                                    m_skipBuf[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)])
+                                    continue;
+                                px[nBlock] = x;
+                                py[nBlock] = y;
+                                ++nBlock;
+                            }
+                        }
+                        if (nBlock == 0) continue;
+                        for (int s = curSample; s < chunkEnd; ++s) {
+                            Ray rays[8];
+                            SurfaceInteraction isects[8];
+                            bool hits[8] = {};
+                            int activeLane[8];
+                            int nActive = 0;
+                            for (int k = 0; k < nBlock; ++k) {
+                                if (laneDone[k]) continue;
+                                rays[nActive] = generatePrimaryRay(camera, filter, *laneSamplers[k], px[k], py[k], s, w,
+                                                                   h, settings.motionBlur);
+                                activeLane[nActive] = k;
+                                ++nActive;
+                            }
+                            if (nActive == 0) break;
+                            scene.intersect8(rays, isects, hits, nActive);
+                            for (int j = 0; j < nActive; ++j) {
+                                const int k = activeLane[j];
+                                const PathTracer::PrecomputedPrimary pre{hits[j], isects[j]};
+                                PixelSample ps = shadePrimaryRay(scene, integrator, rays[j], *laneSamplers[k], wantAovs,
+                                                                 wantPasses, cryptoLookup.get(), &pre);
+                                accum.addSample(px[k], py[k], ps.L);
+                                if (wantAovs) addAovs(aovs, px[k], py[k], ps);
+                                if (wantPasses) addPasses(passes, px[k], py[k], ps);
+                                ++local;
+                                if (adaptive && s + 1 < chunkEnd && s + 1 >= minSpp && ((s + 1) & 7) == 0 &&
+                                    accum.relativeError(px[k], py[k]) < threshold)
+                                    laneDone[k] = true;
+                            }
+                        }
                     }
                 }
             }

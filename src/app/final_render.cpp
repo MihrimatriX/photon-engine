@@ -257,7 +257,7 @@ void Application::startTurntable() {
                 CameraParams p = base;
                 p.eye = c.position();
                 RenderSettings frameRs = rs;
-                frameRs.seed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
+                frameRs.frameSeed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
                 session.begin(makeCamera(p, static_cast<float>(rs.width) / static_cast<float>(rs.height)), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }
@@ -266,7 +266,9 @@ void Application::startTurntable() {
                 applyImager(img, imager, ev);
                 char name[32];
                 std::snprintf(name, sizeof(name), "frame_%04d.png", i);
-                saveImagePNG(img, pathToUtf8(dir / name), tmo, ev);
+                const std::string framePath = pathToUtf8(dir / name);
+                if (!saveImagePNG(img, framePath, tmo, ev))
+                    throw std::runtime_error("Turntable karesi yazılamadı: " + framePath);
                 j.frame = i + 1;
                 auto prev = std::make_shared<Image>(std::move(img));
                 std::lock_guard<std::mutex> lk(j.mutex);

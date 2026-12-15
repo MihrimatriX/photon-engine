@@ -26,6 +26,8 @@ struct ImportedMesh {
     std::shared_ptr<Material> material; ///< nullptr → çağıran varsayılan malzemeyi verir
     std::string name;                   ///< parça adı (düğüm adı, malzeme dilimi varsa "düğüm · malzeme")
     std::string materialName;           ///< kaynak dosyadaki malzeme adı (yoksa boş); şablonlar eşler
+    /// glTF KHR_materials_variants: (varyant indeksi → alternatif malzeme).
+    std::vector<std::pair<int, std::shared_ptr<Material>>> variantMaterials;
 };
 
 struct ImportedNode {
@@ -56,7 +58,7 @@ struct ImportedCameraKey {
     float fStop = 0.0f;         ///< 0 = alan derinliği kapalı
 };
 
-/// DCC kamerası (FBX). Tek anahtar = sabit kamera; birden çok = her karede örneklenmiş animasyon.
+/// DCC kamerası (FBX, glTF). Tek anahtar = sabit kamera; birden çok = her karede örneklenmiş animasyon.
 struct ImportedCamera {
     std::string name;
     bool orthographic = false;
@@ -65,7 +67,29 @@ struct ImportedCamera {
     std::vector<ImportedCameraKey> keys;
 };
 
-/// DCC ışığı (FBX, USD), motor birimlerine dönüştürülmüş şiddetle. Konum/yön dosyanın dünya uzayında.
+/// Düğüm dönüşüm animasyonu (glTF/FBX): yerel TRS anahtarları (F7.20).
+struct ImportedNodeAnimKey {
+    float time = 0.0f;
+    Vec3f translation{0.0f};
+    Vec4f rotation{0.0f, 0.0f, 0.0f, 1.0f}; ///< xyzw kuaterniyon
+    Vec3f scale{1.0f};
+};
+
+struct ImportedNodeAnimation {
+    std::string clipName;
+    std::string nodeName;
+    std::vector<ImportedNodeAnimKey> keys;
+};
+
+/// Kesme düzlemi (Rhino ON_ClippingPlaneSurface, F4.20): n·p + d = 0.
+struct ImportedClippingPlane {
+    std::string name;
+    Vec3f normal{0.0f, 1.0f, 0.0f};
+    float d = 0.0f;
+    bool enabled = true;
+};
+
+/// DCC ışığı (FBX, USD, Rhino, glTF), motor birimlerine dönüştürülmüş şiddetle. Konum/yön dosyanın dünya uzayında.
 struct ImportedLight {
     enum class Type { Point, Spot, Directional, Area };
     Type type = Type::Point;
@@ -100,6 +124,9 @@ struct ImportedModel {
     std::vector<ImportedLight> lights;
     std::vector<ImportedEnvironment> environments; ///< ilki kullanılır
     std::vector<ImportedVolume> volumes;
+    std::vector<std::string> materialVariants;     ///< glTF KHR_materials_variants adları
+    std::vector<ImportedNodeAnimation> nodeAnimations; ///< glTF düğüm TRS animasyon izleri
+    std::vector<ImportedClippingPlane> clippingPlanes; ///< Rhino kesme düzlemleri (F4.20)
     std::vector<std::string> warnings;
     bool empty() const {
         return meshes.empty() && cameras.empty() && lights.empty() && environments.empty() && volumes.empty();

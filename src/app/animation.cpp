@@ -310,7 +310,7 @@ void Application::startAnimationRender() {
                     if (frameCam && endCam) frameCam->setShutterEnd(endCam->describeGpu());
                 }
                 RenderSettings frameRs = rs;
-                frameRs.seed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
+                frameRs.frameSeed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
                 session.begin(std::move(frameCam), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }
@@ -319,7 +319,9 @@ void Application::startAnimationRender() {
                 applyImager(img, imager, ev);
                 char fname[32];
                 std::snprintf(fname, sizeof(fname), "frame_%04d.png", i);
-                saveImagePNG(img, pathToUtf8(dir / fname), tmo, ev);
+                const std::string framePath = pathToUtf8(dir / fname);
+                if (!saveImagePNG(img, framePath, tmo, ev))
+                    throw std::runtime_error("Animasyon karesi yazılamadı: " + framePath);
                 j.frame = i + 1;
                 auto prev = std::make_shared<Image>(std::move(img));
                 std::lock_guard<std::mutex> lk(j.mutex);

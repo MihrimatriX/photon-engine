@@ -40,21 +40,34 @@ LabeledMaterial::LabeledMaterial(std::shared_ptr<const Material> base, const std
         l.frame(right, upAxis, n);
         const float w = l.width, h = l.height(), depth = l.effectiveDepth();
         Projection p;
+        p.mode = l.projection;
         // Eksenler kovaryant (M⁻ᵀ): dünya noktasının farkıyla iç çarpım, nesne uzayındaki iç çarpımın
         // aynısı. Eşit olmayan ölçek ve döndürme etiketi parçayla birlikte gerer.
         p.origin = objectToWorld.transformPoint(l.center);
         p.axisU = objectToWorld.transformNormal(right) * (1.0f / w);
         p.axisV = objectToWorld.transformNormal(upAxis) * (1.0f / h);
         p.normal = objectToWorld.transformNormal(n) * (1.0f / depth);
+        const Vec3f worldR = objectToWorld.transformVector(right * w);
+        const Vec3f worldU = objectToWorld.transformVector(upAxis * h);
+        const Vec3f worldN = objectToWorld.transformVector(n * depth);
+        p.worldWidth = std::max(1e-6f, worldR.length());
+        p.worldHeight = std::max(1e-6f, worldU.length());
+        p.worldRadius = std::max(1e-6f, worldN.length());
+        p.rightUnit = worldR / p.worldWidth;
+        p.upUnit = worldU / p.worldHeight;
+        p.normalUnit = worldN / p.worldRadius;
         p.twoSided = l.twoSided;
         p.flip = l.flip;
         p.opacity = std::clamp(l.opacity, 0.0f, 1.0f);
+        p.roughness = std::clamp(l.roughness, 0.0f, 1.0f);
+        p.metallic = std::clamp(l.metallic, 0.0f, 1.0f);
+        p.specular = std::clamp(l.specular, 0.0f, 1.0f);
         p.uvDensity = 0.5f * (p.axisU.length() + p.axisV.length());
         p.halfTexelU = 0.5f / static_cast<float>(std::max(1, l.pixels->width));
         p.halfTexelV = 0.5f / static_cast<float>(std::max(1, l.pixels->height));
+        p.color = l.pixels->color;
         p.alpha = l.pixels->alpha;
-        auto s = std::make_shared<DisneyMaterial>(Color3f(1.0f), std::clamp(l.metallic, 0.0f, 1.0f),
-                                                  std::clamp(l.roughness, 0.0f, 1.0f), std::clamp(l.specular, 0.0f, 1.0f));
+        auto s = std::make_shared<DisneyMaterial>(Color3f(1.0f), p.metallic, p.roughness, p.specular);
         s->setAlbedoImage(l.pixels->color);
         s->setRoundEdgeRadius(m_roundEdges);
         p.surface = std::move(s);
@@ -64,14 +77,54 @@ LabeledMaterial::LabeledMaterial(std::shared_ptr<const Material> base, const std
 
 float LabeledMaterial::coverage(size_t i, const SurfaceInteraction& si, Vec2f* uvOut) const {
     const Projection& p = m_proj[i];
-    const Vec3f d = si.point - p.origin;
-    const float s = d.dot(p.axisU) + 0.5f;
-    const float t = d.dot(p.axisV) + 0.5f;
-    if (!(s >= 0.0f && s <= 1.0f && t >= 0.0f && t <= 1.0f)) return 0.0f;
-    if (std::abs(d.dot(p.normal)) > 1.0f) return 0.0f;
-    if (!p.twoSided) {
-        const Vec3f& ng = si.ng.lengthSquared() > 0.0f ? si.ng : si.normal;
-        if (ng.dot(p.normal) <= 0.0f) return 0.0f;
+    float s = 0.0f, t = 0.0f;
+    if (p.mode == Label::Projection::Planar) {
+        const Vec3f d = si.point - p.origin;
+        s = d.dot(p.axisU) + 0.5f;
+        t = d.dot(p.axisV) + 0.5f;
+        if (!(s >= 0.0f && s <= 1.0f && t >= 0.0f && t <= 1.0f)) return 0.0f;
+        if (std::abs(d.dot(p.normal)) > 1.0f) return 0.0f;
+        if (!p.twoSided) {
+            const Vec3f& ng = si.ng.lengthSquared() > 0.0f ? si.ng : si.normal;
+            if (ng.dot(p.normal) <= 0.0f) return 0.0f;
+        }
+    } else if (p.mode == Label::Projection::Cylindrical) {
+        // Silindir ekseni etiketin merkezinden yarıçap kadar içeride (upUnit boyunca):
+        // etiket ön yüzde merkezlenip silindir çevresine gerçek yay uzunluğuyla sarılır.
+        const Vec3f cylCenter = p.origin - p.normalUnit * p.worldRadius;
+        const Vec3f q = si.point - cylCenter;
+        const float qr = q.dot(p.rightUnit);
+        const float qn = q.dot(p.normalUnit);
+        const float qu = q.dot(p.upUnit);
+        const float rho = std::hypot(qr, qn);
+        if (rho < 1e-6f || std::abs(rho - p.worldRadius) > p.worldRadius * 0.85f) return 0.0f;
+        const float phi = std::atan2(qr, qn);
+        s = (p.worldRadius * phi) / p.worldWidth + 0.5f;
+        t = qu / p.worldHeight + 0.5f;
+        if (!(s >= 0.0f && s <= 1.0f && t >= 0.0f && t <= 1.0f)) return 0.0f;
+        if (!p.twoSided) {
+            const Vec3f& ng = si.ng.lengthSquared() > 0.0f ? si.ng : si.normal;
+            const Vec3f radial = p.rightUnit * qr + p.normalUnit * qn;
+            if (ng.dot(radial) <= 0.0f) return 0.0f;
+        }
+    } else {
+        // Küresel izdüşüm: etiket merkezinin R arkasındaki küre merkezinden enlem-boylam sarımı.
+        const Vec3f sphCenter = p.origin - p.normalUnit * p.worldRadius;
+        const Vec3f q = si.point - sphCenter;
+        const float rLen = q.length();
+        if (rLen < 1e-6f || std::abs(rLen - p.worldRadius) > p.worldRadius * 0.85f) return 0.0f;
+        const float qr = q.dot(p.rightUnit);
+        const float qn = q.dot(p.normalUnit);
+        const float qu = q.dot(p.upUnit);
+        const float phi = std::atan2(qr, qn);
+        const float theta = std::asin(std::clamp(qu / rLen, -1.0f, 1.0f));
+        s = (p.worldRadius * phi) / p.worldWidth + 0.5f;
+        t = (p.worldRadius * theta) / p.worldHeight + 0.5f;
+        if (!(s >= 0.0f && s <= 1.0f && t >= 0.0f && t <= 1.0f)) return 0.0f;
+        if (!p.twoSided) {
+            const Vec3f& ng = si.ng.lengthSquared() > 0.0f ? si.ng : si.normal;
+            if (ng.dot(q) <= 0.0f) return 0.0f;
+        }
     }
     // Görüntü koordinatı: v aşağı (satır 0 görüntünün üstü). Kenar pikselinin yarısı içeride
     // tutulur, çift doğrusal okuma karşı kenara sarmasın.

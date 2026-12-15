@@ -95,6 +95,73 @@ TEST(ObjLoader, MtlDiffuseIsAssigned) {
     EXPECT_EQ(loaded.meshes[0]->numTriangles(), 1u);
 }
 
+TEST(ObjLoader, FullMtlPbrTexturesAndGlass) {
+    namespace fs = std::filesystem;
+    fs::path dir = fs::temp_directory_path() / "photon_obj_mtl_f417";
+    fs::create_directories(dir);
+    // 1x1 geçerli PNG doku
+    static const unsigned char kPng[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+        0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82};
+    for (const char* name : {"albedo.png", "bump.png", "rough.png", "metal.png", "emit.png"}) {
+        std::ofstream t(dir / name, std::ios::binary);
+        t.write(reinterpret_cast<const char*>(kPng), sizeof(kPng));
+    }
+    fs::path objPath = dir / "scene.obj";
+    fs::path mtlPath = dir / "scene.mtl";
+    {
+        std::ofstream mtl(mtlPath);
+        mtl << "newmtl car_paint\n"
+            << "Kd 0.8 0.1 0.1\n"
+            << "Pm 0.85\n"
+            << "Pr 0.25\n"
+            << "Pc 0.6\n"
+            << "Pcr 0.08\n"
+            << "Ke 0.2 0.05 0.0\n"
+            << "map_Kd albedo.png\n"
+            << "norm bump.png\n" // PBR uzantısı: normal haritası (map_Bump'ta içerik mavimsi olmalı)
+            << "map_Pr rough.png\n"
+            << "map_Pm metal.png\n"
+            << "map_Ke emit.png\n\n"
+            << "newmtl crystal_glass\n"
+            << "illum 7\n"
+            << "d 0.0\n"
+            << "Ni 1.52\n"
+            << "Tf 0.9 0.95 1.0\n";
+    }
+    {
+        std::ofstream obj(objPath);
+        obj << "mtllib scene.mtl\n"
+            << "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+            << "vt 0 0\nvt 1 0\nvt 0 1\n"
+            << "o Body\nusemtl car_paint\nf 1/1 2/2 3/3\n"
+            << "o Glass\nusemtl crystal_glass\nf 1/1 2/2 3/3\n";
+    }
+    auto loaded = ObjLoader::load(objPath.string(), nullptr);
+    fs::remove_all(dir);
+    ASSERT_EQ(loaded.materials.size(), 2u);
+    auto* paint = dynamic_cast<DisneyMaterial*>(loaded.materials[0].get());
+    ASSERT_NE(paint, nullptr);
+    EXPECT_NEAR(paint->metallic(), 0.85f, 1e-4f);
+    EXPECT_NEAR(paint->roughness(), 0.25f, 1e-4f);
+    EXPECT_NEAR(paint->clearCoat(), 0.6f, 1e-4f);
+    EXPECT_NEAR(paint->clearCoatRoughness(), 0.08f, 1e-4f);
+    EXPECT_NEAR(paint->emission().r, 0.2f, 1e-4f);
+    EXPECT_FALSE(paint->albedoMap().empty());
+    EXPECT_FALSE(paint->normalMap().empty());
+    EXPECT_FALSE(paint->roughnessMap().empty());
+    EXPECT_FALSE(paint->metalnessMap().empty());
+    EXPECT_FALSE(paint->emissionMap().empty());
+
+    auto* glass = dynamic_cast<Dielectric*>(loaded.materials[1].get());
+    ASSERT_NE(glass, nullptr);
+    EXPECT_NEAR(glass->ior(), 1.52f, 1e-4f);
+    EXPECT_NEAR(glass->tint().b, 1.0f, 1e-4f);
+}
+
 // F4.17: MTL'nin tamamı eşlenir (parlaklık, PBR uzantısı, dokular, saydamlık, ışıma, cam) ve aynı
 // malzemeyi kullanan parçalar onu paylaşır.
 TEST(ObjLoader, MtlMapsToEditableMaterials) {
@@ -160,7 +227,7 @@ TEST(ObjLoader, MtlMapsToEditableMaterials) {
     auto* ghost = dynamic_cast<DisneyMaterial*>(loaded.materials[3].get());
     ASSERT_NE(ghost, nullptr);
     EXPECT_NEAR(ghost->baseOpacity(), 0.25f, 1e-4f);
-    EXPECT_NEAR(ghost->emissionColor().r, 2.0f, 1e-4f);
-    EXPECT_NEAR(ghost->emissionColor().b, 0.5f, 1e-4f);
+    EXPECT_NEAR(ghost->emission().r, 2.0f, 1e-4f);
+    EXPECT_NEAR(ghost->emission().b, 0.5f, 1e-4f);
     fs::remove_all(dir);
 }

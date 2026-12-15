@@ -7,6 +7,7 @@ add_library(photon_materials STATIC
     microfacet.cpp
     label.cpp
     labeled_material.cpp
+    hair_bsdf.cpp
 )
 
 target_link_libraries(photon_materials PUBLIC photon_core photon_geometry)

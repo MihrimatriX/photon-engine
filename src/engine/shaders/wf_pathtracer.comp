@@ -71,6 +71,7 @@ void main() {
     uint px = idx % u.dims.x;
     uint py = idx / u.dims.x;
     uint rng = initRng(px, py, pc.sampleIdx);
+    initBlueNoise(px, py, pc.sampleIdx);
     vec3 ro, rd;
     float rayTime;
     generateCameraRay(px, py, rng, ro, rd, rayTime);
@@ -162,6 +163,11 @@ void main() {
     uint pixIdx = hw.meta.x;
     GpuPathState st = wfPaths[pixIdx];
 
+    if (pc.bounce == 0u) {
+        initBlueNoise(pixIdx % u.dims.x, pixIdx / u.dims.x, pc.sampleIdx);
+        g_bnDim = 3u;
+    }
+
     vec3 ro = rw.origin_tMin.xyz;
     vec3 rd = rw.dir_tMax.xyz;
     vec3 throughput = st.throughput_t.rgb;
@@ -187,6 +193,108 @@ void main() {
     uint totalLights = nExplicit + (hasEnv ? 1u : 0u);
     float lightPmfAll = totalLights > 0u ? (1.0 / float(totalLights)) : 0.0;
     uint passBase = pixIdx * PASS_STRIDE;
+
+    // Heterojen ızgara hacimleri: delta izleme + emisyon + saçılma
+    uint volCount = floatBitsToUint(u.camEndVert_p.w);
+    if (volCount > 0u) {
+        float segT = (hw.meta.y != 0u) ? hw.tuv_prim.x : INF_T;
+        int hitVolIdx;
+        float volT;
+        vec3 volEmit;
+        sampleVolumes(ro, rd, segT, rng, hitVolIdx, volT, volEmit);
+        if (max(volEmit.r, max(volEmit.g, volEmit.b)) > 0.0) {
+            vec3 c = throughput * volEmit;
+            if (diffBounces >= 2u && clampInd > 0.0) {
+                float mx = max(c.r, max(c.g, c.b));
+                if (mx > clampInd) c *= clampInd / mx;
+            }
+            if (isFiniteVec3(c)) {
+                outBeauty[pixIdx].rgb += c;
+                if (wantPasses) {
+                    if (pc.bounce == 0u) outPasses[passBase + 6u].rgb += c;
+                    else {
+                        bool dir = (pc.bounce == 1u);
+                        outPasses[passBase + (dir ? 0u : 1u)].rgb += c * st.firstLobe0.rgb;
+                        outPasses[passBase + (dir ? 2u : 3u)].rgb += c * st.firstLobe1.rgb;
+                        outPasses[passBase + (dir ? 4u : 5u)].rgb += c * st.firstLobe2.rgb;
+                    }
+                    if (nGroups > 0u) outPasses[passBase + 8u].rgb += c;
+                }
+            }
+        }
+        if (hitVolIdx >= 0) {
+            if (pc.bounce == 0u) outBeauty[pixIdx].w += 1.0;
+            if (pc.bounce >= u.counts.w) return;
+            GpuVolume hv = volumes[hitVolIdx];
+            vec3 vAlb = hv.albedo_emitStr.rgb;
+            if (max(vAlb.r, max(vAlb.g, vAlb.b)) <= 0.0) return;
+            vec3 vp = ro + rd * volT;
+            float vg = hv.voxScale_aniso.w;
+            if (firstSeg) {
+                firstSeg = false;
+                if (wantAovs) {
+                    outAovs[pixIdx * 3u + 0u] += vec4(clamp(vAlb, vec3(0.0), vec3(1.0)), 1.0);
+                    outAovs[pixIdx * 3u + 1u] += vec4(0.0, 0.0, 0.0, volT);
+                    outAovs[pixIdx * 3u + 2u] += vec4(vp, 0.0);
+                }
+            }
+            if (totalLights > 0u) {
+                LightSampleGpu ls = sampleOneLight(vp, vec3(0.0), 0u, rng);
+                if (ls.valid) {
+                    float phase = henyeyGreenstein(dot(rd, ls.wi), vg);
+                    if (phase > 0.0) {
+                        float w = ls.delta ? 1.0 : powerHeuristic(1.0, ls.pdf, 1.0, phase);
+                        vec3 c = throughput * vAlb * ls.Li * (phase * w / ls.pdf);
+                        if (diffBounces >= 1u && clampInd > 0.0) {
+                            float mx = max(c.r, max(c.g, c.b));
+                            if (mx > clampInd) c *= clampInd / mx;
+                        }
+                        if (isFiniteVec3(c) && max(c.r, max(c.g, c.b)) > 0.0) {
+                            uint slot = atomicAdd(wfCounters[2], 1u);
+                            GpuShadowWork sw;
+                            sw.origin_tMin = vec4(vp, 1e-4);
+                            sw.dir_tMax = vec4(ls.wi, ls.dist);
+                            uint lIdxP1 = uint(ls.lightIdx + 1);
+                            uint meta = (ls.groupIdx & 0xFFu) | ((lIdxP1 & 0xFFFFu) << 8u);
+                            sw.contrib_group = vec4(c, uintBitsToFloat(meta));
+                            sw.meta = uvec4(pixIdx, pc.bounce == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
+                            wfShadows[slot] = sw;
+                        }
+                    }
+                }
+            }
+            vec3 wiV = sampleHenyeyGreenstein(rd, vg, rand2(rng));
+            float phasePdf = henyeyGreenstein(dot(rd, wiV), vg);
+            if (wantPasses && pc.bounce == 0u) {
+                st.firstLobe0.rgb = vec3(1.0);
+                st.firstLobe1.rgb = vec3(0.0);
+                st.firstLobe2.rgb = vec3(0.0);
+            }
+            throughput *= vAlb;
+            if (!isFiniteVec3(throughput)) return;
+            if (pc.bounce >= 3u) {
+                float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)) * st.pad.x, 0.05, 0.99);
+                if (rand1(rng) >= pRR) return;
+                throughput /= pRR;
+            }
+            st.throughput_t = vec4(throughput, rayTime);
+            st.radiance_pdf.w = phasePdf;
+            uint newFlags = (firstSeg ? 4u : 0u) | (((diffBounces + 1u) & 0xFFu) << 16u);
+            st.lastPos_spec = vec4(vp, uintBitsToFloat(newFlags));
+            st.lastNorm_rng = vec4(0.0, 0.0, 0.0, uintBitsToFloat(rng));
+            wfPaths[pixIdx] = st;
+
+            uint nextQueue = 1u - pc.pingPong;
+            uint outIdx = atomicAdd(wfCounters[nextQueue], 1u);
+            GpuRayWork nr;
+            nr.origin_tMin = vec4(vp, 1e-4);
+            nr.dir_tMax = vec4(wiV, INF_T);
+            nr.meta = uvec4(pixIdx, VIS_DIFFUSE, floatBitsToUint(rayTime), 0u);
+            if (nextQueue == 0u) wfRaysA[outIdx] = nr;
+            else wfRaysB[outIdx] = nr;
+            return;
+        }
+    }
 
     if (hw.meta.y == 0u) {
         if (firstSeg && wantAovs) {
@@ -242,9 +350,9 @@ void main() {
     hi.u = hw.tuv_prim.y;
     hi.v = hw.tuv_prim.z;
     hi.primIdx = floatBitsToUint(hw.tuv_prim.w);
-    SurfHit sh = resolveHit(hi, ro, rd, rayTime);
-    ResolvedMat rm = resolveMaterial(sh.matIdx, sh);
     vec3 wo = -rd;
+    SurfHit sh = resolveHit(hi, ro, rd, rayTime);
+    ResolvedMat rm = resolveMaterial(sh.matIdx, sh, wo);
 
     if (firstSeg) {
         firstSeg = false;
@@ -332,7 +440,56 @@ void main() {
     BsdfSampleGpu bs = sampleBsdf(rm, wo, sh, rng);
     if (!bs.valid) return;
 
-    if (bs.passThrough) {
+    if (bs.subsurface) {
+        if (wantPasses && pc.bounce == 0u) {
+            st.firstLobe0.rgb = vec3(1.0);
+            st.firstLobe1.rgb = vec3(0.0);
+            st.firstLobe2.rgb = vec3(0.0);
+        }
+        throughput *= bs.sssWeight;
+        if (!isFiniteVec3(throughput)) return;
+        if (!randomWalkSubsurfaceGpu(sh, bs.wi, rm.baseColor, rayTime, rng, throughput)) return;
+        // Çıkış köşesinde beyaz Lambert NEE + sonraki sekme
+        if (totalLights > 0u) {
+            LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, rng);
+            if (ls.valid) {
+                float cosL = dot(ls.wi, sh.n);
+                if (cosL > 0.0) {
+                    float bPdf = cosL * INV_PI;
+                    float w = ls.delta ? 1.0 : powerHeuristic(1.0, ls.pdf, 1.0, bPdf);
+                    vec3 c = throughput * (INV_PI * cosL * w / ls.pdf) * ls.Li;
+                    if (isFiniteVec3(c) && max(c.r, max(c.g, c.b)) > 0.0) {
+                        uint slot = atomicAdd(wfCounters[2], 1u);
+                        GpuShadowWork sw;
+                        sw.origin_tMin = vec4(offsetOrigin(sh.p, sh.ng, ls.wi), 1e-4);
+                        sw.dir_tMax = vec4(ls.wi, ls.dist);
+                        uint lIdxP1 = uint(ls.lightIdx + 1);
+                        uint meta = (ls.groupIdx & 0xFFu) | ((lIdxP1 & 0xFFFFu) << 8u);
+                        sw.contrib_group = vec4(c, uintBitsToFloat(meta));
+                        sw.meta = uvec4(pixIdx, pc.bounce == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
+                        wfShadows[slot] = sw;
+                    }
+                }
+            }
+        }
+        vec3 fs, ft;
+        makeFrame(sh.n, fs, ft);
+        vec3 wl = cosineSampleHemisphere(rand2(rng));
+        vec3 wiExit = normalize(toWorld(wl, fs, ft, sh.n));
+        lastBsdfPdf = max(wl.z, 1e-6) * INV_PI;
+        lastPoint = sh.p;
+        lastNormal = sh.n;
+        prevSlot = sh.linkSlot;
+        specBounce = false;
+        ++diffBounces;
+        camRay = false;
+        bs.wi = wiExit;
+        bs.passThrough = false;
+        bs.refracted = false;
+        bs.delta = false;
+        bs.lobeFrac0 = vec3(1.0);
+        bs.lobeFrac1 = vec3(0.0);
+    } else if (bs.passThrough) {
         throughput *= bs.f * (abs(dot(bs.wi, sh.n)) / bs.pdf);
         if (!isFiniteVec3(throughput)) return;
     } else {
@@ -398,7 +555,8 @@ void main() {
     uint groupIdx = meta & 0xFFu;
     int lightIdx = int((meta >> 8u) & 0xFFFFu) - 1;
 
-    vec3 vis = traceShadowTransmittance(sw.origin_tMin.xyz, sw.dir_tMax.xyz, sw.dir_tMax.w, rayTime, lightIdx);
+    uint vrng = pcgHash(pixIdx ^ floatBitsToUint(sw.origin_tMin.x) ^ pc.sampleIdx * 9781u ^ i * 0x9e3779b9u);
+    vec3 vis = traceShadowTransmittance(sw.origin_tMin.xyz, sw.dir_tMax.xyz, sw.dir_tMax.w, rayTime, lightIdx, vrng);
     vec3 added = sw.contrib_group.rgb * vis;
     if (!isFiniteVec3(added) || max(added.r, max(added.g, added.b)) <= 0.0) return;
 

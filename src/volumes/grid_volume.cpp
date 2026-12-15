@@ -468,4 +468,63 @@ float GridVolume::transmittance(const Vec3f& o, const Vec3f& d, float tMax, RNG&
     return T;
 }
 
+GridVolume::GpuVolumeExport GridVolume::exportGpuData(int maxAxisRes) const {
+    GpuVolumeExport out;
+    if (!m_valid) return out;
+    out.worldToRefIndex = m_refWorldToIndex.matrix();
+    out.majLo = m_lo;
+    out.majCell = m_cell;
+    out.emitFloor = m_emitFloor;
+    for (int a = 0; a < 3; ++a) out.majRes[a] = m_res[a];
+
+    const size_t majCount = static_cast<size_t>(m_res[0]) * m_res[1] * m_res[2];
+    out.majPacked.resize(majCount);
+    for (size_t i = 0; i < majCount; ++i) {
+        out.majPacked[i] = m_emits[i] ? -(m_maj[i] + 1.0f) : m_maj[i];
+    }
+
+    // Referans indis kutusunun köşeleri: [m_lo, m_lo + m_res * m_cell]
+    const int cap = std::clamp(maxAxisRes, 8, 192);
+    Vec3f extent(static_cast<float>(m_res[0]) * m_cell,
+                 static_cast<float>(m_res[1]) * m_cell,
+                 static_cast<float>(m_res[2]) * m_cell);
+    out.voxOrigin = m_lo;
+    for (int a = 0; a < 3; ++a) {
+        const int natural = std::max(2, static_cast<int>(std::ceil(extent[a])) + 1);
+        out.voxRes[a] = std::min(natural, cap);
+        out.voxScale[a] = extent[a] > 1e-6f ? static_cast<float>(out.voxRes[a] - 1) / extent[a] : 1.0f;
+    }
+
+    const size_t voxCount = static_cast<size_t>(out.voxRes[0]) * out.voxRes[1] * out.voxRes[2];
+    auto bakeGrid = [&](const GridRef& g, std::vector<float>& dst) {
+        dst.assign(voxCount, 0.0f);
+        for (int z = 0; z < out.voxRes[2]; ++z) {
+            const float pz = out.voxOrigin.z + static_cast<float>(z) / out.voxScale.z;
+            for (int y = 0; y < out.voxRes[1]; ++y) {
+                const float py = out.voxOrigin.y + static_cast<float>(y) / out.voxScale.y;
+                const size_t rowBase = static_cast<size_t>(out.voxRes[0]) * (static_cast<size_t>(y) +
+                                       static_cast<size_t>(out.voxRes[1]) * static_cast<size_t>(z));
+                for (int x = 0; x < out.voxRes[0]; ++x) {
+                    const float px = out.voxOrigin.x + static_cast<float>(x) / out.voxScale.x;
+                    dst[rowBase + static_cast<size_t>(x)] = sampleRef(g, Vec3f(px, py, pz));
+                }
+            }
+        }
+    };
+
+    if (m_density.grid) {
+        out.hasDensity = true;
+        bakeGrid(m_density, out.density);
+    }
+    if (m_temperature.grid) {
+        out.hasTemperature = true;
+        bakeGrid(m_temperature, out.temperature);
+    }
+    if (m_emission.grid) {
+        out.hasEmissionGrid = true;
+        bakeGrid(m_emission, out.emission);
+    }
+    return out;
+}
+
 } // namespace photon

@@ -9,6 +9,7 @@
 ///
 /// All paths are UTF-8. All images are top row first.
 
+#include "core/color/color_management.h"
 #include "core/image/image.h"
 #include "core/image/tone_mapping.h"
 #include <string>
@@ -101,5 +102,27 @@ std::optional<Image> loadImageLDR(const std::string& path,
 /// Decode a PNG/JPG/TGA (or WebP) blob already in memory. Empty if it cannot be read.
 std::optional<Image> loadImageLDRMemory(const unsigned char* bytes, int size,
                                         TextureEncoding encoding = TextureEncoding::SRGB);
+
+/// PNG cICP (Coding-Independent Code Points) kutucuğu (F7.19).
+struct PngCicp {
+    uint8_t colorPrimaries = 1;    ///< 1=Rec.709/sRGB, 12=Display P3, 9=Rec.2020
+    uint8_t transferFunction = 13; ///< 13=sRGB, 16=SMPTE ST.2084 PQ
+    uint8_t matrixCoeffs = 0;      ///< 0=Identity (RGB)
+    uint8_t fullRange = 1;         ///< 1=Full range
+};
+
+/// Geniş gamut / HDR PNG dışa aktarımı (Display P3, Rec.2100 PQ veya sRGB) + CRC32 doğrulamalı
+/// PNG cICP kutucuğu (F7.19). @p peakNits PQ çıkışında 1.0 doğrusal beyazın nit karşılığıdır (vars. 100).
+bool saveImagePNGColorSpace(const Image& img, const std::string& path,
+                            ToneMapOperator tmo, float exposureEV,
+                            OutputColorSpace outSpace, bool dither = true, float peakNits = 100.0f);
+
+/// PNG dosyasındaki cICP kutucuğunu okur; yoksa std::nullopt döner.
+std::optional<PngCicp> readPngCicp(const std::string& path);
+
+/// Geniş gamut EXR dışa aktarımı (ACEScg / Rec.2020 / Rec.709): pikselleri hedef uzaya dönüştürür
+/// ve EXR başlığına colorSpace metin özniteliği yazar (F7.19).
+bool saveImageEXRColorSpace(const Image& img, const std::string& path,
+                            OutputColorSpace outSpace, ExrCompression compression = ExrCompression::Zip);
 
 } // namespace photon

@@ -12,9 +12,9 @@
 #include "materials/dielectric.h"
 #include "materials/disney.h"
 #include <algorithm>
-#include <cmath>
 #include <unordered_map>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -186,6 +186,8 @@ std::shared_ptr<Material> materialFromMtl(const tinyobj::material_t& m, const st
         if (ke.isBlack()) d->setEmission(Color3f(1.0f));
         d->setEmissionMap(emitFile);
     }
+    // disp / map_Disp: yükseklik haritası → yer değiştirme (genlik malzeme ayarlarından verilir).
+    if (const std::string f = resolveMtlTexture(m.displacement_texname, baseDir); !f.empty()) d->setDisplacementMap(f);
     return d;
 }
 
@@ -202,7 +204,8 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
     std::vector<tinyobj::material_t> materials;
     std::string warn, err;
 
-    std::string baseDir = std::filesystem::path(path).parent_path().string();
+    std::filesystem::path baseDirPath = std::filesystem::path(path).parent_path();
+    std::string baseDir = baseDirPath.string();
     // triangulate=false so n-gons reach the fan below instead of being pre-split and the fv!=3 drop.
     bool ret = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err, path.c_str(),
                                 baseDir.empty() ? nullptr : baseDir.c_str(), false);
@@ -227,6 +230,7 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
     size_t triCount = 0;
     size_t cornerCount = 0;
     std::unordered_map<int, std::shared_ptr<Material>> mtlMaterials; // MTL sırası → paylaşılan malzeme
+    const std::filesystem::path mtlDir = std::filesystem::path(pathFromUtf8(path)).parent_path();
 
     for (const auto& shape : shapes) {
         // Bir OBJ şekli birden çok "usemtl" içerebilir. Her malzeme kimliği için ayrı bir kova
@@ -335,7 +339,7 @@ ObjLoadResult ObjLoader::load(const std::string& path, const Material* defaultMa
             if (bucket.matId >= 0 && bucket.matId < static_cast<int>(materials.size())) {
                 const auto& mtl = materials[static_cast<size_t>(bucket.matId)];
                 std::shared_ptr<Material>& shared = mtlMaterials[bucket.matId];
-                if (!shared) shared = materialFromMtl(mtl, std::filesystem::path(pathFromUtf8(path)).parent_path());
+                if (!shared) shared = materialFromMtl(mtl, mtlDir);
                 owned = shared;
                 matPtr = owned.get();
                 mtlName = mtl.name;

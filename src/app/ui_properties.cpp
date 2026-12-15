@@ -187,7 +187,8 @@ void Application::drawProperties() {
                         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 6);
                         if (ImGui::DragFloat("##su", &s, 0.005f, 0.001f, 1000.0f, "%.3f")) {
                             undoPoint(*this, ImGui::GetID("su"));
-                            const float k = s / std::max(1e-6f, trs.s.y);
+                            s = (!std::isfinite(s) || std::abs(s) < 1e-6f) ? 1e-6f : s;
+                            const float k = s / std::max(1e-6f, std::abs(trs.s.y));
                             trs.s = Vec3f(trs.s.x * k, s, trs.s.z * k);
                             changed = true;
                         }
@@ -196,7 +197,12 @@ void Application::drawProperties() {
                         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 6);
                         if (ImGui::DragFloat3("##s", s, 0.005f, 0.001f, 1000.0f, "%.3f")) {
                             undoPoint(*this, ImGui::GetID("s"));
-                            trs.s = Vec3f(s[0], s[1], s[2]);
+                            auto clampS = [](float v) {
+                                if (!std::isfinite(v)) return 1.0f;
+                                if (std::abs(v) < 1e-6f) return v < 0.0f ? -1e-6f : 1e-6f;
+                                return v;
+                            };
+                            trs.s = Vec3f(clampS(s[0]), clampS(s[1]), clampS(s[2]));
                             changed = true;
                         }
                     }
@@ -206,6 +212,12 @@ void Application::drawProperties() {
                     ui::EndProps();
                 }
                 if (changed) {
+                    auto safeScale = [](float v) {
+                        if (!std::isfinite(v)) return 1.0f;
+                        if (std::abs(v) < 1e-6f) return v < 0.0f ? -1e-6f : 1e-6f;
+                        return v;
+                    };
+                    trs.s = Vec3f(safeScale(trs.s.x), safeScale(trs.s.y), safeScale(trs.s.z));
                     node->localTransform = ui::compose(trs);
                     markDocumentChanged(true);
                 }
@@ -1071,9 +1083,9 @@ void Application::drawMaterialProps() {
         }
     }
     {
-        const Color3f e = d->emissionColor();
+        const Color3f e = d->emission();
         const float strength = std::max(e.r, std::max(e.g, e.b));
-        if (ui::Section(ICON_LIGHTBULB, "Işık yayma", strength > 0.0f)) {
+        if (ui::Section(ICON_LIGHTBULB, "Işık yayma", strength > 0.0f || !d->emissionMap().empty())) {
             Color3f ec = strength > 0.0f ? e / strength : Color3f(1.0f);
             float s = strength;
             bool changed = false;
@@ -1094,28 +1106,50 @@ void Application::drawMaterialProps() {
             }
         }
     }
-    if (ui::Section(ICON_IMAGE, "Dokular", !d->albedoMap().empty() || !d->normalMap().empty())) {
+    if (ui::Section(ICON_IMAGE, "Dokular",
+                    !d->albedoMap().empty() || !d->normalMap().empty() || !d->emissionMap().empty() ||
+                        !d->displacementMap().empty())) {
         if (ui::BeginProps("tex", 0.34f)) {
+            const uint64_t targetUid = holders.front()->uid;
             std::string a = d->albedoMap(), nm = d->normalMap(), r = d->roughnessMap(), m = d->metalnessMap(),
-                        o = d->opacityMap(), em = d->emissionMap();
-            if (textureSlot("Taban rengi", a)) { pushUndo(); editLive([&] { d->setAlbedoMap(a); }); }
-            if (textureSlot("Normal", nm)) { pushUndo(); editLive([&] { d->setNormalMap(nm); }); }
-            if (textureSlot("Pürüzlülük", r)) { pushUndo(); editLive([&] { d->setRoughnessMap(r); }); }
-            if (textureSlot("Metalik", m)) { pushUndo(); editLive([&] { d->setMetalnessMap(m); }); }
-            if (textureSlot("Opaklık", o)) {
-                pushUndo();
-                editLive([&] { d->setOpacityMap(o); });
-                markDocumentChanged(true);
-            }
-            if (textureSlot("Işıma", em)) {
-                // Ekran, LED panel, ışıklı tabela: doku yayım rengiyle çarpılır. Güç 0 ise doku
-                // görünmezdi; ilk atamada beyaz × 1 verilir.
-                pushUndo();
-                editLive([&] {
-                    d->setEmissionMap(em);
-                    if (!em.empty() && d->emissionColor().isBlack()) d->setEmission(Color3f(1.0f));
-                });
-                markDocumentChanged(true);
+                        o = d->opacityMap(), em = d->emissionMap(), disp = d->displacementMap();
+            if (textureSlot("Taban rengi", a)) applyTextureSlotAsync(targetUid, TextureSlot::Albedo, a);
+            if (textureSlot("Normal", nm)) applyTextureSlotAsync(targetUid, TextureSlot::Normal, nm);
+            if (textureSlot("Pürüzlülük", r)) applyTextureSlotAsync(targetUid, TextureSlot::Roughness, r);
+            if (textureSlot("Metalik", m)) applyTextureSlotAsync(targetUid, TextureSlot::Metalness, m);
+            if (textureSlot("Opaklık", o)) applyTextureSlotAsync(targetUid, TextureSlot::Opacity, o);
+            // Ekran, LED panel, ışıklı tabela: doku yayım rengiyle çarpılır (güç 0 ise ilk atamada beyaz × 1).
+            if (textureSlot("Işıma", em)) applyTextureSlotAsync(targetUid, TextureSlot::Emission, em);
+            if (textureSlot("Yer değiştirme", disp)) applyTextureSlotAsync(targetUid, TextureSlot::Displacement, disp);
+            if (!d->displacementMap().empty() || d->displacementImage()) {
+                float ds = d->displacementScale();
+                ui::Prop("Genlik", "Yerel birim cinsinden yer değiştirme yüksekliği (0 = kapalı)");
+                if (ui::SliderF("##ds", &ds, -1.0f, 1.0f, "%.3f")) {
+                    undoPoint(*this, ImGui::GetID("ds"));
+                    editLive([&] { d->setDisplacementScale(ds); });
+                    markDocumentChanged(true);
+                }
+                float dm = d->displacementMidlevel();
+                ui::Prop("Orta düzey", "Sıfır yer değiştirmeye karşılık gelen piksel değeri (genelde 0.5)");
+                if (ui::SliderF("##dm", &dm, 0.0f, 1.0f, "%.2f")) {
+                    undoPoint(*this, ImGui::GetID("dm"));
+                    editLive([&] { d->setDisplacementMidlevel(dm); });
+                    markDocumentChanged(true);
+                }
+                int dl = d->displacementSubdivLevel();
+                ui::Prop("Alt-bölüm", "Yer değiştirme öncesi üçgen alt-bölümleme seviyesi (0..5)");
+                if (ImGui::SliderInt("##dl", &dl, 0, 5)) {
+                    pushUndo();
+                    editLive([&] { d->setDisplacementSubdivLevel(dl); });
+                    markDocumentChanged(true);
+                }
+                bool dv = d->displacementVector();
+                ui::Prop("Vektör haritası", "Teğet uzayı RGB vektör yer değiştirmesi");
+                if (ui::Toggle("dvec", &dv)) {
+                    pushUndo();
+                    editLive([&] { d->setDisplacementVector(dv); });
+                    markDocumentChanged(true);
+                }
             }
             ui::EndProps();
         }
@@ -1288,23 +1322,24 @@ void Application::drawEnvironmentProps() {
         if (m_s.selKind == SelectionKind::Ground) {
             ImGui::TextColored(pal.accent, ICON_MOUSE_POINTER_2 "  Zemin seçili");
         }
+        bool groundChanged = false;
         if (ui::BeginProps("ground")) {
             ui::Prop("Zemin");
             bool g = e.groundEnabled;
             if (ui::Toggle("ge", &g)) {
                 pushUndo();
                 e.groundEnabled = g;
-                changed = true;
+                groundChanged = true;
             }
             if (e.groundEnabled) {
                 ui::Prop("Renk");
-                if (colorEdit("##gc", e.groundColor)) { undoPoint(*this, ImGui::GetID("gc")); changed = interactive = true; }
+                if (colorEdit("##gc", e.groundColor)) { undoPoint(*this, ImGui::GetID("gc")); groundChanged = interactive = true; }
                 ui::Prop("Pürüzlülük", "Düşük değer zemine yansıma verir (parlak stüdyo zemini)");
                 float r = e.groundRoughness;
                 if (ui::SliderF("##gr", &r, 0.02f, 1.0f, "%.2f")) {
                     undoPoint(*this, ImGui::GetID("gr"));
                     e.groundRoughness = r;
-                    changed = interactive = true;
+                    groundChanged = interactive = true;
                 }
                 ui::Prop("Gölge yakalayıcı", "Kamera zemini değil arka planı görür; yalnız gölgeler arka planın "
                                              "üstüne biner. Şeffaf arka planla gölgeli PNG (kompozisyon için)");
@@ -1312,15 +1347,19 @@ void Application::drawEnvironmentProps() {
                 if (ui::Toggle("gsc", &sc)) {
                     pushUndo();
                     e.groundShadowOnly = sc;
-                    changed = true;
+                    groundChanged = true;
                 }
             }
             ui::EndProps();
         }
         ui::Hint(e.groundShadowOnly ? "Gölge yakalayıcı açık: yansımalar ve sekme ışığı için zemin hâlâ vardır."
                                     : "Zemin, sahnedeki modellerin altına otomatik yerleşir ve gölgeleri taşır.");
+        if (groundChanged) {
+            markDocumentChanged(interactive);
+            return;
+        }
     }
-    if (changed) markDocumentChanged(interactive);
+    if (changed) updateEnvironmentFast(interactive);
 }
 
 void Application::drawLightProps() {

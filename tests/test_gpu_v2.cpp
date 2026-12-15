@@ -9,20 +9,28 @@
 
 #include "camera/perspective_camera.h"
 #include "core/image/cryptomatte.h"
+#include "core/image/image.h"
 #include "core/math/transform.h"
 #include "engine/render_device.h"
+#include "engine/renderer.h"
 #include "engine/scene.h"
 #include "engine/vulkan_device.h"
+#include "geometry/cylinder.h"
+#include "geometry/disk.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
 #include "lights/area_light.h"
 #include "lights/environment_light.h"
 #include "lights/shape_lights.h"
+#include "materials/dielectric.h"
 #include "materials/disney.h"
+#include "materials/label.h"
+#include "materials/labeled_material.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
 #include "scene/primitives.h"
+#include "volumes/grid_volume.h"
 
 #include <algorithm>
 #include <functional>
@@ -38,6 +46,41 @@ bool hasVulkanDevice() {
     for (const DeviceInfo& d : enumerateDevices())
         if (d.usable && d.kind == DeviceKind::Vulkan) return true;
     return false;
+}
+
+// Süreç boyunca tek bir VulkanDevice paylaş: yazılım Vulkan'da (llvmpipe) SPIR-V boru
+// hatları yalnızca bir kez JIT derlenir, testler arasında sahne setScene() ile değişir.
+struct SharedVulkanHolder {
+    std::unique_ptr<RenderDevice> dev;
+    std::string err;
+    bool attempted = false;
+};
+
+SharedVulkanHolder& vulkanHolder() {
+    static SharedVulkanHolder h;
+    return h;
+}
+
+class VulkanCleanupEnv : public ::testing::Environment {
+public:
+    void TearDown() override {
+        vulkanHolder().dev.reset();
+    }
+};
+
+RenderDevice* sharedVulkanDevice(std::string* errOut = nullptr) {
+    static bool envRegistered = [] {
+        ::testing::AddGlobalTestEnvironment(new VulkanCleanupEnv());
+        return true;
+    }();
+    (void)envRegistered;
+    auto& h = vulkanHolder();
+    if (!h.attempted) {
+        h.attempted = true;
+        h.dev = createDevice("vulkan:0", &h.err);
+    }
+    if (errOut) *errOut = h.err;
+    return h.dev.get();
 }
 
 std::shared_ptr<TriangleMesh> makeQuad(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, const Vec3f& p3,
@@ -149,7 +192,7 @@ TEST(VulkanV2, RayQueryHardwareRtMatchesComputeAndCpu) {
     Image imgCpu = renderOn(*cpu, cam, rs);
 
     std::string err;
-    auto gpu = createDevice("vulkan:0", &err);
+    auto* gpu = sharedVulkanDevice(&err);
     ASSERT_NE(gpu, nullptr) << err;
     gpu->setScene(scene);
 
@@ -181,7 +224,7 @@ TEST(VulkanV2, WavefrontMatchesMegakernelAndCpu) {
     cpu->setScene(scene);
     Image imgCpu = renderOn(*cpu, cam, rs);
 
-    auto gpu = createDevice("vulkan:0");
+    auto* gpu = sharedVulkanDevice();
     ASSERT_NE(gpu, nullptr);
     gpu->setScene(scene);
 
@@ -291,7 +334,7 @@ TEST(VulkanV2, GpuVisibilityLightLinkMotionBlurLightGroupsCryptoMatchCpu) {
     rs.denoiseEnabled = false;
     rs.gpuMode = GpuMode::RayQuery;
 
-    auto gpu = createDevice("vulkan:0");
+    auto* gpu = sharedVulkanDevice();
     ASSERT_NE(gpu, nullptr);
     gpu->setScene(scene);
 
@@ -383,9 +426,9 @@ TEST(VulkanV2, IncrementalMaterialAndLightUpdate) {
     scene->buildAccelerator();
 
     std::string err;
-    auto dev = createDevice("vulkan:0", &err);
+    auto* dev = sharedVulkanDevice(&err);
     ASSERT_NE(dev, nullptr) << err;
-    auto* vkDev = dynamic_cast<VulkanDevice*>(dev.get());
+    auto* vkDev = dynamic_cast<VulkanDevice*>(dev);
     ASSERT_NE(vkDev, nullptr);
 
     PerspectiveCamera cam(Vec3f(0.0f, 0.5f, 3.5f), Vec3f(0.0f, 0.0f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 40.0f, 1.0f);
@@ -484,7 +527,7 @@ TEST(VulkanV2, ShapeLightsAndOneSidedMatchCpu) {
     Image imgCpu = renderOn(*cpu, cam, rs);
 
     std::string err;
-    auto gpu = createDevice("vulkan:0", &err);
+    auto* gpu = sharedVulkanDevice(&err);
     ASSERT_NE(gpu, nullptr) << err;
     gpu->setScene(scene);
 
@@ -496,7 +539,7 @@ TEST(VulkanV2, ShapeLightsAndOneSidedMatchCpu) {
     Image imgWf = renderOn(*gpu, cam, rs);
     verifyParity(imgWf, imgCpu, 0.06, 0.08);
 
-    auto* vkDev = dynamic_cast<VulkanDevice*>(gpu.get());
+    auto* vkDev = dynamic_cast<VulkanDevice*>(gpu);
     if (vkDev && vkDev->hasRayQuery()) {
         rs.gpuMode = GpuMode::RayQuery;
         Image imgRt = renderOn(*gpu, cam, rs);
@@ -548,7 +591,7 @@ TEST(VulkanV2, DisneyLobesMatchCpu) {
     rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
 
     std::string err;
-    auto gpu = createDevice("vulkan:0", &err);
+    auto* gpu = sharedVulkanDevice(&err);
     ASSERT_NE(gpu, nullptr) << err;
     auto cpu = createDevice("cpu");
     ASSERT_NE(cpu, nullptr);
@@ -600,7 +643,7 @@ TEST(VulkanV2, PrincipledGlassFurnaceIsBoundedLikeCpu) {
     rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
 
     std::string err;
-    auto gpu = createDevice("vulkan:0", &err);
+    auto* gpu = sharedVulkanDevice(&err);
     ASSERT_NE(gpu, nullptr) << err;
     auto cpu = createDevice("cpu");
     ASSERT_NE(cpu, nullptr);
@@ -647,4 +690,424 @@ TEST(VulkanV2, PrincipledGlassFurnaceIsBoundedLikeCpu) {
             EXPECT_LT(gVar, 3.0 * cVar + 2e-4);
         }
     }
+}
+
+// ── Aşama 1: GPU Malzeme / Hacim / Etiket / Mavi Gürültü Eşliği ve CPU Hız Testleri ──
+
+TEST(VulkanV2, Stage1MaterialsMatchCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+
+    std::string err;
+    auto* gpu = sharedVulkanDevice(&err);
+    ASSERT_NE(gpu, nullptr) << err;
+    auto cpu = createDevice("cpu");
+    ASSERT_NE(cpu, nullptr);
+
+    // Ortak kamera ve ayarlar (küçük çözünürlük, yeterli örnek: llvmpipe'ta hızlı ve düşük gürültü)
+    PerspectiveCamera cam(Vec3f(0.0f, 0.5f, 3.2f), Vec3f(0.0f, 0.0f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 36.0f, 1.0f);
+    RenderSettings rs;
+    rs.width = 24;
+    rs.height = 24;
+    rs.samplesPerPixel = 64;
+    rs.maxBounces = 6;
+    rs.denoiseEnabled = false;
+    rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
+
+    auto runCase = [&](const char* name, const std::shared_ptr<Scene>& scene, bool alsoWavefront,
+                       double maxMeanDiff = 0.08, double maxMse = 0.08) {
+        SCOPED_TRACE(name);
+        cpu->setScene(scene);
+        Image imgCpu = renderOn(*cpu, cam, rs);
+        gpu->setScene(scene);
+        rs.gpuMode = GpuMode::Megakernel;
+        Image imgMega = renderOn(*gpu, cam, rs);
+        verifyParity(imgMega, imgCpu, maxMeanDiff, maxMse);
+        if (alsoWavefront) {
+            rs.gpuMode = GpuMode::Wavefront;
+            Image imgWf = renderOn(*gpu, cam, rs);
+            verifyParity(imgWf, imgCpu, maxMeanDiff, maxMse);
+        }
+    };
+
+    // 1) Anizotropik GGX + teğet-uzayı normal haritası (F9.11)
+    {
+        auto scene = std::make_shared<Scene>();
+        auto normImg = std::make_shared<Image>(16, 16);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x)
+                normImg->setPixel(x, y, Color3f(0.65f, 0.58f, 0.96f));
+        auto mat = std::make_shared<DisneyMaterial>(Color3f(0.85f, 0.72f, 0.35f), 0.95f, 0.35f, 0.5f);
+        mat->setAnisotropy(0.85f);
+        mat->setNormalImage(normImg);
+        scene->retainMaterial(mat);
+        scene->addShape(makeQuad(Vec3f(-1.2f, -1.0f, 0.0f), Vec3f(1.2f, -1.0f, 0.0f),
+                                 Vec3f(1.2f, 1.0f, 0.0f), Vec3f(-1.2f, 1.0f, 0.0f), mat.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.5f, 2.0f, 1.8f), Vec3f(1.2f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.2f), Color3f(14.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.35f));
+        scene->buildAccelerator();
+        runCase("aniso_normal", scene, true);
+    }
+
+    // 2) Airy ince film: Disney + ince duvarlı Dielectric (F9.11)
+    {
+        auto scene = std::make_shared<Scene>();
+        auto filmDisney = std::make_shared<DisneyMaterial>(Color3f(0.7f, 0.7f, 0.75f), 0.85f, 0.25f, 0.5f);
+        filmDisney->setThinFilm(480.0f, 1.45f);
+        auto filmGlass = std::make_shared<Dielectric>(1.38f, Color3f(0.95f, 0.98f, 1.0f), 0.0f);
+        filmGlass->setThinWalled(true);
+        filmGlass->setThinFilm(520.0f);
+        scene->retainMaterial(filmDisney);
+        scene->retainMaterial(filmGlass);
+        scene->addShape(std::make_shared<Sphere>(Vec3f(-0.65f, 0.0f, 0.0f), 0.55f, filmDisney.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.65f, 0.0f, 0.0f), 0.55f, filmGlass.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.0f, 2.2f, 1.5f), Vec3f(2.0f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.2f), Color3f(10.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.4f));
+        scene->buildAccelerator();
+        runCase("thin_film", scene, false);
+    }
+
+    // 3) 3B Voronoi metalik pullar (F9.11)
+    {
+        auto scene = std::make_shared<Scene>();
+        auto flakes = std::make_shared<DisneyMaterial>(Color3f(0.12f, 0.18f, 0.55f), 0.05f, 0.4f, 0.5f);
+        flakes->setFlakes(0.7f, 0.12f, 0.35f, Color3f(0.95f, 0.85f, 0.45f));
+        flakes->setClearCoat(0.6f);
+        scene->retainMaterial(flakes);
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.0f, 0.0f), 0.85f, flakes.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.5f, 2.0f, 1.8f), Vec3f(1.5f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.2f), Color3f(12.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.3f));
+        scene->buildAccelerator();
+        runCase("metallic_flakes", scene, false, 0.08, 0.12);
+    }
+
+    // 4) Dokulu emisyon (doğrudan + üçgen ışık NEE, F7.20/F9.11)
+    {
+        auto scene = std::make_shared<Scene>();
+        auto floorMat = std::make_shared<Lambertian>(Color3f(0.75f, 0.75f, 0.75f));
+        auto emitImg = std::make_shared<Image>(16, 16);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x)
+                emitImg->setPixel(x, y, x < 8 ? Color3f(1.0f, 0.1f, 0.05f) : Color3f(0.05f, 0.25f, 1.0f));
+        auto emitMat = std::make_shared<DisneyMaterial>(Color3f(0.0f), 0.0f, 0.5f, 0.5f);
+        emitMat->setEmission(Color3f(8.0f));
+        emitMat->setEmissionImage(emitImg);
+        scene->retainMaterial(floorMat);
+        scene->retainMaterial(emitMat);
+        scene->addShape(makeQuad(Vec3f(-3.0f, -0.8f, -3.0f), Vec3f(-3.0f, -0.8f, 3.0f),
+                                 Vec3f(3.0f, -0.8f, 3.0f), Vec3f(3.0f, -0.8f, -3.0f), floorMat.get()));
+        scene->addShape(makeQuad(Vec3f(-0.9f, 0.1f, -0.2f), Vec3f(0.9f, 0.1f, -0.2f),
+                                 Vec3f(0.9f, 1.1f, -0.2f), Vec3f(-0.9f, 1.1f, -0.2f), emitMat.get()));
+        scene->buildAccelerator();
+        runCase("textured_emission", scene, true);
+    }
+
+    // 5) Rastgele yürüyüşlü yüzey altı saçılma (SSS, F9.11)
+    {
+        auto scene = std::make_shared<Scene>();
+        auto sss = std::make_shared<DisneyMaterial>(Color3f(0.85f, 0.55f, 0.42f), 0.0f, 0.4f, 0.5f);
+        sss->setSubsurface(1.0f);
+        sss->setSubsurfaceRadius(Color3f(1.0f, 0.35f, 0.15f));
+        sss->setSubsurfaceScale(0.25f);
+        sss->setSubsurfaceAnisotropy(0.25f);
+        scene->retainMaterial(sss);
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.0f, 0.0f), 0.85f, sss.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.2f, 2.0f, 1.8f), Vec3f(1.6f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.2f), Color3f(12.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.35f));
+        scene->buildAccelerator();
+        runCase("subsurface_sss", scene, true, 0.08, 0.10);
+    }
+}
+
+TEST(VulkanV2, Stage1VolumesLabelsAndBlueNoiseMatchCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+
+    std::string err;
+    auto* gpu = sharedVulkanDevice(&err);
+    ASSERT_NE(gpu, nullptr) << err;
+    auto cpu = createDevice("cpu");
+    ASSERT_NE(cpu, nullptr);
+
+    PerspectiveCamera cam(Vec3f(0.0f, 0.3f, 3.6f), Vec3f(0.0f, 0.0f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 38.0f, 1.0f);
+    RenderSettings rs;
+    rs.width = 24;
+    rs.height = 24;
+    rs.samplesPerPixel = 48;
+    rs.maxBounces = 5;
+    rs.denoiseEnabled = false;
+    rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
+
+    // 1) Heterojen GridVolume: yoğunluk + kara cisim emisyonu + Henyey-Greenstein saçılma (F7.22)
+    {
+        SCOPED_TRACE("grid_volume");
+        auto asset = std::make_shared<VolumeAsset>();
+        const int N = 8;
+        std::vector<float> dens(N * N * N, 0.0f);
+        std::vector<float> temp(N * N * N, 0.0f);
+        for (int z = 0; z < N; ++z)
+            for (int y = 0; y < N; ++y)
+                for (int x = 0; x < N; ++x) {
+                    const float dx = (x - 3.5f) / 3.5f;
+                    const float dy = (y - 3.5f) / 3.5f;
+                    const float dz = (z - 3.5f) / 3.5f;
+                    const float r2 = dx * dx + dy * dy + dz * dz;
+                    const size_t i = static_cast<size_t>((z * N + y) * N + x);
+                    if (r2 < 0.85f) {
+                        dens[i] = 1.0f - r2;
+                        temp[i] = r2 < 0.35f ? 2.2f * (1.0f - r2 / 0.35f) : 0.0f;
+                    }
+                }
+        const Transform gridXf = Transform::translate(Vec3f(-0.7f, -0.7f, -0.7f)) * Transform::scale(Vec3f(0.2f));
+        asset->grids.push_back(makeDenseGrid("density", N, N, N, std::move(dens), gridXf));
+        asset->grids.push_back(makeDenseGrid("temperature", N, N, N, std::move(temp), gridXf));
+
+        VolumeParams vp;
+        vp.densityGrid = "density";
+        vp.temperatureGrid = "temperature";
+        vp.density = 2.5f;
+        vp.albedo = Color3f(0.75f, 0.8f, 0.85f);
+        vp.anisotropy = 0.35f;
+        vp.blackbodyIntensity = 0.8f;
+        vp.temperatureScale = 1000.0f;
+
+        auto scene = std::make_shared<Scene>();
+        auto floorMat = std::make_shared<Lambertian>(Color3f(0.55f, 0.55f, 0.55f));
+        scene->retainMaterial(floorMat);
+        scene->addShape(makeQuad(Vec3f(-3, -1.0f, -3), Vec3f(-3, -1.0f, 3),
+                                 Vec3f(3, -1.0f, 3), Vec3f(3, -1.0f, -3), floorMat.get()));
+        scene->addVolume(std::make_shared<GridVolume>(asset, vp, Transform()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.2f, 2.2f, 1.5f), Vec3f(1.8f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.2f), Color3f(10.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.2f));
+        scene->buildAccelerator();
+
+        cpu->setScene(scene);
+        Image imgCpu = renderOn(*cpu, cam, rs);
+        gpu->setScene(scene);
+        rs.gpuMode = GpuMode::Megakernel;
+        Image imgMega = renderOn(*gpu, cam, rs);
+        verifyParity(imgMega, imgCpu, 0.09, 0.12);
+        rs.gpuMode = GpuMode::Wavefront;
+        Image imgWf = renderOn(*gpu, cam, rs);
+        verifyParity(imgWf, imgCpu, 0.09, 0.12);
+    }
+
+    // 2) Etiketler: Düzlemsel + Silindirik + Küresel izdüşümler GPU–CPU eşliği (F4.25)
+    {
+        SCOPED_TRACE("labels_3_projections");
+        auto lblImg = std::make_shared<LabelImage>();
+        lblImg->width = 16;
+        lblImg->height = 16;
+        lblImg->color = std::make_shared<Image>(16, 16);
+        lblImg->alpha = std::make_shared<Image>(16, 16);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x) {
+                const bool stripe = ((x / 4) + (y / 4)) % 2 == 0;
+                lblImg->color->setPixel(x, y, stripe ? Color3f(0.95f, 0.15f, 0.1f) : Color3f(0.95f, 0.85f, 0.15f));
+                const bool mask = x >= 2 && x < 14 && y >= 2 && y < 14;
+                lblImg->alpha->setPixel(x, y, Color3f(mask ? 1.0f : 0.0f));
+            }
+
+        auto baseMat = std::make_shared<DisneyMaterial>(Color3f(0.15f, 0.25f, 0.55f), 0.1f, 0.4f, 0.5f);
+
+        Label planar;
+        planar.pixels = lblImg;
+        planar.projection = Label::Projection::Planar;
+        planar.center = Vec3f(0.0f, 0.0f, 0.01f);
+        planar.normal = Vec3f(0.0f, 0.0f, 1.0f);
+        planar.width = 0.7f;
+        planar.depth = 0.2f;
+        planar.twoSided = true;
+
+        Label cyl = planar;
+        cyl.projection = Label::Projection::Cylindrical;
+        cyl.center = Vec3f(0.0f, 0.0f, 0.45f);
+        cyl.width = 0.8f;
+        cyl.depth = 0.45f;
+
+        Label sph = planar;
+        sph.projection = Label::Projection::Spherical;
+        sph.center = Vec3f(0.0f, 0.0f, 0.45f);
+        sph.width = 0.75f;
+        sph.depth = 0.45f;
+
+        const Transform xfPlanar = Transform::translate(Vec3f(-1.05f, 0.0f, 0.0f));
+        const Transform xfCyl = Transform::translate(Vec3f(0.0f, 0.0f, 0.0f));
+        const Transform xfSph = Transform::translate(Vec3f(1.05f, 0.0f, 0.0f));
+
+        auto matPlanar = std::make_shared<LabeledMaterial>(baseMat, std::vector<Label>{planar}, xfPlanar);
+        auto matCyl = std::make_shared<LabeledMaterial>(baseMat, std::vector<Label>{cyl}, xfCyl);
+        auto matSph = std::make_shared<LabeledMaterial>(baseMat, std::vector<Label>{sph}, xfSph);
+
+        auto scene = std::make_shared<Scene>();
+        scene->retainMaterial(baseMat);
+        scene->retainMaterial(matPlanar);
+        scene->retainMaterial(matCyl);
+        scene->retainMaterial(matSph);
+
+        scene->addShape(makeQuad(Vec3f(-1.5f, -0.45f, 0.0f), Vec3f(-0.6f, -0.45f, 0.0f),
+                                 Vec3f(-0.6f, 0.45f, 0.0f), Vec3f(-1.5f, 0.45f, 0.0f), matPlanar.get()));
+        scene->addShape(std::make_shared<Cylinder>(Vec3f(0.0f, 0.0f, 0.0f), Vec3f(0.0f, 0.5f, 0.0f), 0.45f, matCyl.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(1.05f, 0.0f, 0.0f), 0.45f, matSph.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.5f, 2.0f, 2.0f), Vec3f(3.0f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.2f), Color3f(10.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.35f));
+        scene->buildAccelerator();
+
+        cpu->setScene(scene);
+        Image imgCpu = renderOn(*cpu, cam, rs);
+        gpu->setScene(scene);
+        rs.gpuMode = GpuMode::Megakernel;
+        Image imgMega = renderOn(*gpu, cam, rs);
+        verifyParity(imgMega, imgCpu, 0.08, 0.08);
+        rs.gpuMode = GpuMode::Wavefront;
+        Image imgWf = renderOn(*gpu, cam, rs);
+        verifyParity(imgWf, imgCpu, 0.08, 0.08);
+    }
+
+    // 3) GPU Mavi Gürültü + kare başına tohum (frameSeed, F5.16)
+    {
+        SCOPED_TRACE("gpu_blue_noise_and_frame_seed");
+        auto scene = buildParityScene();
+        RenderSettings bnRs;
+        bnRs.width = 24;
+        bnRs.height = 24;
+        bnRs.samplesPerPixel = 24;
+        bnRs.maxBounces = 4;
+        bnRs.denoiseEnabled = false;
+        bnRs.samplingPattern = SamplingPattern::BlueNoise;
+        bnRs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
+        PerspectiveCamera pcam(Vec3f(0.0f, 1.4f, 3.6f), Vec3f(0.0f, 0.45f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 40.0f, 1.0f);
+
+        cpu->setScene(scene);
+        Image imgCpu = renderOn(*cpu, pcam, bnRs);
+        gpu->setScene(scene);
+        bnRs.gpuMode = GpuMode::Megakernel;
+        Image imgGpu = renderOn(*gpu, pcam, bnRs);
+        verifyParity(imgGpu, imgCpu, 0.08, 0.08);
+
+        // frameSeed=0 vs frameSeed=3: 1 spp'de farklı gürültü, aynı tohumda deterministik
+        bnRs.samplesPerPixel = 1;
+        bnRs.frameSeed = 0;
+        Image f0a = renderOn(*gpu, pcam, bnRs);
+        Image f0b = renderOn(*gpu, pcam, bnRs);
+        bnRs.frameSeed = 3;
+        Image f3 = renderOn(*gpu, pcam, bnRs);
+        double diffSame = 0.0, diffOther = 0.0;
+        for (int y = 0; y < bnRs.height; ++y)
+            for (int x = 0; x < bnRs.width; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    diffSame += std::abs(f0a.getPixel(x, y)[c] - f0b.getPixel(x, y)[c]);
+                    diffOther += std::abs(f0a.getPixel(x, y)[c] - f3.getPixel(x, y)[c]);
+                }
+        EXPECT_LT(diffSame, 1e-4);
+        EXPECT_GT(diffOther, 1.0);
+    }
+}
+
+TEST(Stage1CpuSpeedups, EmbreePacket8MatchesScalar) {
+    auto scene = buildParityScene();
+    auto diskMat = std::make_shared<Lambertian>(Color3f(0.2f, 0.8f, 0.3f));
+    scene->retainMaterial(diskMat);
+    scene->addShape(std::make_shared<Disk>(Vec3f(0.0f, 1.3f, -0.5f), Vec3f(0.4f, 0.0f, 0.0f),
+                                           Vec3f(0.0f, 0.0f, 0.4f), diskMat.get()));
+    scene->buildAccelerator();
+
+    PerspectiveCamera cam(Vec3f(0.0f, 1.4f, 3.6f), Vec3f(0.0f, 0.45f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 40.0f, 1.0f);
+    std::vector<Ray> allRays;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            Ray r = cam.generateRay((x + 0.5f) / 8.0f, 1.0f - (y + 0.5f) / 8.0f, Vec2f(0.5f, 0.5f));
+            r.visibilityMask = VisCamera;
+            allRays.push_back(r);
+        }
+    }
+
+    // Tam (8) ve kısmi (5, 3) paket boyutlarını tekil intersect ile birebir karşılaştır
+    const int chunks[] = {8, 8, 8, 8, 8, 8, 8, 5, 3};
+    size_t offset = 0;
+    int totalHits = 0;
+    for (int cnt : chunks) {
+        Ray pRays[8];
+        SurfaceInteraction pIsects[8];
+        bool pHits[8] = {};
+        for (int i = 0; i < cnt; ++i) pRays[i] = allRays[offset + static_cast<size_t>(i)];
+        const int nHit = scene->intersect8(pRays, pIsects, pHits, cnt);
+        int counted = 0;
+        for (int i = 0; i < cnt; ++i) {
+            Ray sRay = allRays[offset + static_cast<size_t>(i)];
+            SurfaceInteraction sIsect;
+            const bool sHit = scene->intersect(sRay, sIsect);
+            ASSERT_EQ(pHits[i], sHit) << "ray " << (offset + i);
+            if (sHit) {
+                ++counted;
+                EXPECT_NEAR(pIsects[i].t, sIsect.t, 1e-4f);
+                EXPECT_NEAR((pIsects[i].point - sIsect.point).length(), 0.0f, 1e-4f);
+                EXPECT_NEAR((pIsects[i].normal - sIsect.normal).length(), 0.0f, 1e-3f);
+                EXPECT_EQ(pIsects[i].material, sIsect.material);
+            }
+        }
+        EXPECT_EQ(nHit, counted);
+        totalHits += counted;
+        offset += static_cast<size_t>(cnt);
+    }
+    EXPECT_GT(totalHits, 10);
+}
+
+TEST(Stage1CpuSpeedups, IncrementalEnvironmentAndDeterministicPackets) {
+    auto scene = buildParityScene();
+    PerspectiveCamera cam(Vec3f(0.0f, 1.4f, 3.6f), Vec3f(0.0f, 0.45f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 40.0f, 1.0f);
+    RenderSettings rs;
+    rs.width = 24;
+    rs.height = 24;
+    rs.samplesPerPixel = 8;
+    rs.maxBounces = 3;
+    rs.denoiseEnabled = false;
+
+    Renderer renderer;
+    rs.numThreads = 1;
+    Image t1 = renderer.render(*scene, cam, rs);
+    rs.numThreads = 4;
+    Image t4 = renderer.render(*scene, cam, rs);
+    double maxThreadDiff = 0.0;
+    for (int y = 0; y < rs.height; ++y)
+        for (int x = 0; x < rs.width; ++x)
+            for (int c = 0; c < 3; ++c)
+                maxThreadDiff = std::max(maxThreadDiff, std::abs(static_cast<double>(t1.getPixel(x, y)[c]) -
+                                                                 static_cast<double>(t4.getPixel(x, y)[c])));
+    EXPECT_LT(maxThreadDiff, 1e-6);
+
+    // frameSeed: 0 ile 7 farklı gürültü üretir
+    rs.samplesPerPixel = 1;
+    rs.frameSeed = 0;
+    Image s0 = renderer.render(*scene, cam, rs);
+    rs.frameSeed = 7;
+    Image s7 = renderer.render(*scene, cam, rs);
+    double seedDiff = 0.0;
+    for (int y = 0; y < rs.height; ++y)
+        for (int x = 0; x < rs.width; ++x)
+            for (int c = 0; c < 3; ++c)
+                seedDiff += std::abs(s0.getPixel(x, y)[c] - s7.getPixel(x, y)[c]);
+    EXPECT_GT(seedDiff, 1.0);
+
+    // Artımlı ortam güncellemesi: BVH'yi kurmadan parlak ortam hemen yansır
+    rs.samplesPerPixel = 8;
+    rs.frameSeed = 0;
+    auto dimEnv = std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.1f);
+    scene->updateEnvironment(dimEnv);
+    Image imgDim = renderer.render(*scene, cam, rs);
+    auto brightEnv = std::make_shared<EnvironmentLight>(nullptr, 0.0f, 4.0f);
+    scene->updateEnvironment(brightEnv);
+    Image imgBright = renderer.render(*scene, cam, rs);
+
+    double meanDim = 0.0, meanBright = 0.0;
+    for (int y = 0; y < rs.height; ++y)
+        for (int x = 0; x < rs.width; ++x) {
+            meanDim += imgDim.getPixel(x, y).luminance();
+            meanBright += imgBright.getPixel(x, y).luminance();
+        }
+    EXPECT_GT(meanBright, meanDim * 1.8);
 }

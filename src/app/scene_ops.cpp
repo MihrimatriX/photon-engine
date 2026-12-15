@@ -77,6 +77,20 @@ void Application::rebuildScene(bool interactive) {
     m_s.sceneDirtyInteractive = m_s.sceneDirtyInteractive || interactive;
 }
 
+void Application::updateEnvironmentFast(bool interactive) {
+    m_s.documentDirty = true;
+    if (!m_s.compiled || m_s.sceneDirty) {
+        rebuildScene(interactive);
+        return;
+    }
+    auto newEnv = buildEnvironment(m_s.environment, m_s.envCache);
+    const Background bg = m_s.environment.background;
+    m_s.viewport.edit([&] {
+        m_s.compiled->updateEnvironment(newEnv);
+        m_s.compiled->setBackground(bg);
+    }, interactive, SceneUpdateKind::Lights);
+}
+
 // Belgeden yeni, değişmez bir render sahnesi kurar ve viewport'a verir. Eski
 // sahne render thread'i işini bitirene kadar shared_ptr ile yaşamaya devam eder.
 // Kil yalnız viewport içindir: son render (isolate) her zaman gerçek malzemelerle.
@@ -662,6 +676,7 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
     }
     selectNode(uid); // applyStudio seçimi temizler; bu yüzden en sonda
     addRecent(path);
+    m_fileWatcher.sync(m_s.graph);
 
     markDocumentChanged();
     if (const SceneNode* vol = m_s.graph.findByUid(uid); vol && vol->type == SceneNodeType::Volume && vol->volume) {
@@ -698,6 +713,92 @@ void Application::applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& pr
     m_s.rightTab = 1;
     markDocumentChanged();
     setStatus(preset.name + " → " + node->name + (count > 1 ? " (" + std::to_string(count) + " parça)" : ""));
+}
+
+void Application::applyTextureSlotAsync(uint64_t nodeUid, TextureSlot slot, const std::string& path) {
+    SceneNode* node = m_s.graph.findByUid(nodeUid);
+    if (!node) return;
+    std::shared_ptr<Material> origMat = node->material;
+    if (!origMat) {
+        forEachMesh(*node, [&](SceneNode& m) {
+            if (!origMat && m.material) origMat = m.material;
+        });
+    }
+    if (!std::dynamic_pointer_cast<DisneyMaterial>(origMat)) {
+        setStatus("Bu malzeme türü doku yuvalarını desteklemiyor", true);
+        return;
+    }
+    auto clonedBase = cloneMaterial(*origMat);
+    auto cloned = std::dynamic_pointer_cast<DisneyMaterial>(clonedBase);
+    if (!cloned) return;
+
+    auto applySlot = [](DisneyMaterial& d, TextureSlot s, const std::string& p) -> bool {
+        switch (s) {
+            case TextureSlot::Albedo:
+                d.setAlbedoMap(p);
+                return p.empty() || d.albedoImage() != nullptr;
+            case TextureSlot::Normal:
+                d.setNormalMap(p);
+                return p.empty() || d.normalImage() != nullptr;
+            case TextureSlot::Roughness:
+                d.setRoughnessMap(p);
+                return p.empty() || d.roughnessImage() != nullptr;
+            case TextureSlot::Metalness:
+                d.setMetalnessMap(p);
+                return p.empty() || d.metalnessImage() != nullptr;
+            case TextureSlot::Opacity:
+                d.setOpacityMap(p);
+                return p.empty() || d.opacityImage() != nullptr;
+            case TextureSlot::Emission:
+                d.setEmissionMap(p);
+                if (!p.empty() && d.emissionImage() && d.emission().isBlack()) d.setEmission(Color3f(1.0f));
+                return p.empty() || d.emissionImage() != nullptr;
+            case TextureSlot::Displacement:
+                d.setDisplacementMap(p);
+                if (!p.empty() && d.displacementImage() && d.displacementScale() == 0.0f) d.setDisplacementScale(0.05f);
+                return p.empty() || d.displacementImage() != nullptr;
+        }
+        return false;
+    };
+
+    auto commit = [this, nodeUid, origMat, cloned, path]() {
+        if (!m_s.graph.findByUid(nodeUid) || !m_s.graph.root()) return;
+        bool found = false;
+        std::function<void(const SceneNode&)> hasMat = [&](const SceneNode& n) {
+            if (n.material == origMat) found = true;
+            for (const auto& c : n.children)
+                if (c && !found) hasMat(*c);
+        };
+        hasMat(*m_s.graph.root());
+        if (!found) return;
+        pushUndo();
+        std::function<void(SceneNode&)> swapMat = [&](SceneNode& n) {
+            if (n.material == origMat) n.material = cloned;
+            for (auto& c : n.children)
+                if (c) swapMat(*c);
+        };
+        swapMat(*m_s.graph.root());
+        markDocumentChanged(true);
+        setStatus(path.empty() ? "Doku kaldırıldı" : "Doku uygulandı: " + ui::fileName(path));
+    };
+
+    if (path.empty()) {
+        applySlot(*cloned, slot, path);
+        commit();
+        return;
+    }
+
+    runAsync("Doku yükleniyor: " + ui::fileName(path),
+             [this, applySlot, commit, cloned, slot, path]() -> std::function<void()> {
+                 const bool ok = applySlot(*cloned, slot, path);
+                 return [this, ok, commit, path]() {
+                     if (!ok) {
+                         setStatus("Doku okunamadı: " + ui::fileName(path), true);
+                         return;
+                     }
+                     commit();
+                 };
+             });
 }
 
 // MaterialX: düğüm grafikleri pişirilir (gürültü, büyük dokular), arka planda okunur.
@@ -776,7 +877,7 @@ void Application::applyEnvironmentNow(const EnvAsset& env) {
         m_s.environment.zenith = env.zenith;
         m_s.environment.horizon = env.horizon;
     }
-    markDocumentChanged();
+    updateEnvironmentFast();
     setStatus("Ortam: " + env.name);
 }
 
@@ -1427,6 +1528,7 @@ bool Application::openProject(const std::string& path, bool recovery) {
     }
     m_s.undo.clear();
     clearSelection();
+    m_fileWatcher.sync(m_s.graph);
     markDocumentChanged();
     m_s.documentDirty = recovery;
     if (recovery) setStatus("Otomatik kayıt kurtarıldı; saklamak için kaydedin", !err.empty());
@@ -1556,6 +1658,7 @@ void Application::replaceImportedNode(uint64_t oldUid, std::unique_ptr<SceneNode
     if (m_s.unitHint.uid == oldUid) m_s.unitHint = AppState::UnitHint{};
     m_s.graph.bumpRevision();
     selectNode(uid);
+    m_fileWatcher.sync(m_s.graph);
     markDocumentChanged();
     setStatus(std::string(sameSource ? "Kaynaktan yenilendi" : "Model değiştirildi") + " (" + std::to_string(parts) +
               " parça, " + std::to_string(kept) + " parçanın malzemesi korundu)");

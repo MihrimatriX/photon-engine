@@ -1,9 +1,10 @@
 // parallel.h — Görüntüyü karolara bölüp thread havuzunda paralel işleyen yardımcılar.
 //
-// parallelFor2D, W×H görüntüyü tileSize×tileSize karolara böler ve her karoyu
-// havuza bir iş olarak verir. İsteğe bağlı `cancel` bayrağı set edilince henüz
-// başlamamış karolar hemen döner; böylece kamera hareket ettiğinde eski pass
-// bir karo süresi içinde (milisaniyeler) durur.
+// parallelFor2D, W×H görüntüyü tileSize×tileSize karolara böler, merkezden dışa spiral
+// sırayla dizer ve işçi sayısı kadar görev göndererek atomik iş çalma (work stealing)
+// ile işler. Böylece binlerce future/kapanış (closure) tahsisi yapılmaz, merkezdeki
+// ürün etkileşimli görünümde ilk milisaniyelerde netleşir ve `cancel` bayrağına anında
+// yanıt verilir.
 #pragma once
 
 #include "thread_pool.h"
@@ -15,6 +16,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace photon {
@@ -28,9 +30,9 @@ inline ThreadPool& getThreadPool() {
     return pool;
 }
 
-/// Karoları paralel işler. Bir karo istisna atarsa diğer karoların bitmesi
-/// beklenir, sonra ilk istisna yeniden fırlatılır: işçiler çağıranın yığınındaki
-/// (stack) verilere dokunurken fonksiyondan erken çıkmak çökmeye yol açardı.
+/// Karoları merkezden dışa spiral sırasıyla atomik iş-çalma döngüsünde paralel işler.
+/// Bir karo istisna atarsa diğer işçilerin bitmesi beklenir, sonra ilk istisna yeniden
+/// fırlatılır (yığın belleği güvenliği).
 /// @return Tüm karolar işlendiyse true; iptal edildiyse false.
 inline bool parallelFor2D(int width, int height, const std::function<void(int, int, int, int)>& func,
                           int tileSize = 16, ThreadPool* poolOverride = nullptr,
@@ -43,34 +45,74 @@ inline bool parallelFor2D(int width, int height, const std::function<void(int, i
         tileSize = 16;
     }
 
-    ThreadPool& pool = poolOverride ? *poolOverride : getThreadPool();
-    std::vector<std::future<void>> futures;
-    futures.reserve(static_cast<size_t>((width + tileSize - 1) / tileSize) *
-                    static_cast<size_t>((height + tileSize - 1) / tileSize));
+    struct Tile {
+        int x0, x1, y0, y1;
+        int dist2;
+    };
 
-    // Referansla yakalamak güvenli: aşağıda her future beklenmeden dönülmüyor.
+    const int nx = (width + tileSize - 1) / tileSize;
+    const int ny = (height + tileSize - 1) / tileSize;
+    const int cx = width / 2;
+    const int cy = height / 2;
+
+    std::vector<Tile> tiles;
+    tiles.reserve(static_cast<size_t>(nx) * static_cast<size_t>(ny));
     for (int y = 0; y < height; y += tileSize) {
+        const int yEnd = std::min(y + tileSize, height);
+        const int ty = (y + yEnd) / 2 - cy;
         for (int x = 0; x < width; x += tileSize) {
-            int xBegin = x;
-            int xEnd = std::min(x + tileSize, width);
-            int yBegin = y;
-            int yEnd = std::min(y + tileSize, height);
-
-            futures.push_back(pool.submit([&func, cancel, xBegin, xEnd, yBegin, yEnd]() {
-                if (cancel && cancel->load(std::memory_order_relaxed)) return;
-                func(xBegin, xEnd, yBegin, yEnd);
-            }));
+            const int xEnd = std::min(x + tileSize, width);
+            const int tx = (x + xEnd) / 2 - cx;
+            tiles.push_back(Tile{x, xEnd, y, yEnd, tx * tx + ty * ty});
         }
     }
 
+    // Merkezden dışa sırala: etkileşimli viewport'ta odak noktası önce netleşir.
+    std::stable_sort(tiles.begin(), tiles.end(),
+                     [](const Tile& a, const Tile& b) { return a.dist2 < b.dist2; });
+
+    ThreadPool& pool = poolOverride ? *poolOverride : getThreadPool();
+    const size_t tileCount = tiles.size();
+    const size_t workers = std::max<size_t>(1, std::min(tileCount, std::max<size_t>(1, pool.threadCount())));
+
+    if (workers == 1) {
+        for (const Tile& t : tiles) {
+            if (cancel && cancel->load(std::memory_order_relaxed)) return false;
+            func(t.x0, t.x1, t.y0, t.y1);
+        }
+        return !(cancel && cancel->load(std::memory_order_relaxed));
+    }
+
+    std::atomic<size_t> nextTile{0};
+    std::atomic<bool> failed{false};
+    std::mutex errMutex;
     std::exception_ptr firstError;
-    for (auto& future : futures) {
-        try {
-            future.get();
-        } catch (...) {
-            if (!firstError) firstError = std::current_exception();
-        }
+
+    std::vector<std::future<void>> futures;
+    futures.reserve(workers);
+    for (size_t w = 0; w < workers; ++w) {
+        futures.push_back(pool.submit([&]() {
+            for (;;) {
+                if ((cancel && cancel->load(std::memory_order_relaxed)) ||
+                    failed.load(std::memory_order_relaxed)) {
+                    return;
+                }
+                const size_t idx = nextTile.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= tileCount) return;
+                const Tile& t = tiles[idx];
+                try {
+                    func(t.x0, t.x1, t.y0, t.y1);
+                } catch (...) {
+                    std::lock_guard<std::mutex> lock(errMutex);
+                    if (!firstError) firstError = std::current_exception();
+                    failed.store(true, std::memory_order_relaxed);
+                    return;
+                }
+            }
+        }));
     }
+
+    for (auto& f : futures) f.get();
     if (firstError) std::rethrow_exception(firstError);
     return !(cancel && cancel->load(std::memory_order_relaxed));
 }

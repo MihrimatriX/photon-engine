@@ -90,6 +90,33 @@ public:
     /// Önbellek anahtarı için kanonik ad.
     virtual const std::string& name() const = 0;
 };
+/// Çalışma renk uzayı seçimi (F7.19).
+enum class WorkingColorSpace {
+    LinearRec709, ///< Varsayılan: doğrusal sRGB / Rec.709 (D65)
+    ACEScg,       ///< Geniş gamut doğrusal AP1 (D60, Bradford uyumlu)
+};
+
+/// Çıktı (dosya) renk uzayı ve aktarım eğrisi (F7.19).
+enum class OutputColorSpace {
+    SRGB,         ///< sRGB / Rec.709 + sRGB OETF (cICP 1/13/0/1)
+    DisplayP3,    ///< Display P3 + sRGB OETF (cICP 12/13/0/1)
+    Rec2100PQ,    ///< Rec.2020 + SMPTE ST.2084 PQ OETF (cICP 9/16/0/1)
+    LinearACEScg, ///< Doğrusal ACEScg (AP1, EXR için)
+    LinearRec2020,///< Doğrusal Rec.2020 (EXR için)
+};
+
+WorkingColorSpace workingColorSpace();
+void setWorkingColorSpace(WorkingColorSpace space);
+const char* workingColorSpaceName(WorkingColorSpace space);
+
+/// Kesin 3×3 kromatik dönüşüm matrisleri (Bradford D65↔D60 uyumlu).
+Color3f rec709ToAcescg(const Color3f& c);
+Color3f acescgToRec709(const Color3f& c);
+Color3f rec709ToDisplayP3(const Color3f& c);
+Color3f displayP3ToRec709(const Color3f& c);
+Color3f rec709ToRec2020(const Color3f& c);
+Color3f rec2020ToRec709(const Color3f& c);
+
 std::shared_ptr<const ColorConverter> colorSpaceToWorking(const std::string& name);
 
 } // namespace photon

@@ -128,6 +128,21 @@ inline float charlieV(float cosI, float cosO) {
 /// bir modelden gelmediği için yatayda 1'i aşabilir; malzeme lobu bu tabloyla normalleştirir.
 float charlieSheenAlbedo(float cosTheta, float roughness);
 
+/// Tek saçılmalı pürüzlü dielektriğin (cam) toplam yönlü akı albedosu E_diel(μ, α, ior, entering):
+/// yansıma + kırılma paylarının toplamı (radyans η² ölçeği çıkarılmış akı cinsinden).
+float ggxDielectricAlbedo(float cosTheta, float alpha, float ior, bool entering);
+
+/// Pürüzlü dielektrik çoklu saçılma (Kulla–Conty 2017, eklemeli lob):
+/// Tek saçılmanın kaybettiği (1 − E) enerjiyi ayrı, düşük varyanslı çoklu saçılma lobuna koyar.
+/// Çarpımsal 1/E ölçeklemesinin tersine çoklu iç yansımada ağırlık üstel büyümez (her sekmede < 2).
+float ggxDielectricAvgFresnel(float ior, bool entering);
+float ggxDielectricMsWeight(float cosTheta, float alpha, float ior, bool entering);
+float ggxDielectricMsEval(float cosO, float cosI, float alpha, float ior, bool entering, bool reflect);
+float ggxDielectricMsPdf(float cosI, float alpha, float ior, bool entering, bool reflect);
+Vec3f ggxDielectricMsSample(float alpha, float ior, bool entering, float uc, float u1, float u2, bool& outReflect);
+Vec3f ggxDielectricMsSampleResidual(float alpha, float ior, bool entering, float uRem, float u1Prev, float u2Prev,
+                                    bool& outReflect);
+
 /// Enerji tablolarının düğüm sayısı (μ ve α / r eksenleri).
 inline constexpr int MICROFACET_LUT_N = 32;
 

@@ -37,6 +37,8 @@ struct LightSample {
     Color3f Li;        ///< Radiance arriving from the light source at the shading point
     float pdf = 0.0f;  ///< PDF with respect to solid angle
     float distance = 0.0f; ///< Distance from shading point to light source (infinity for directional lights)
+    Vec3f lightNormal{0.0f}; ///< Alan/şekil ışığı yüzey normali (MNEE alan ölçüsü için; delta ışıkta 0)
+    bool twoSided = true;    ///< Alan/şekil ışığı iki yüzlü mü (MNEE görünürlük kontrolü için)
 
     bool isValid() const { return pdf > 0.0f && !Li.isBlack(); }
 };

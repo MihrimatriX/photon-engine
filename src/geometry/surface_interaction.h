@@ -18,6 +18,7 @@ struct SurfaceInteraction {
     Vec3f normal;           ///< Shading normal, flipped to face the incident ray
     Vec3f ng;               ///< Unflipped geometric normal (outward). Dielectric enter/exit uses this.
     Vec3f tangent;          ///< Shading tangent for anisotropic materials and normal mapping
+    float tangentSign = 1.0f; ///< Bitangent handedness (+1 veya -1, MikkTSpace / glTF TANGENT.w)
     Vec2f uv;               ///< UV texture coordinates
     float t = -1.0f;        ///< Distance along the ray of intersection
     const Material* material = nullptr; ///< Material of the intersected surface

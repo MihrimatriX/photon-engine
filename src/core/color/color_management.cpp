@@ -339,22 +339,153 @@ void displayViewExact(ToneMapOperator op, float* rgb, size_t count) {
 
 } // namespace color_detail
 
+namespace {
+
+std::atomic<int> g_workingSpace{static_cast<int>(WorkingColorSpace::LinearRec709)};
+
+Color3f mul3x3(const float m[9], const Color3f& c) {
+    return Color3f(m[0] * c.r + m[1] * c.g + m[2] * c.b,
+                   m[3] * c.r + m[4] * c.g + m[5] * c.b,
+                   m[6] * c.r + m[7] * c.g + m[8] * c.b);
+}
+
+std::string lowerAscii(std::string s) {
+    for (char& ch : s) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return s;
+}
+
+class BuiltinColorConverter final : public ColorConverter {
+public:
+    enum class Kind { Acescg, LinearP3, SrgbP3, Linear2020, Pq2020 };
+    BuiltinColorConverter(Kind k, std::string name) : m_kind(k), m_name(std::move(name)) {}
+    void apply(float* rgb, size_t count) const override {
+        for (size_t i = 0; i < count; ++i) {
+            Color3f c(rgb[i * 3 + 0], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+            switch (m_kind) {
+                case Kind::Acescg:
+                    c = acescgToRec709(c);
+                    break;
+                case Kind::LinearP3:
+                    c = displayP3ToRec709(c);
+                    break;
+                case Kind::SrgbP3:
+                    c = displayP3ToRec709(Color3f(srgbDecode(c.r), srgbDecode(c.g), srgbDecode(c.b)));
+                    break;
+                case Kind::Linear2020:
+                    c = rec2020ToRec709(c);
+                    break;
+                case Kind::Pq2020:
+                    // 100 nit = 1.0 sahne-doğrusal referans beyaz
+                    c = rec2020ToRec709(Color3f(pqDecode(c.r), pqDecode(c.g), pqDecode(c.b)) * (1.0f / 100.0f));
+                    break;
+            }
+            rgb[i * 3 + 0] = c.r;
+            rgb[i * 3 + 1] = c.g;
+            rgb[i * 3 + 2] = c.b;
+        }
+    }
+    const std::string& name() const override { return m_name; }
+
+private:
+    Kind m_kind;
+    std::string m_name;
+};
+
+} // namespace
+
+WorkingColorSpace workingColorSpace() {
+    return static_cast<WorkingColorSpace>(g_workingSpace.load(std::memory_order_acquire));
+}
+
+void setWorkingColorSpace(WorkingColorSpace space) {
+    g_workingSpace.store(static_cast<int>(space), std::memory_order_release);
+}
+
+const char* workingColorSpaceName(WorkingColorSpace space) {
+    return space == WorkingColorSpace::ACEScg ? "ACEScg (AP1)" : "Linear Rec.709 (sRGB)";
+}
+
+Color3f rec709ToAcescg(const Color3f& c) {
+    static constexpr float m[9] = {
+        0.61309740f, 0.33952315f, 0.04737945f,
+        0.07019372f, 0.91635388f, 0.01345240f,
+        0.02061559f, 0.10956977f, 0.86981464f,
+    };
+    return mul3x3(m, c);
+}
+
+Color3f acescgToRec709(const Color3f& c) {
+    static constexpr float m[9] = {
+         1.70505099f, -0.62179212f, -0.08325887f,
+        -0.13025642f,  1.14080474f, -0.01054832f,
+        -0.02400336f, -0.12896898f,  1.15297233f,
+    };
+    return mul3x3(m, c);
+}
+
+Color3f rec709ToDisplayP3(const Color3f& c) {
+    static constexpr float m[9] = {
+        0.82246197f, 0.17753803f, 0.00000000f,
+        0.03319420f, 0.96680580f, 0.00000000f,
+        0.01708263f, 0.07239744f, 0.91051993f,
+    };
+    return mul3x3(m, c);
+}
+
+Color3f displayP3ToRec709(const Color3f& c) {
+    static constexpr float m[9] = {
+         1.22494018f, -0.22494018f,  0.00000000f,
+        -0.04205695f,  1.04205695f,  0.00000000f,
+        -0.01963755f, -0.07863605f,  1.09827360f,
+    };
+    return mul3x3(m, c);
+}
+
+Color3f rec709ToRec2020(const Color3f& c) {
+    static constexpr float m[9] = {
+        0.62740390f, 0.32928304f, 0.04331307f,
+        0.06909729f, 0.91954040f, 0.01136232f,
+        0.01639144f, 0.08801331f, 0.89559525f,
+    };
+    return mul3x3(m, c);
+}
+
+Color3f rec2020ToRec709(const Color3f& c) {
+    static constexpr float m[9] = {
+         1.66049100f, -0.58764114f, -0.07284986f,
+        -0.12455047f,  1.13289990f, -0.00834942f,
+        -0.01815076f, -0.10057890f,  1.11872966f,
+    };
+    return mul3x3(m, c);
+}
+
 ColorSpaceKind classifyColorSpace(const std::string& name) {
-#ifdef PHOTON_HAS_OCIO
     if (name.empty()) return ColorSpaceKind::Unknown;
+#ifdef PHOTON_HAS_OCIO
     const OCIO::ConstConfigRcPtr cfg = builtinConfig();
-    if (!cfg) return ColorSpaceKind::Unknown;
-    const OCIO::ConstColorSpaceRcPtr cs = cfg->getColorSpace(name.c_str());
-    if (!cs) return ColorSpaceKind::Unknown;
-    if (cs->isData()) return ColorSpaceKind::Data;
-    const std::string canonical = cs->getName();
-    if (canonical == kWorking) return ColorSpaceKind::LinearRec709;
-    if (canonical == "sRGB Encoded Rec.709 (sRGB)") return ColorSpaceKind::SrgbRec709;
-    return ColorSpaceKind::Other;
-#else
-    (void)name;
-    return ColorSpaceKind::Unknown;
+    if (cfg) {
+        if (const OCIO::ConstColorSpaceRcPtr cs = cfg->getColorSpace(name.c_str())) {
+            if (cs->isData()) return ColorSpaceKind::Data;
+            const std::string canonical = cs->getName();
+            if (canonical == kWorking) return ColorSpaceKind::LinearRec709;
+            if (canonical == "sRGB Encoded Rec.709 (sRGB)") return ColorSpaceKind::SrgbRec709;
+            return ColorSpaceKind::Other;
+        }
+    }
 #endif
+    const std::string l = lowerAscii(name);
+    if (l == "raw" || l == "data" || l == "non-color" || l == "none") return ColorSpaceKind::Data;
+    if (l == "lin_rec709" || l == "lin_srgb" || l == "linear" || l == "linear rec.709 (srgb)")
+        return ColorSpaceKind::LinearRec709;
+    if (l == "srgb" || l == "srgb_texture" || l == "srgb_rec709" || l == "srgb - texture")
+        return ColorSpaceKind::SrgbRec709;
+    if (l == "acescg" || l == "lin_ap1" || l == "lin_displayp3" || l == "displayp3" ||
+        l == "srgb_p3" || l == "srgb_displayp3" || l == "lin_rec2020" || l == "rec2020" ||
+        l == "pq_rec2020" || l == "rec2100_pq")
+        return ColorSpaceKind::Other;
+    return ColorSpaceKind::Unknown;
 }
 
 #ifdef PHOTON_HAS_OCIO
@@ -377,28 +508,42 @@ private:
 #endif
 
 std::shared_ptr<const ColorConverter> colorSpaceToWorking(const std::string& name) {
-#ifdef PHOTON_HAS_OCIO
     if (classifyColorSpace(name) != ColorSpaceKind::Other) return nullptr;
     static std::mutex mutex;
     static std::unordered_map<std::string, std::shared_ptr<const ColorConverter>> cache;
     std::lock_guard<std::mutex> lock(mutex);
     if (auto it = cache.find(name); it != cache.end()) return it->second;
     std::shared_ptr<const ColorConverter> conv;
+#ifdef PHOTON_HAS_OCIO
     try {
         const OCIO::ConstConfigRcPtr cfg = builtinConfig();
-        const std::string canonical = cfg->getColorSpace(name.c_str())->getName();
-        OCIO::ConstCPUProcessorRcPtr cpu =
-            cfg->getProcessor(canonical.c_str(), kWorking)->getOptimizedCPUProcessor(OCIO::OPTIMIZATION_DEFAULT);
-        conv = std::make_shared<OcioConverter>(std::move(cpu), canonical);
+        if (cfg) {
+            if (const OCIO::ConstColorSpaceRcPtr cs = cfg->getColorSpace(name.c_str())) {
+                const std::string canonical = cs->getName();
+                OCIO::ConstCPUProcessorRcPtr cpu =
+                    cfg->getProcessor(canonical.c_str(), kWorking)->getOptimizedCPUProcessor(OCIO::OPTIMIZATION_DEFAULT);
+                conv = std::make_shared<OcioConverter>(std::move(cpu), canonical);
+            }
+        }
     } catch (const OCIO::Exception&) {
         conv = nullptr;
     }
+#endif
+    if (!conv) {
+        const std::string l = lowerAscii(name);
+        if (l == "acescg" || l == "lin_ap1")
+            conv = std::make_shared<BuiltinColorConverter>(BuiltinColorConverter::Kind::Acescg, "ACEScg");
+        else if (l == "lin_displayp3")
+            conv = std::make_shared<BuiltinColorConverter>(BuiltinColorConverter::Kind::LinearP3, "Linear Display P3");
+        else if (l == "displayp3" || l == "srgb_p3" || l == "srgb_displayp3")
+            conv = std::make_shared<BuiltinColorConverter>(BuiltinColorConverter::Kind::SrgbP3, "Display P3");
+        else if (l == "lin_rec2020" || l == "rec2020")
+            conv = std::make_shared<BuiltinColorConverter>(BuiltinColorConverter::Kind::Linear2020, "Linear Rec.2020");
+        else if (l == "pq_rec2020" || l == "rec2100_pq")
+            conv = std::make_shared<BuiltinColorConverter>(BuiltinColorConverter::Kind::Pq2020, "Rec.2100 PQ");
+    }
     cache.emplace(name, conv);
     return conv;
-#else
-    (void)name;
-    return nullptr;
-#endif
 }
 
 } // namespace photon

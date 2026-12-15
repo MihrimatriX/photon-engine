@@ -165,8 +165,10 @@ Application::~Application() {
     m_s.viewport.stop();
     m_s.thumbs.stop();
     if (m_window) {
-        if (m_viewTex) glDeleteTextures(1, &m_viewTex);
-        if (m_checkerTex) glDeleteTextures(1, &m_checkerTex);
+        m_s.thumbs.clearTextures();
+        if (m_viewTex) { glDeleteTextures(1, &m_viewTex); m_viewTex = 0; }
+        if (m_checkerTex) { glDeleteTextures(1, &m_checkerTex); m_checkerTex = 0; }
+        if (m_logoTex) { glDeleteTextures(1, &m_logoTex); m_logoTex = 0; }
         m_raster.release(); // GL bağlamı hâlâ geçerliyken
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
@@ -213,6 +215,7 @@ void Application::initImGui() {
     ImGui_ImplOpenGL3_Init("#version 330");
     m_checkerTex = makeCheckerTexture();
     m_rasterOk = m_raster.init();
+    m_s.viewport.setGpuTonemap(m_rasterOk && m_raster.canTonemap());
     if (!m_rasterOk) m_s.viewMode = ViewMode::Render;
 }
 
@@ -374,9 +377,7 @@ void Application::processDrops() {
             SceneNode* n = selectedNode();
             auto d = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
             if (d) {
-                pushUndo();
-                editLive([&] { d->setAlbedoMap(p); });
-                setStatus("Doku uygulandı: " + ui::fileName(p));
+                applyTextureSlotAsync(n->uid, TextureSlot::Albedo, p);
             } else {
                 setStatus("Doku kütüphaneye eklendi. Bir parçaya uygulamak için önce parçayı seçin.");
             }
@@ -462,7 +463,35 @@ void Application::handleShortcuts() {
 
 void Application::uploadViewportFrame() {
     DisplayFrame f;
-    if (!m_s.viewport.fetchFrame(f) || f.width <= 0) return;
+    if (!m_s.viewport.fetchFrame(f) || f.width <= 0) {
+        // Yeni kare gelmese bile pozlama/ton eğrisi değiştiyse GPU'da anında yeniden ton eşle (F3.5).
+        if (m_useGpuViewTex && m_gpuViewTex && m_raster.canTonemap() && !isOcioToneMap(m_s.settings.tmo) &&
+            m_s.imager.isIdentity()) {
+            const float ev = m_s.settings.displayEV();
+            if (m_s.settings.tmo != m_lastGpuTmo || ev != m_lastGpuEv) {
+                const unsigned int tex = m_raster.retonemapHdr(m_s.settings.tmo, ev);
+                if (tex) {
+                    m_gpuViewTex = tex;
+                    m_lastGpuTmo = m_s.settings.tmo;
+                    m_lastGpuEv = ev;
+                }
+            }
+        }
+        return;
+    }
+    if (!f.hdrRgba.empty() && m_rasterOk && m_raster.canTonemap()) {
+        const unsigned int tex = m_raster.tonemapHdr(f.hdrRgba.data(), f.width, f.height, f.tmo, f.exposure);
+        if (tex) {
+            m_gpuViewTex = tex;
+            m_useGpuViewTex = true;
+            m_lastGpuTmo = f.tmo;
+            m_lastGpuEv = f.exposure;
+            m_viewHasAlpha = f.hasAlpha;
+            return;
+        }
+    }
+    if (f.rgba.empty()) return;
+    m_useGpuViewTex = false;
     if (!m_viewTex) {
         glGenTextures(1, &m_viewTex);
         glBindTexture(GL_TEXTURE_2D, m_viewTex);
@@ -662,6 +691,13 @@ void Application::frame(float dt) {
     processDrops();
     processLiveLink();
     pollAsync();
+    if (m_s.autoReloadSources && m_jobs.empty() && m_opts.screenshotPath.empty()) {
+        m_watchTimer += dt;
+        if (m_watchTimer >= 1.0f) {
+            m_watchTimer = 0.0f;
+            for (const auto& entry : m_fileWatcher.poll(m_s.graph)) reimportSource(entry.nodeUid);
+        }
+    }
     tickLookBatch();
     tickAutosave(dt);
     compileIfDirty();

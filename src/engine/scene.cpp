@@ -1,7 +1,9 @@
 // scene.cpp — Render sahnesine şekil/ışık ekleme, ışık bağlama/gruplama tabloları ve kesişim sorguları.
 #include "engine/scene.h"
+#include "core/profiling/profiler.h"
 #include "geometry/cylinder.h"
 #include "geometry/disk.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
@@ -20,20 +22,6 @@ namespace {
 const std::string kEmptyName;
 constexpr int kMaxSceneLightGroups = 16;
 
-/// Yayıcı mesh'in bir üçgeni için ışık: emisyon dokusu varsa UV'leriyle dokulu, yoksa sabit ışınımlı.
-std::shared_ptr<TriangleLight> makeEmitterTriangle(const TriangleMesh& mesh, size_t tri, const Vec3f& p0,
-                                                   const Vec3f& p1, const Vec3f& p2, const Material* mat,
-                                                   const Color3f& constant) {
-    if (!mat->hasEmissionTexture()) return std::make_shared<TriangleLight>(p0, p1, p2, constant);
-    Vec2f uv0(0.0f), uv1(0.0f), uv2(0.0f);
-    if (mesh.uvs().size() == mesh.positions().size()) {
-        const auto& idx = mesh.indices();
-        uv0 = mesh.uvs()[idx[tri * 3]];
-        uv1 = mesh.uvs()[idx[tri * 3 + 1]];
-        uv2 = mesh.uvs()[idx[tri * 3 + 2]];
-    }
-    return std::make_shared<TriangleLight>(p0, p1, p2, mat, uv0, uv1, uv2);
-}
 } // namespace
 
 void Scene::addShape(std::shared_ptr<Shape> shape) {
@@ -41,22 +29,33 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
 
     auto inst = std::dynamic_pointer_cast<MeshInstance>(shape);
     auto mesh = std::dynamic_pointer_cast<TriangleMesh>(shape);
+    if (std::dynamic_pointer_cast<HairCurves>(shape)) m_hasHair = true;
     m_shapes.push_back(std::move(shape));
 
     if (inst) {
         const Material* mat = inst->material();
         if (!mat || !inst->mesh()) return;
         if (mat->transmitsShadows()) m_shadowTransmitters = true;
-        const Color3f emission = mat->averageEmission();
-        if (emission.isBlack()) return;
+        if (!mat->hasEmission()) return;
+        const Color3f avgEmit = mat->averageEmission();
+        if (avgEmit.isBlack()) return;
+        const bool textured = mat->hasTexturedEmission();
         m_meshEmitterBase[inst.get()] = static_cast<int>(m_lightPtrs.size());
         const Transform& xf = inst->transform0();
         const TriangleMesh& m = *inst->mesh();
         for (size_t i = 0; i < m.numTriangles(); ++i) {
             Vec3f p0, p1, p2;
             m.triangleVertices(i, p0, p1, p2);
-            auto light = makeEmitterTriangle(m, i, xf.transformPoint(p0), xf.transformPoint(p1),
-                                             xf.transformPoint(p2), mat, emission);
+            std::shared_ptr<TriangleLight> light;
+            if (textured) {
+                Vec2f uv0, uv1, uv2;
+                m.triangleUVs(i, uv0, uv1, uv2);
+                light = std::make_shared<TriangleLight>(xf.transformPoint(p0), xf.transformPoint(p1),
+                                                        xf.transformPoint(p2), avgEmit, uv0, uv1, uv2, mat);
+            } else {
+                light = std::make_shared<TriangleLight>(xf.transformPoint(p0), xf.transformPoint(p1),
+                                                        xf.transformPoint(p2), avgEmit);
+            }
             m_lights.push_back(light);
             m_lightPtrs.push_back(light.get());
         }
@@ -69,13 +68,23 @@ void Scene::addShape(std::shared_ptr<Shape> shape) {
     // Emisyonlu mesh (ör. LED panel malzemesi) → her üçgeni bir ışık; ışık BVH'si yakın ve bize
     // bakan üçgenleri seçer. Alan ışığı dörtgenleri mesh değil Triangle olduğu için iki kez
     // kaydedilmez. Sıfır alanlı üçgenler de yer tutar ki sıra = base + primIndex kalsın.
-    const Color3f emission = mesh->material()->averageEmission();
-    if (emission.isBlack()) return;
+    const Material* mat = mesh->material();
+    if (!mat->hasEmission()) return;
+    const Color3f avgEmit = mat->averageEmission();
+    if (avgEmit.isBlack()) return;
+    const bool textured = mat->hasTexturedEmission();
     m_meshEmitterBase[mesh.get()] = static_cast<int>(m_lightPtrs.size());
     for (size_t i = 0; i < mesh->numTriangles(); ++i) {
         Vec3f p0, p1, p2;
         mesh->triangleVertices(i, p0, p1, p2);
-        auto light = makeEmitterTriangle(*mesh, i, p0, p1, p2, mesh->material(), emission);
+        std::shared_ptr<TriangleLight> light;
+        if (textured) {
+            Vec2f uv0, uv1, uv2;
+            mesh->triangleUVs(i, uv0, uv1, uv2);
+            light = std::make_shared<TriangleLight>(p0, p1, p2, avgEmit, uv0, uv1, uv2, mat);
+        } else {
+            light = std::make_shared<TriangleLight>(p0, p1, p2, avgEmit);
+        }
         m_lights.push_back(light);
         m_lightPtrs.push_back(light.get());
     }
@@ -134,7 +143,12 @@ void Scene::addLight(std::shared_ptr<Light> light) {
 
 void Scene::setEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
     m_environment = std::move(envLight);
-    if (m_built) m_lightSampler.build(m_lightPtrs, m_environment.get());
+    if (m_built) refreshLightsAndMaterials();
+}
+
+void Scene::updateEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
+    m_environment = std::move(envLight);
+    if (m_built) refreshLightsAndMaterials();
 }
 
 void Scene::retainMaterial(std::shared_ptr<const Material> material) {
@@ -152,7 +166,22 @@ void Scene::setPreferOwnBvh(bool own) {
     gPreferOwnBvh = own;
 }
 
-void Scene::buildAccelerator() {
+void Scene::refreshLightsAndMaterials() {
+    m_shadowTransmitters = false;
+    m_hasLabels = false;
+    for (const auto& mat : m_materials) {
+        if (!mat) continue;
+        if (mat->transmitsShadows()) m_shadowTransmitters = true;
+        if (dynamic_cast<const LabeledMaterial*>(mat.get())) m_hasLabels = true;
+    }
+    for (const auto& s : m_shapes) {
+        if (const auto* inst = dynamic_cast<const MeshInstance*>(s.get())) {
+            if (inst->material() && inst->material()->transmitsShadows()) m_shadowTransmitters = true;
+        } else if (const auto* mesh = dynamic_cast<const TriangleMesh*>(s.get())) {
+            if (mesh->material() && mesh->material()->transmitsShadows()) m_shadowTransmitters = true;
+        }
+    }
+
     m_lightSampler.build(m_lightPtrs, m_environment.get());
 
     // ── Uyarılar ──
@@ -172,6 +201,8 @@ void Scene::buildAccelerator() {
                              "LED'ler ya da ışıklar): bu bölgelerde ışık eksik hesaplanır. Çakışan kopyaları "
                              "silin ya da aralarında boşluk bırakın.");
     }
+    // Disk ışıkları yukarıdaki sayımın dışındadır: onları içeren eş düzlemli çiftler ayrıca bildirilir.
+    for (std::string& w : detectOverlappingLights(true)) m_warnings.push_back(std::move(w));
 
     // ── Light Linking & Shadow Linking tabloları ──
     m_lightLinks.clear();
@@ -225,6 +256,54 @@ void Scene::buildAccelerator() {
             m_envLightGroupIndex = getGroup(eg.empty() ? std::string("Env") : eg);
         }
     }
+}
+
+std::vector<std::string> Scene::detectOverlappingLights(bool disksOnly) const {
+    struct PlanarEmitter {
+        size_t index = 0;
+        Vec3f center{0.0f};
+        Vec3f normal{0.0f, 1.0f, 0.0f};
+        float radius = 0.0f;
+        bool disk = false;
+    };
+    std::vector<PlanarEmitter> emitters;
+    for (size_t i = 0; i < m_lightPtrs.size(); ++i) {
+        if (const auto* area = dynamic_cast<const AreaLight*>(m_lightPtrs[i])) {
+            const Vec3f c = area->position() + (area->u() + area->v()) * 0.5f;
+            const float r = 0.5f * (area->u() + area->v()).length();
+            emitters.push_back(PlanarEmitter{i, c, area->normal(), r, false});
+        } else if (const auto* disk = dynamic_cast<const DiskLight*>(m_lightPtrs[i])) {
+            const float r = std::max(disk->ex().length(), disk->ey().length());
+            emitters.push_back(PlanarEmitter{i, disk->center(), disk->normal(), r, true});
+        }
+    }
+    std::vector<std::string> out;
+    for (size_t a = 0; a < emitters.size(); ++a) {
+        for (size_t b = a + 1; b < emitters.size(); ++b) {
+            const PlanarEmitter& ea = emitters[a];
+            const PlanarEmitter& eb = emitters[b];
+            if (disksOnly && !ea.disk && !eb.disk) continue;
+            // Paralel/antiparalel normaller
+            if (std::abs(ea.normal.dot(eb.normal)) < 0.995f) continue;
+            const Vec3f diff = eb.center - ea.center;
+            const float planeDist = std::abs(diff.dot(ea.normal));
+            const float minR = std::min(ea.radius, eb.radius);
+            const float planeEps = std::max(1e-3f, 1e-3f * minR);
+            if (planeDist > planeEps) continue;
+            const Vec3f inPlane = diff - ea.normal * diff.dot(ea.normal);
+            if (inPlane.length() < (ea.radius + eb.radius) * 0.99f) {
+                out.push_back("Eşdüzlemli çakışan alan ışıkları algılandı (#" +
+                              std::to_string(ea.index) + " ve #" + std::to_string(eb.index) +
+                              "): z-fighting veya aşırı MIS varyansı oluşabilir");
+            }
+        }
+    }
+    return out;
+}
+
+void Scene::buildAccelerator() {
+    PHOTON_PROFILE_SCOPE("Scene::buildAccelerator");
+    refreshLightsAndMaterials(); // ışık örnekleyici, bağlantı tabloları ve sahne uyarıları
 
     m_built = true;
     m_embree.reset();
@@ -260,6 +339,7 @@ void Scene::reset() {
     m_shadowCatcher = nullptr;
     m_shadowTransmitters = false;
     m_hasLabels = false;
+    m_hasHair = false;
     m_background = Background{};
     m_lightLinks.clear();
     m_hasLightLinks = false;
@@ -274,6 +354,31 @@ bool Scene::intersect(Ray& ray, SurfaceInteraction& isect) const {
     // Etiketli malzemede nokta etikete ya da alttaki malzemeye atanır (labeled_material.h).
     if (hit && m_hasLabels && isect.material) isect.material = isect.material->resolveAt(isect);
     return hit;
+}
+
+int Scene::intersect8(Ray rays[8], SurfaceInteraction isects[8], bool hits[8], int count) const {
+    const int n = count < 0 ? 0 : (count > 8 ? 8 : count);
+    if (n == 0) return 0;
+    int hitCount = 0;
+    if (m_embree) {
+        hitCount = m_embree->intersect8(rays, isects, hits, n);
+        if (m_hasLabels && hitCount > 0) {
+            for (int i = 0; i < n; ++i) {
+                if (hits[i] && isects[i].material)
+                    isects[i].material = isects[i].material->resolveAt(isects[i]);
+            }
+        }
+        return hitCount;
+    }
+    for (int i = 0; i < n; ++i) {
+        hits[i] = m_bvh.intersect(rays[i], isects[i]);
+        if (hits[i]) {
+            if (m_hasLabels && isects[i].material)
+                isects[i].material = isects[i].material->resolveAt(isects[i]);
+            ++hitCount;
+        }
+    }
+    return hitCount;
 }
 
 bool Scene::intersectAny(const Ray& ray) const {

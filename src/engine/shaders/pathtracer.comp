@@ -69,8 +69,11 @@ void main() {
     uint totalLights = nExplicit + (hasEnv ? 1u : 0u);
     float lightPmfAll = totalLights > 0u ? (1.0 / float(totalLights)) : 0.0;
 
+    uint volCount = floatBitsToUint(u.camEndVert_p.w);
+
     for (uint s = 0u; s < sampleCount; ++s) {
         uint rng = initRng(px, py, firstSample + s);
+        initBlueNoise(px, py, firstSample + s);
         vec3 ro, rd;
         float rayTime;
         generateCameraRay(px, py, rng, ro, rd, rayTime);
@@ -90,117 +93,189 @@ void main() {
         vec3 firstLobe1 = vec3(0.0);
         vec3 firstLobe2 = vec3(0.0);
         bool firstSeg = true;
+        bool pendingExit = false;
+        uint sssWalks = 0u;
+        uint passThroughs = 0u;
 
-        for (uint bounce = 0u; bounce <= maxBounces; ++bounce) {
-            HitInfo hi = traceScene(ro, rd, 1e-4, INF_T, rayTime, visMask, camRay);
+        SurfHit sh;
+        uint bounce = 0u;
+        for (uint iter = 0u; iter < 128u && bounce <= maxBounces; ++iter) {
+            ResolvedMat rm;
+            vec3 wo;
+            bool isVolVertex = false;
+            vec3 volAlb = vec3(0.0);
+            float volG = 0.0;
 
-            // Opaklık kesiği atlaması
-            for (int skip = 0; hi.hit && skip < 16; ++skip) {
-                SurfHit tmpSh = resolveHit(hi, ro, rd, rayTime);
-                ResolvedMat tmpRm = resolveMaterial(tmpSh.matIdx, tmpSh);
-                if (tmpRm.opacity >= 0.999 || rand1(rng) < tmpRm.opacity) break;
-                ro = offsetOrigin(tmpSh.p, tmpSh.ng, rd);
-                hi = traceScene(ro, rd, 1e-4, INF_T, rayTime, visMask, camRay);
-            }
+            if (pendingExit) {
+                pendingExit = false;
+                rm.type = 1u;
+                rm.baseColor = vec3(1.0);
+                rm.emission = vec3(0.0);
+                rm.opacity = 1.0;
+                rm.thinWalled = false;
+                wo = sh.n;
+            } else {
+                vec3 segStart = ro;
+                HitInfo hi = traceScene(ro, rd, 1e-4, INF_T, rayTime, visMask, camRay);
 
-            if (!hi.hit) {
-                if (firstSeg && wantAovs) {
-                    vec3 bg = bgMode == 1u ? u.bgColor_filter.rgb : evalEnvironment(rd);
-                    sumAlb += clamp(bg, vec3(0.0), vec3(1.0));
+                // Opaklık kesiği atlaması (hafif evalMaterialOpacity ile)
+                for (int skip = 0; hi.hit && skip < 16; ++skip) {
+                    SurfHit tmpSh = resolveHit(hi, ro, rd, rayTime);
+                    float op = evalMaterialOpacity(tmpSh.matIdx, tmpSh);
+                    if (op >= 0.999 || rand1(rng) < op) break;
+                    ro = offsetOrigin(tmpSh.p, tmpSh.ng, rd);
+                    hi = traceScene(ro, rd, 1e-4, INF_T, rayTime, visMask, camRay);
                 }
-                if (bounce == 0u && bgMode != 0u) {
-                    if (bgMode == 1u) {
-                        vec3 added = throughput * u.bgColor_filter.rgb;
-                        if (isFiniteVec3(added)) {
-                            L += added;
+
+                // Heterojen ızgara hacimleri: delta izleme + emisyon
+                int hitVolIdx = -1;
+                float volT = INF_T;
+                if (volCount > 0u) {
+                    float segT = hi.hit ? length((ro + rd * hi.t) - segStart) : INF_T;
+                    vec3 volEmit;
+                    sampleVolumes(segStart, rd, segT, rng, hitVolIdx, volT, volEmit);
+                    if (max(volEmit.r, max(volEmit.g, volEmit.b)) > 0.0) {
+                        vec3 c = throughput * volEmit;
+                        if (diffBounces >= 2u && clampInd > 0.0) {
+                            float mx = max(c.r, max(c.g, c.b));
+                            if (mx > clampInd) c *= clampInd / mx;
+                        }
+                        if (isFiniteVec3(c)) {
+                            L += c;
                             if (wantPasses) {
-                                sumPass[7] += added;
-                                if (nGroups > 0u) sumLG[min(u.envInfo.w, nGroups - 1u)] += added;
+                                if (bounce == 0u) sumPass[6] += c;
+                                else {
+                                    bool dir = (bounce == 1u);
+                                    sumPass[dir ? 0 : 1] += c * firstLobe0;
+                                    sumPass[dir ? 2 : 3] += c * firstLobe1;
+                                    sumPass[dir ? 4 : 5] += c * firstLobe2;
+                                }
+                                if (nGroups > 0u) sumLG[0] += c;
+                            }
+                        }
+                    }
+                }
+
+                if (hitVolIdx >= 0) {
+                    if (bounce >= maxBounces) break;
+                    GpuVolume hv = volumes[hitVolIdx];
+                    volAlb = hv.albedo_emitStr.rgb;
+                    if (max(volAlb.r, max(volAlb.g, volAlb.b)) <= 0.0) break;
+                    volG = hv.voxScale_aniso.w;
+                    isVolVertex = true;
+                    sh.p = segStart + rd * volT;
+                    sh.n = vec3(0.0);
+                    sh.ng = vec3(0.0);
+                    sh.linkSlot = 0u;
+                    wo = -rd;
+                    if (firstSeg) {
+                        firstSeg = false;
+                        if (wantAovs) {
+                            sumAlb += clamp(volAlb, vec3(0.0), vec3(1.0));
+                            sumAlpha += 1.0;
+                            sumDepth += volT;
+                            sumPos += sh.p;
+                        }
+                    }
+                } else if (!hi.hit) {
+                    if (firstSeg && wantAovs) {
+                        vec3 bg = bgMode == 1u ? u.bgColor_filter.rgb : evalEnvironment(rd);
+                        sumAlb += clamp(bg, vec3(0.0), vec3(1.0));
+                    }
+                    if (bounce == 0u && bgMode != 0u) {
+                        if (bgMode == 1u) {
+                            vec3 added = throughput * u.bgColor_filter.rgb;
+                            if (isFiniteVec3(added)) {
+                                L += added;
+                                if (wantPasses) {
+                                    sumPass[7] += added;
+                                    if (nGroups > 0u) sumLG[min(u.envInfo.w, nGroups - 1u)] += added;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    if (hasEnv) {
+                        vec3 Le = evalEnvironment(rd);
+                        float w = 1.0;
+                        if (!specBounce) {
+                            float lPdf = envNeePdf(rd, lastNormal);
+                            w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
+                        }
+                        vec3 c = throughput * Le * w;
+                        if (diffBounces >= 2u && clampInd > 0.0) {
+                            float mx = max(c.r, max(c.g, c.b));
+                            if (mx > clampInd) c *= clampInd / mx;
+                        }
+                        if (isFiniteVec3(c)) {
+                            L += c;
+                            if (wantPasses) {
+                                if (bounce == 0u) sumPass[7] += c;
+                                else {
+                                    bool dir = (bounce == 1u);
+                                    sumPass[dir ? 0 : 1] += c * firstLobe0;
+                                    sumPass[dir ? 2 : 3] += c * firstLobe1;
+                                    sumPass[dir ? 4 : 5] += c * firstLobe2;
+                                }
+                                if (nGroups > 0u) sumLG[min(u.envInfo.w, nGroups - 1u)] += c;
                             }
                         }
                     }
                     break;
-                }
-                if (hasEnv) {
-                    vec3 Le = evalEnvironment(rd);
-                    float w = 1.0;
-                    if (!specBounce) {
-                        float lPdf = envNeePdf(rd, lastNormal);
-                        w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
-                    }
-                    vec3 c = throughput * Le * w;
-                    if (diffBounces >= 2u && clampInd > 0.0) {
-                        float mx = max(c.r, max(c.g, c.b));
-                        if (mx > clampInd) c *= clampInd / mx;
-                    }
-                    if (isFiniteVec3(c)) {
-                        L += c;
+                } else {
+                    wo = -rd;
+                    sh = resolveHit(hi, ro, rd, rayTime);
+                    rm = resolveMaterial(sh.matIdx, sh, wo);
+
+                    if (firstSeg) {
+                        firstSeg = false;
+                        if (wantAovs) {
+                            sumAlb += clamp(rm.baseColor, vec3(0.0), vec3(1.0));
+                            sumNorm += sh.n;
+                            sumAlpha += 1.0;
+                            sumDepth += hi.t;
+                            sumPos += sh.p;
+                        }
                         if (wantPasses) {
-                            if (bounce == 0u) sumPass[7] += c;
-                            else {
-                                bool dir = (bounce == 1u);
-                                sumPass[dir ? 0 : 1] += c * firstLobe0;
-                                sumPass[dir ? 2 : 3] += c * firstLobe1;
-                                sumPass[dir ? 4 : 5] += c * firstLobe2;
-                            }
-                            if (nGroups > 0u) sumLG[min(u.envInfo.w, nGroups - 1u)] += c;
+                            sumObjId += sh.objColor;
+                            lastMatHash = sh.matIdHash;
+                            insertCrypto(cObjIds, cObjCnt, sh.cryptoObj);
+                            insertCrypto(cMatIds, cMatCnt, sh.cryptoMat);
                         }
                     }
-                }
-                break;
-            }
 
-            SurfHit sh = resolveHit(hi, ro, rd, rayTime);
-            ResolvedMat rm = resolveMaterial(sh.matIdx, sh);
-            vec3 wo = -rd;
-
-            if (firstSeg) {
-                firstSeg = false;
-                if (wantAovs) {
-                    sumAlb += clamp(rm.baseColor, vec3(0.0), vec3(1.0));
-                    sumNorm += sh.n;
-                    sumAlpha += 1.0;
-                    sumDepth += hi.t;
-                    sumPos += sh.p;
-                }
-                if (wantPasses) {
-                    sumObjId += sh.objColor;
-                    lastMatHash = sh.matIdHash;
-                    insertCrypto(cObjIds, cObjCnt, sh.cryptoObj);
-                    insertCrypto(cMatIds, cMatCnt, sh.cryptoMat);
-                }
-            }
-
-            // Yayıcı isabeti (Light Linking MIS uyumlu)
-            if (max(rm.emission.r, max(rm.emission.g, rm.emission.b)) > 0.0) {
-                bool linked = (bounce == 0u) || (sh.emitterIdx < 0) || isLightLinked(uint(sh.emitterIdx), prevSlot);
-                if (linked) {
-                    float w = 1.0;
-                    if (!specBounce && sh.emitterIdx >= 0) {
-                        float lPdf = lightPmfAll * lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p);
-                        if (lPdf > 0.0 && lastBsdfPdf > 0.0) w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
-                    }
-                    vec3 c = throughput * rm.emission * w;
-                    if (diffBounces >= 2u && clampInd > 0.0) {
-                        float mx = max(c.r, max(c.g, c.b));
-                        if (mx > clampInd) c *= clampInd / mx;
-                    }
-                    if (isFiniteVec3(c)) {
-                        L += c;
-                        if (wantPasses) {
-                            if (bounce == 0u) sumPass[6] += c;
-                            else {
-                                bool dir = (bounce == 1u);
-                                sumPass[dir ? 0 : 1] += c * firstLobe0;
-                                sumPass[dir ? 2 : 3] += c * firstLobe1;
-                                sumPass[dir ? 4 : 5] += c * firstLobe2;
+                    // Yayıcı isabeti (Light Linking MIS uyumlu)
+                    if (max(rm.emission.r, max(rm.emission.g, rm.emission.b)) > 0.0) {
+                        bool linked = (bounce == 0u) || (sh.emitterIdx < 0) || isLightLinked(uint(sh.emitterIdx), prevSlot);
+                        if (linked) {
+                            float w = 1.0;
+                            if (!specBounce && sh.emitterIdx >= 0) {
+                                float lPdf = lightPmfAll * lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p);
+                                if (lPdf > 0.0 && lastBsdfPdf > 0.0) w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
                             }
-                            if (nGroups > 0u) {
-                                uint gIdx = 0u;
-                                if (sh.emitterIdx >= 0) {
-                                    gIdx = (floatBitsToUint(lights[sh.emitterIdx].pos_type.w) >> 8u) & 0xFFu;
+                            vec3 c = throughput * rm.emission * w;
+                            if (diffBounces >= 2u && clampInd > 0.0) {
+                                float mx = max(c.r, max(c.g, c.b));
+                                if (mx > clampInd) c *= clampInd / mx;
+                            }
+                            if (isFiniteVec3(c)) {
+                                L += c;
+                                if (wantPasses) {
+                                    if (bounce == 0u) sumPass[6] += c;
+                                    else {
+                                        bool dir = (bounce == 1u);
+                                        sumPass[dir ? 0 : 1] += c * firstLobe0;
+                                        sumPass[dir ? 2 : 3] += c * firstLobe1;
+                                        sumPass[dir ? 4 : 5] += c * firstLobe2;
+                                    }
+                                    if (nGroups > 0u) {
+                                        uint gIdx = 0u;
+                                        if (sh.emitterIdx >= 0) {
+                                            gIdx = (floatBitsToUint(lights[sh.emitterIdx].pos_type.w) >> 8u) & 0xFFu;
+                                        }
+                                        sumLG[min(gIdx, nGroups - 1u)] += c;
+                                    }
                                 }
-                                sumLG[min(gIdx, nGroups - 1u)] += c;
                             }
                         }
                     }
@@ -209,21 +284,29 @@ void main() {
 
             if (bounce >= maxBounces) break;
 
-            // Doğrudan ışık örneklemesi (NEE + MIS)
-            bool deltaMat = isMatDelta(rm);
+            // Birleşik doğrudan ışık örneklemesi (yüzey veya hacim NEE + MIS — tek gölge çağrı noktası)
+            bool deltaMat = !isVolVertex && isMatDelta(rm);
             if (totalLights > 0u && !deltaMat) {
                 LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, rng);
                 if (ls.valid) {
-                    vec3 fT, fd, fsp, ftr;
-                    float bPdf;
-                    evalBsdf(rm, wo, ls.wi, sh, fT, bPdf, fd, fsp, ftr);
-                    float cosT = abs(dot(ls.wi, sh.n));
-                    if (cosT > 0.0 && max(fT.r, max(fT.g, fT.b)) > 0.0) {
-                        vec3 shO = offsetOrigin(sh.p, sh.ng, ls.wi);
-                        vec3 vis = traceShadowTransmittance(shO, ls.wi, ls.dist, rayTime, ls.lightIdx);
+                    vec3 fCos = vec3(0.0);
+                    vec3 fd = vec3(1.0), fsp = vec3(0.0), ftr = vec3(0.0);
+                    float bPdf = 0.0;
+                    if (isVolVertex) {
+                        float phase = henyeyGreenstein(dot(rd, ls.wi), volG);
+                        fCos = volAlb * phase;
+                        bPdf = phase;
+                    } else {
+                        vec3 fT;
+                        evalBsdf(rm, wo, ls.wi, sh, fT, bPdf, fd, fsp, ftr);
+                        fCos = fT * abs(dot(ls.wi, sh.n));
+                    }
+                    if (max(fCos.r, max(fCos.g, fCos.b)) > 0.0) {
+                        vec3 shO = isVolVertex ? sh.p : offsetOrigin(sh.p, sh.ng, ls.wi);
+                        vec3 vis = traceShadowTransmittance(shO, ls.wi, ls.dist, rayTime, ls.lightIdx, rng);
                         if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                             float w = ls.delta ? 1.0 : powerHeuristic(1.0, ls.pdf, 1.0, bPdf);
-                            vec3 c = throughput * fT * ls.Li * vis * (cosT * w / ls.pdf);
+                            vec3 c = throughput * fCos * ls.Li * vis * (w / ls.pdf);
                             if (diffBounces >= 1u && clampInd > 0.0) {
                                 float mx = max(c.r, max(c.g, c.b));
                                 if (mx > clampInd) c *= clampInd / mx;
@@ -252,42 +335,77 @@ void main() {
                 }
             }
 
-            // BSDF örneklemesi
-            BsdfSampleGpu bs = sampleBsdf(rm, wo, sh, rng);
-            if (!bs.valid) break;
-            if (bs.passThrough) {
-                throughput *= bs.f * (abs(dot(bs.wi, sh.n)) / bs.pdf);
+            if (isVolVertex) {
+                vec3 wiV = sampleHenyeyGreenstein(rd, volG, rand2(rng));
+                float phasePdf = henyeyGreenstein(dot(rd, wiV), volG);
+                if (wantPasses && bounce == 0u) {
+                    firstLobe0 = vec3(1.0); firstLobe1 = vec3(0.0); firstLobe2 = vec3(0.0);
+                }
+                throughput *= volAlb;
                 if (!isFiniteVec3(throughput)) break;
+                lastBsdfPdf = phasePdf;
+                lastPoint = sh.p;
+                lastNormal = vec3(0.0);
+                prevSlot = 0u;
+                specBounce = false;
+                ++diffBounces;
+                camRay = false;
+                visMask = VIS_DIFFUSE;
+                ro = sh.p;
+                rd = wiV;
+                ++bounce;
+            } else {
+                // BSDF örneklemesi
+                BsdfSampleGpu bs = sampleBsdf(rm, wo, sh, rng);
+                if (!bs.valid) break;
+                if (bs.subsurface) {
+                    if (wantPasses && bounce == 0u) {
+                        firstLobe0 = vec3(1.0);
+                        firstLobe1 = vec3(0.0);
+                        firstLobe2 = vec3(0.0);
+                    }
+                    throughput *= bs.sssWeight;
+                    if (!isFiniteVec3(throughput) || ++sssWalks > 8u) break;
+                    if (!randomWalkSubsurfaceGpu(sh, bs.wi, rm.baseColor, rayTime, rng, throughput)) break;
+                    pendingExit = true;
+                    camRay = false;
+                    continue;
+                }
+                if (bs.passThrough) {
+                    throughput *= bs.f * (abs(dot(bs.wi, sh.n)) / bs.pdf);
+                    if (!isFiniteVec3(throughput) || ++passThroughs > 32u) break;
+                    ro = offsetOrigin(sh.p, sh.ng, bs.wi);
+                    rd = bs.wi;
+                    continue;
+                }
+
+                if (wantPasses && bounce == 0u) {
+                    firstLobe0 = bs.lobeFrac0;
+                    firstLobe1 = bs.lobeFrac1;
+                    firstLobe2 = bs.lobeFrac2;
+                }
+
+                float cosT = abs(dot(bs.wi, sh.n));
+                throughput *= bs.f * (cosT / bs.pdf);
+                if (!isFiniteVec3(throughput)) break;
+                rrEta *= bs.etaScale;
+
+                lastBsdfPdf = bs.pdf;
+                lastPoint = sh.p;
+                lastNormal = sh.n;
+                prevSlot = sh.linkSlot;
+                specBounce = bs.delta;
+                if (!bs.delta) ++diffBounces;
+                camRay = camRay && bs.delta && bs.refracted;
+
+                if (bs.refracted) visMask = VIS_TRANSMISSION;
+                else if (bs.delta || luminance(bs.lobeFrac1) > luminance(bs.lobeFrac0)) visMask = VIS_GLOSSY;
+                else visMask = VIS_DIFFUSE;
+
                 ro = offsetOrigin(sh.p, sh.ng, bs.wi);
                 rd = bs.wi;
-                continue;
+                ++bounce;
             }
-
-            if (wantPasses && bounce == 0u) {
-                firstLobe0 = bs.lobeFrac0;
-                firstLobe1 = bs.lobeFrac1;
-                firstLobe2 = bs.lobeFrac2;
-            }
-
-            float cosT = abs(dot(bs.wi, sh.n));
-            throughput *= bs.f * (cosT / bs.pdf);
-            if (!isFiniteVec3(throughput)) break;
-            rrEta *= bs.etaScale;
-
-            lastBsdfPdf = bs.pdf;
-            lastPoint = sh.p;
-            lastNormal = sh.n;
-            prevSlot = sh.linkSlot;
-            specBounce = bs.delta;
-            if (!bs.delta) ++diffBounces;
-            camRay = camRay && bs.delta && bs.refracted;
-
-            if (bs.refracted) visMask = VIS_TRANSMISSION;
-            else if (bs.delta || luminance(bs.lobeFrac1) > luminance(bs.lobeFrac0)) visMask = VIS_GLOSSY;
-            else visMask = VIS_DIFFUSE;
-
-            ro = offsetOrigin(sh.p, sh.ng, bs.wi);
-            rd = bs.wi;
 
             if (bounce >= 3u) {
                 float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)) * rrEta, 0.05, 0.99);

@@ -216,11 +216,14 @@ struct AppState {
         float seconds = 3.0f;
         float fps = 30.0f;
         bool withCamera = false; ///< zaman çizelgesindeki kamera izi de oynar
+        bool showGuides = true;  ///< viewport'ta kesikli montaj kılavuz çizgileri (F4.29)
+        bool encodeMp4 = false;  ///< kare dizisi bittikten sonra ffmpeg ile video.mp4 üret (F4.29)
         uint64_t lastUid = 0;   ///< son uygulanan montaj (bilgi satırı)
         int lastUnits = 0;
         int lastMoved = 0;
     } explodeUi;
-    bool liveLinkEnabled = true; ///< 3ds Max / Maya / Blender'dan gönderme (yalnız bu bilgisayardan)
+    bool liveLinkEnabled = true;    ///< 3ds Max / Maya / Blender'dan gönderme (yalnız bu bilgisayardan)
+    bool autoReloadSources = false; ///< İçe aktarılan model dosyaları diskte değişince otomatik yenile (F4.34)
     std::vector<std::string> importQueue;  ///< pencerede onay bekleyen dosyalar
     bool importHasPoint = false;           ///< viewport'a bırakıldı: model bu noktaya konur
     Vec3f importPoint;
@@ -251,6 +254,7 @@ struct AppState {
     /// Yüzeye oturarak taşıma: açıkken seçili nesne sürüklenince imlecin altındaki yüzeye
     /// (başka nesne, zemin) oturur; taşıma tutamacı gizlenir.
     bool surfaceSnap = false;
+    bool surfaceSnapAlign = false; ///< Yüzeye oturarak taşırken +Y eksenini hedef normale hizala (veya Alt tuşu, F4.34)
     int pivotMode = 0;             ///< PivotMode (scene/placement.h): 0 merkez, 1 taban, 2 orijin
     bool pickHighlight = false;    ///< Viewport'ta tıklayınca seçili ışığın yansımasını oraya yerleştir
     /// Etiket yerleştirme kipi: viewport'ta tıklanan nokta, placingLabelNode parçasının malzemesindeki

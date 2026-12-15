@@ -142,6 +142,12 @@ std::vector<Case> chi2Cases() {
     for (float r : {0.3f, 0.6f}) {
         add("rough glass out r=" + fmt(r), std::make_shared<Dielectric>(1.5f, Color3f(1.0f), r), frontSi());
         add("rough glass in r=" + fmt(r), std::make_shared<Dielectric>(1.5f, Color3f(1.0f), r), insideSi(), true);
+        auto pg = disney(Color3f(1.0f), 0.0f, r, [](DisneyMaterial& m) {
+            m.setSpecularTransmission(1.0f);
+            m.setIor(1.5f);
+        });
+        add("principled glass out r=" + fmt(r), pg, frontSi());
+        add("principled glass in r=" + fmt(r), pg, insideSi(), true);
     }
     return cases;
 }
@@ -361,6 +367,29 @@ TEST(BsdfVerification, FurnaceLosslessMaterialsReturnEverything) {
                           m.setDiffuseRoughness(r);
                       }), frontSi(), dirFromCos(c)};
             EXPECT_NEAR(directionalAlbedo(clay, 60000, seed++).g, 1.0f, 0.03f) << "EON" << tag;
+
+            // Kulla–Conty çoklu saçılmalı pürüzlü cam: girişte ve çıkışta, sıyırmada bile ≈ 1.00!
+            Case gOut{"rough glass out", std::make_shared<Dielectric>(1.5f, Color3f(1.0f), r), frontSi(), dirFromCos(c)};
+            gOut.etaSqForTransmission = 1.5f * 1.5f;
+            EXPECT_NEAR(directionalAlbedo(gOut, 40000, seed++).g, 1.0f, 0.025f) << "rough glass out" << tag;
+
+            Vec3f woIn = dirFromCos(c);
+            woIn.z = -woIn.z;
+            Case gIn{"rough glass in", std::make_shared<Dielectric>(1.5f, Color3f(1.0f), r), insideSi(), woIn};
+            gIn.etaSqForTransmission = 1.0f / (1.5f * 1.5f);
+            EXPECT_NEAR(directionalAlbedo(gIn, 40000, seed++).g, 1.0f, 0.025f) << "rough glass in" << tag;
+
+            auto pg = disney(Color3f(1.0f), 0.0f, r, [](DisneyMaterial& m) {
+                m.setSpecularTransmission(1.0f);
+                m.setIor(1.5f);
+            });
+            Case pgOut{"principled glass out", pg, frontSi(), dirFromCos(c)};
+            pgOut.etaSqForTransmission = 1.5f * 1.5f;
+            EXPECT_NEAR(directionalAlbedo(pgOut, 40000, seed++).g, 1.0f, 0.025f) << "principled glass out" << tag;
+
+            Case pgIn{"principled glass in", pg, insideSi(), woIn};
+            pgIn.etaSqForTransmission = 1.0f / (1.5f * 1.5f);
+            EXPECT_NEAR(directionalAlbedo(pgIn, 40000, seed++).g, 1.0f, 0.025f) << "principled glass in" << tag;
         }
     }
 }

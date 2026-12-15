@@ -20,8 +20,10 @@
 #include "scene/material_library.h"
 #include "materials/disney.h"
 #include "materials/dielectric.h"
+#include "materials/hair_bsdf.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "core/platform/path.h"
 
@@ -95,27 +97,54 @@ json transformJson(const Transform& xf) {
     return a;
 }
 
+float clampScaleComponent(float s) {
+    if (!std::isfinite(s)) return 1.0f;
+    if (std::abs(s) < 1e-6f) return s < 0.0f ? -1e-6f : 1e-6f;
+    return s;
+}
+
 Transform readTransform(const json& j) {
     auto it = j.find("xf");
     if (it == j.end() || !it->is_array() || it->size() != 16) return Transform{};
     Mat4f m = Mat4f::identity();
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) m(r, c) = (*it)[static_cast<size_t>(r * 4 + c)].get<float>();
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const float v = (*it)[static_cast<size_t>(r * 4 + c)].get<float>();
+            if (!std::isfinite(v)) return Transform{};
+            m(r, c) = v;
+        }
+    }
+    // Dejenere sıfır/tekil ölçek sütunlarını kenetle (F1.41: terslenebilir dönüşüm garantisi).
+    for (int c = 0; c < 3; ++c) {
+        const float lenSq = m(0, c) * m(0, c) + m(1, c) * m(1, c) + m(2, c) * m(2, c);
+        if (lenSq < 1e-12f) {
+            m(0, c) = (c == 0) ? 1e-6f : 0.0f;
+            m(1, c) = (c == 1) ? 1e-6f : 0.0f;
+            m(2, c) = (c == 2) ? 1e-6f : 0.0f;
+        }
+    }
     return Transform(m);
 }
 
 // ── Malzemeler ───────────────────────────────────────────────────────────
 
 json labelJson(const Label& l, const PathMap& paths) {
-    return {{"image", paths(l.image)},   {"center", vec3(l.center)},   {"normal", vec3(l.normal)},
-            {"up", vec3(l.up)},          {"width", l.width},           {"rotation", l.rotation},
-            {"depth", l.depth},          {"flip", l.flip},             {"twoSided", l.twoSided},
-            {"opacity", l.opacity},      {"roughness", l.roughness},   {"metallic", l.metallic},
-            {"specular", l.specular}};
+    const char* projStr = l.projection == Label::Projection::Cylindrical ? "cylindrical"
+                        : l.projection == Label::Projection::Spherical   ? "spherical"
+                                                                         : "planar";
+    return {{"image", paths(l.image)},   {"projection", projStr},      {"center", vec3(l.center)},
+            {"normal", vec3(l.normal)},  {"up", vec3(l.up)},           {"width", l.width},
+            {"rotation", l.rotation},    {"depth", l.depth},           {"flip", l.flip},
+            {"twoSided", l.twoSided},    {"opacity", l.opacity},       {"roughness", l.roughness},
+            {"metallic", l.metallic},    {"specular", l.specular}};
 }
 
 Label labelFromJson(const json& j, const fs::path& base) {
     Label l;
+    const std::string proj = j.value("projection", std::string("planar"));
+    if (proj == "cylindrical") l.projection = Label::Projection::Cylindrical;
+    else if (proj == "spherical") l.projection = Label::Projection::Spherical;
+    else l.projection = Label::Projection::Planar;
     l.center = readVec3(j, "center", l.center);
     l.normal = readVec3(j, "normal", l.normal);
     l.up = readVec3(j, "up", l.up);
@@ -159,7 +188,7 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         j["anisotropy"] = d->anisotropy();
         j["sheen"] = d->sheen();
         j["diffuseTransmission"] = d->diffuseTransmission();
-        j["emission"] = col3(d->emissionColor());
+        j["emission"] = col3(d->emission());
         json maps = json::object();
         if (!d->albedoMap().empty()) maps["albedo"] = paths(d->albedoMap());
         if (!d->normalMap().empty()) maps["normal"] = paths(d->normalMap());
@@ -167,6 +196,7 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         if (!d->metalnessMap().empty()) maps["metalness"] = paths(d->metalnessMap());
         if (!d->opacityMap().empty()) maps["opacity"] = paths(d->opacityMap());
         if (!d->emissionMap().empty()) maps["emission"] = paths(d->emissionMap());
+        if (!d->displacementMap().empty()) maps["displacement"] = paths(d->displacementMap());
         if (!maps.empty()) j["maps"] = maps;
         j["mapping"] = d->textureMapping() == DisneyMaterial::TextureMapping::Box ? "box" : "uv";
         j["texScale"] = d->textureScale();
@@ -177,6 +207,13 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         j["tint"] = col3(g->tint());
         j["roughness"] = g->roughness();
         presetAdvancedToJson(MaterialLibrary::presetFromMaterial(mat, ""), j);
+    } else if (const auto* h = dynamic_cast<const HairMaterial*>(&mat)) {
+        j["type"] = "hair";
+        j["sigmaA"] = col3(h->sigmaA());
+        j["betaM"] = h->betaM();
+        j["betaN"] = h->betaN();
+        j["alphaDeg"] = h->alphaDeg();
+        j["ior"] = h->ior();
     } else if (const auto* l = dynamic_cast<const Lambertian*>(&mat)) {
         j["type"] = "lambert";
         j["albedo"] = col3(l->albedo());
@@ -214,6 +251,11 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
         applyAdvanced(*g);
         return g;
     }
+    if (type == "hair") {
+        return std::make_shared<HairMaterial>(readCol3(j, "sigmaA", Color3f(0.2f, 0.35f, 0.7f)),
+                                              j.value("betaM", 0.3f), j.value("betaN", 0.3f),
+                                              j.value("alphaDeg", 2.0f), j.value("ior", 1.55f));
+    }
     if (type == "lambert") {
         return std::make_shared<Lambertian>(readCol3(j, "albedo", Color3f(0.8f)),
                                             readCol3(j, "emission", Color3f::black()));
@@ -239,6 +281,8 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
         if (maps->contains("metalness")) d->setMetalnessMap(resolvePath((*maps)["metalness"].get<std::string>(), base));
         if (maps->contains("opacity")) d->setOpacityMap(resolvePath((*maps)["opacity"].get<std::string>(), base));
         if (maps->contains("emission")) d->setEmissionMap(resolvePath((*maps)["emission"].get<std::string>(), base));
+        if (maps->contains("displacement"))
+            d->setDisplacementMap(resolvePath((*maps)["displacement"].get<std::string>(), base));
     }
     applyAdvanced(*d);
     return d;
@@ -318,6 +362,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
         case SceneNodeType::Sphere: j["type"] = "sphere"; break;
         case SceneNodeType::Light: j["type"] = "light"; break;
         case SceneNodeType::Volume: j["type"] = "volume"; break;
+        case SceneNodeType::Hair: j["type"] = "hair"; break;
     }
     if (n.material) j["material"] = ctx.materialId(n.material);
     // Paketleme: her mesh ikili saklanır, kaynak dosya bağı yazılmaz (paket kendi kendine yeter).
@@ -333,6 +378,7 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     // Patlatılmış görünüm: "xf" ötelemeyi içerir; öteleme ayrıca yazılır ki birleşik konum geri alınabilsin.
     if (n.explodeOffset.x != 0.0f || n.explodeOffset.y != 0.0f || n.explodeOffset.z != 0.0f)
         j["explodeOffset"] = vec3(n.explodeOffset);
+    if (n.explodeStep > 0) j["explodeStep"] = n.explodeStep;
     if (n.hasPivot) j["pivot"] = vec3(n.pivot); // özel pivot, düğümün yerel uzayında
     if (const ExplodeSettings& e = n.explode; e.amount > 0.0f) {
         static const char* kDir[] = {"radial", "x", "y", "z"};
@@ -345,6 +391,26 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
                         {"keepGround", e.keepGround}};
     }
     if (n.type == SceneNodeType::Sphere) j["radius"] = n.sphereRadius;
+    if (n.type == SceneNodeType::Hair && n.hair && n.hair->segmentCount() > 0) {
+        json strands = json::array();
+        const auto& pts = n.hair->points();
+        const auto& segs = n.hair->segmentStarts();
+        const auto& sids = n.hair->strandIds();
+        size_t s = 0;
+        while (s < segs.size()) {
+            const uint32_t sid = sids[s];
+            json st = json::array();
+            const Vec4f& pFirst = pts[segs[s]];
+            st.push_back(pFirst.x); st.push_back(pFirst.y); st.push_back(pFirst.z); st.push_back(pFirst.w);
+            while (s < segs.size() && sids[s] == sid) {
+                const Vec4f& pNext = pts[segs[s] + 1];
+                st.push_back(pNext.x); st.push_back(pNext.y); st.push_back(pNext.z); st.push_back(pNext.w);
+                ++s;
+            }
+            strands.push_back(std::move(st));
+        }
+        j["hair"] = {{"strands", std::move(strands)}};
+    }
     if (n.type == SceneNodeType::Volume) {
         // .vdb yolu proje klasörüne göreli (paketlemede dosya pakete alınır).
         if (!n.volumePath.empty()) j["vdb"] = ctx.paths(n.volumePath);
@@ -390,6 +456,7 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
     n.localTransform = readTransform(j);
     n.sourceMaterial = j.value("srcMaterial", n.sourceMaterial);
     n.explodeOffset = readVec3(j, "explodeOffset", Vec3f(0.0f));
+    n.explodeStep = std::max(0, j.value("explodeStep", 0));
     n.hasPivot = j.contains("pivot");
     n.pivot = readVec3(j, "pivot", Vec3f(0.0f));
     n.explode = ExplodeSettings{};
@@ -418,7 +485,10 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
             k.time = kj.value("t", 0.0f);
             k.pos = readVec3(kj, "p", Vec3f(0.0f));
             k.rotEulerDeg = readVec3(kj, "r", Vec3f(0.0f));
-            k.scale = readVec3(kj, "s", Vec3f(1.0f));
+            const Vec3f rawS = readVec3(kj, "s", Vec3f(1.0f));
+            k.scale = Vec3f(clampScaleComponent(rawS.x),
+                            clampScaleComponent(rawS.y),
+                            clampScaleComponent(rawS.z));
             n.transformTrack.setKey(k);
         }
     }
@@ -540,6 +610,26 @@ std::unique_ptr<SceneNode> nodeFromJson(const json& j, LoadCtx& ctx) {
         n = std::make_unique<SceneNode>("Küre", SceneNodeType::Sphere);
         applyCommon(*n, j, ctx);
         n->sphereRadius = j.value("radius", 1.0f);
+    } else if (type == "hair") {
+        n = std::make_unique<SceneNode>("Saç", SceneNodeType::Hair);
+        applyCommon(*n, j, ctx);
+        auto hair = std::make_shared<HairCurves>(n->material.get());
+        if (auto hj = j.find("hair"); hj != j.end() && hj->is_object()) {
+            if (auto sj = hj->find("strands"); sj != hj->end() && sj->is_array()) {
+                for (const auto& st : *sj) {
+                    if (!st.is_array() || st.size() < 8) continue;
+                    std::vector<Vec3f> pos;
+                    std::vector<float> rad;
+                    for (size_t i = 0; i + 3 < st.size(); i += 4) {
+                        pos.emplace_back(st[i].get<float>(), st[i + 1].get<float>(), st[i + 2].get<float>());
+                        rad.push_back(st[i + 3].get<float>());
+                    }
+                    if (pos.size() >= 2) hair->addStrand(pos, rad);
+                }
+            }
+        }
+        hair->build();
+        n->hair = std::move(hair);
     } else if (type == "volume") {
         // Dosya bulunamazsa düğüm (yolu ve ayarlarıyla) yine kurulur: yeniden kayıt onu kaybetmez.
         n = std::make_unique<SceneNode>("Hacim", SceneNodeType::Volume);
@@ -802,6 +892,13 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
                 for (const auto& l : lk.lights) ls.push_back(lightJson(l, ctx.paths));
                 j["lights"] = std::move(ls);
             }
+            if (lk.renderOverride.enabled) {
+                j["renderOverride"] = {{"enabled", true},
+                                       {"width", lk.renderOverride.width},
+                                       {"height", lk.renderOverride.height},
+                                       {"spp", lk.renderOverride.spp}};
+            }
+            if (!lk.thumbnailKey.empty()) j["thumbnailKey"] = lk.thumbnailKey;
             looks.push_back(std::move(j));
         }
         root["looks"] = std::move(looks);
@@ -899,6 +996,14 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
             if (auto ej = lj.find("environment"); ej != lj.end() && ej->is_object())
                 lk.environment = environmentFromJson(*ej, ctx.base);
             for (const auto& l : lj.value("lights", json::array())) lk.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));
+            if (auto ro = lj.find("renderOverride"); ro != lj.end() && ro->is_object()) {
+                lk.renderOverride.enabled = ro->value("enabled", false);
+                lk.renderOverride.width = std::max(0, ro->value("width", 0));
+                lk.renderOverride.height = std::max(0, ro->value("height", 0));
+                lk.renderOverride.spp = std::max(0, ro->value("spp", 0));
+            }
+            lk.thumbnailKey = lj.value("thumbnailKey", std::string());
+            if (lk.thumbnailKey.empty()) lk.thumbnailKey = computeLookThumbnailKey(lk);
             data.looks.push_back(std::move(lk));
         }
     } catch (const std::exception& e) {

@@ -61,11 +61,11 @@ void addFloor(Rig& r) {
 TEST(TexturedEmission, MaterialReadsTextureAndReportsAverage) {
     DisneyMaterial mat(Color3f(0.0f), 0.0f, 1.0f, 0.0f);
     mat.setEmission(Color3f(8.0f, 4.0f, 2.0f));
-    EXPECT_FALSE(mat.hasEmissionTexture());
+    EXPECT_FALSE(mat.hasTexturedEmission());
     mat.setEmissionImage(halfBrightTexture());
-    ASSERT_TRUE(mat.hasEmissionTexture());
+    ASSERT_TRUE(mat.hasTexturedEmission());
     EXPECT_NEAR(mat.averageEmission().r, 4.0f, 1e-3f);
-    EXPECT_NEAR(mat.emissionColor().r, 8.0f, 1e-6f);
+    EXPECT_NEAR(mat.emission().r, 8.0f, 1e-6f);
 
     SurfaceInteraction si;
     si.normal = si.ng = Vec3f(0, 1, 0);
@@ -81,7 +81,8 @@ TEST(TexturedEmission, TriangleLightSamplesTextureAtThePoint) {
     mat.setEmission(Color3f(8.0f));
     mat.setEmissionImage(halfBrightTexture());
     // u = x ekseninde 0…1: üçgenin x < 0.5 kısmı parlak.
-    TriangleLight light(Vec3f(0, 2, 0), Vec3f(1, 2, 0), Vec3f(0, 2, 1), &mat, Vec2f(0, 0), Vec2f(1, 0), Vec2f(0, 1));
+    TriangleLight light(Vec3f(0, 2, 0), Vec3f(1, 2, 0), Vec3f(0, 2, 1), mat.averageEmission(), Vec2f(0, 0), Vec2f(1, 0),
+                        Vec2f(0, 1), &mat);
     // Üçgende u < 0.5 bölgesinin alan oranı 3/4.
     EXPECT_NEAR(light.radiance().g, 6.0f, 0.35f);
 
@@ -92,10 +93,12 @@ TEST(TexturedEmission, TriangleLightSamplesTextureAtThePoint) {
     int bright = 0, dark = 0;
     for (int i = 0; i < 2000; ++i) {
         const LightSample ls = light.sampleLi(ref, sampler.get2D());
-        if (!(ls.pdf > 0.0f)) continue;
+        // Siyah bölgeye düşen örnek katkısızdır: Li = 0 ve pdf = 0 döner (yön ve uzaklık yine doludur).
+        if (!(ls.distance > 0.0f)) continue;
         const Vec3f p = ref.point + ls.wi * ls.distance;
         // Doku kenarlarında çift doğrusal süzme (ve u = 0'da sarma) geçiş verir; kenarlar ölçülmez.
         if (p.x > 0.03f && p.x < 0.47f) {
+            EXPECT_GT(ls.pdf, 0.0f);
             EXPECT_NEAR(ls.Li.g, 8.0f, 1e-3f);
             ++bright;
         } else if (p.x > 0.53f && p.x < 0.97f) {

@@ -34,9 +34,9 @@ struct alignas(16) GpuUniforms {
     Vec4 sunRad_ftype;   ///< rgb=sunRadiance, w=filterType
     Vec4 camEndPos_lens; ///< xyz=endPosition, w=endLensRadius
     Vec4 camEndLL_sec;   ///< xyz=endLowerLeft, w=uintBitsToFloat(secBvhRoot)
-    Vec4 camEndHoriz_p;  ///< xyz=endHorizontal, w=0
-    Vec4 camEndVert_p;   ///< xyz=endVertical, w=0
-    Vec4 camEndFwd_p;    ///< xyz=endForward, w=0
+    Vec4 camEndHoriz_p;  ///< xyz=endHorizontal, w=uintBitsToFloat(frameSeed)
+    Vec4 camEndVert_p;   ///< xyz=endVertical, w=uintBitsToFloat(volumeCount)
+    Vec4 camEndFwd_p;    ///< xyz=endForward, w=uintBitsToFloat(blueNoiseLog2Spp)
 };
 static_assert(sizeof(GpuUniforms) == 19 * 16, "GpuUniforms layout");
 
@@ -73,7 +73,7 @@ struct alignas(16) GpuBvhNode {
 };
 static_assert(sizeof(GpuBvhNode) == 32, "GpuBvhNode layout");
 
-/// binding = 3 (SSBO): Birleşik OpenPBR/Disney + Lambert + Dielectric + Mirror malzemesi.
+/// binding = 3 (SSBO): Birleşik OpenPBR/Disney + Lambert + Dielectric + Mirror + Labeled malzemesi.
 struct alignas(16) GpuMaterial {
     Vec4 base_metallic;   ///< rgb=baseColor, w=metallic
     Vec4 rough_spec_ior_t;///< x=roughness, y=specular, z=ior, w=specularTransmission
@@ -86,12 +86,17 @@ struct alignas(16) GpuMaterial {
     Vec4 tex1;            ///< x=intBitsToFloat(opacity), y=texScale, z=sheenTint, w=anisotropic
     Vec4 edge_diffRough;  ///< rgb=metal kenar tonu (F82), w=difüz pürüzlülük (EON)
     Vec4 sheenR_dTrans;   ///< x=sheen pürüzlülüğü (Charlie), y=difüz geçirgenlik, zw=ayrılmış
+    Vec4 thinFilm_emitTex;///< x=thinFilmThicknessNm, y=thinFilmIor, z=intBitsToFloat(emissionTex), w=subsurface
+    Vec4 flakes;          ///< x=flakeDensity, y=flakeSize, z=flakeRoughness, w=0
+    Vec4 flakeCol_ssScale;///< rgb=flakeColor, w=subsurfaceScale
+    Vec4 ssRad_ssAniso;   ///< rgb=subsurfaceRadius, w=subsurfaceAnisotropy
+    Vec4 labelMeta;       ///< x=uintBitsToFloat(firstLabel), y=uintBitsToFloat(labelCount), z=uintBitsToFloat(baseMatIdx), w=0
 };
-static_assert(sizeof(GpuMaterial) == 10 * 16, "GpuMaterial layout");
+static_assert(sizeof(GpuMaterial) == 15 * 16, "GpuMaterial layout");
 
 /// binding = 4 (SSBO): Işık kaynağı. Tür (pos_type.w & 0xFF) ve alanların anlamı:
 ///   0 dikdörtgen: pos = köşe, u/v kenarlar, u.w alan, v.w 1 = tek yüzlü, norm = normal
-///   1 nokta, 2 yönlü, 3 spot, 4 üçgen (mesh ışığı)
+///   1 nokta, 2 yönlü, 3 spot, 4 üçgen (mesh ışığı; v.w = uintBitsToFloat(primIdx+1) dokulu emisyon için)
 ///   5 disk/elips: pos = merkez, u/v yarı eksenler, u.w alan, v.w 1 = tek yüzlü, norm = normal
 ///   6 küre: pos = merkez, u.x yarıçap, u.w alan
 ///   7 tüp: pos = merkez, u = birim eksen (u.w yan alan), v.xyz/norm.xyz eksene dik taban,
@@ -99,7 +104,7 @@ static_assert(sizeof(GpuMaterial) == 10 * 16, "GpuMaterial layout");
 struct alignas(16) GpuLight {
     Vec4 pos_type;   ///< xyz=pos (Directional: travelDir), w=uintBitsToFloat(type | (group<<8) | (lightIdx<<16))
     Vec4 u_area;     ///< xyz=u (Spot: axisDir), w=area
-    Vec4 v_cosIn;    ///< xyz=v, w=cosInner
+    Vec4 v_cosIn;    ///< xyz=v, w=cosInner (veya type 4 için primIdx+1)
     Vec4 rad_cosOut; ///< rgb=radiance/intensity/irradiance, w=cosOuter
     Vec4 norm_power; ///< xyz=normal, w=power
 };
@@ -173,5 +178,45 @@ struct alignas(16) GpuShadowWork {
     UVec4 meta;         ///< x=pathIdx, y=isDepth0, z=floatBitsToUint(rayTime), w=0
 };
 static_assert(sizeof(GpuShadowWork) == 64, "GpuShadowWork layout");
+
+/// binding = 21 (SSBO): İlkel başına üç köşe teğeti (anizotrop GGX + teğet-uzayı normal haritası, F9.11).
+struct alignas(16) GpuPrimTangent {
+    Vec4 t0; ///< xyz=tangent0, w=sign (±1)
+    Vec4 t1; ///< xyz=tangent1, w=sign
+    Vec4 t2; ///< xyz=tangent2, w=sign
+};
+static_assert(sizeof(GpuPrimTangent) == 48, "GpuPrimTangent layout");
+
+/// binding = 22 (SSBO): Heterojen hacim (duman/bulut/ateş) tanımlayıcısı (F7.22).
+/// Vokseller ve majorant ızgarası binding 23 float havuzunda saklanır.
+struct alignas(16) GpuVolume {
+    Vec4 w2iRow0;             ///< world → refIndex satır 0
+    Vec4 w2iRow1;             ///< world → refIndex satır 1
+    Vec4 w2iRow2;             ///< world → refIndex satır 2
+    Vec4 lo_cell;             ///< xyz=majLo, w=majCell
+    UVec4 majRes_off;         ///< xyz=majRes, w=majOffset (volData içinde)
+    Vec4 voxOrigin_density;   ///< xyz=voxOrigin, w=density çarpanı
+    Vec4 voxScale_aniso;      ///< xyz=voxScale, w=Henyey-Greenstein g
+    UVec4 voxRes_densOff;     ///< xyz=voxRes, w=densOffset (0xFFFFFFFF=yok)
+    UVec4 emitOff_tempOff_fl; ///< x=emitOff, y=tempOff, z=flags(0:emissive,1:temp,2:emitGrid,3:dens), w=floatBitsToUint(emitFloor)
+    Vec4 albedo_emitStr;      ///< rgb=albedo, w=emissionStrength
+    Vec4 emitCol_bbInt;       ///< rgb=emissionColor, w=blackbodyIntensity
+    Vec4 bbTint_tScale;       ///< rgb=blackbodyTint, w=temperatureScale
+    Vec4 tOff_pad;            ///< x=temperatureOffset, yzw=0
+};
+static_assert(sizeof(GpuVolume) == 13 * 16, "GpuVolume layout");
+
+/// binding = 24 (SSBO): GPU etiket (logo/çıkartma) izdüşümü (F4.25: Planar, Cylindrical, Spherical).
+struct alignas(16) GpuLabel {
+    Vec4 origin_width;    ///< xyz=origin, w=worldWidth
+    Vec4 axisU_height;    ///< xyz=axisU (1/w), w=worldHeight
+    Vec4 axisV_radius;    ///< xyz=axisV (1/h), w=worldRadius
+    Vec4 normal_opacity;  ///< xyz=normal (1/d), w=opacity
+    Vec4 rightU_flags;    ///< xyz=rightUnit, w=uintBitsToFloat(mode | (flip<<2) | (twoSided<<3))
+    Vec4 upU_rough;       ///< xyz=upUnit, w=roughness
+    Vec4 normU_tex;       ///< xyz=normalUnit, w=uintBitsToFloat((colorTex+1) | ((alphaTex+1)<<16))
+    Vec4 surf_halfTex;    ///< x=metallic, y=specular, z=halfTexelU, w=halfTexelV
+};
+static_assert(sizeof(GpuLabel) == 8 * 16, "GpuLabel layout");
 
 } // namespace photon::gpu

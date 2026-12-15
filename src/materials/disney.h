@@ -41,6 +41,7 @@ public:
     /// Lob seçimi @p uc ile, yön @p u ile. Yüzey altı lobu seçilirse subsurface = true döner.
     bool sampleFull(const Vec3f& wo, const SurfaceInteraction& si, float uc, const Vec2f& u,
                     BSDFSample& out) const override;
+    Vec3f shadingNormal(const Vec3f& wo, const SurfaceInteraction& si) const override;
     bool subsurfaceCoeffs(const SurfaceInteraction& si, SubsurfaceCoeffs& out) const override;
 
     const Color3f& baseColor() const { return m_baseColor; }
@@ -88,16 +89,6 @@ public:
     /// Thin-surface diffuse transmission. Burley random-walk SSS does not fit this BRDF.
     void setDiffuseTransmission(float v) { m_diffuseTransmission = std::clamp(v, 0.0f, 1.0f); }
     void setEmission(const Color3f& e) { m_emission = e; }
-    /// Yayım rengi × gücü (dokusuz değer; doku varsa onunla çarpılır, glTF'teki gibi).
-    const Color3f& emissionColor() const { return m_emission; }
-    /// Emisyon dokusu (sRGB): ekran görüntüsü, LED matrisi, ışıklı tabela. emitted(si) noktadaki
-    /// değeri verir; yayıcı üçgenler ışık olarak bu dokuyla örneklenir.
-    void setEmissionMap(const std::string& p);
-    void setEmissionImage(std::shared_ptr<Image> image);
-    const std::string& emissionMap() const { return m_emissionMap; }
-    std::shared_ptr<const Image> emissionImage() const { return m_emissionTex; }
-    bool hasEmissionTexture() const override { return m_emissionTex != nullptr; }
-    Color3f averageEmission() const override { return m_emission * m_emissionTexMean; }
 
     /// Yüzey altı saçılımı (Blender 4 Principled ile aynı anlam): difüz lobun bu oranı
     /// cismin İÇİNDE rastgele yürüyüşle taşınır (mum, yeşim, deri, sabun, süt, meyve).
@@ -169,22 +160,50 @@ public:
     bool transmitsShadows() const override { return m_opacity < 1.0f || m_opacityTex != nullptr; }
     Color3f shadowTransmittance(const SurfaceInteraction& si, const Vec3f& dir) const override;
 
+    /// Yayım rengi × gücü (dokusuz değer; doku varsa onunla çarpılır, glTF'teki gibi).
+    const Color3f& emission() const { return m_emission; }
     Color3f emitted(const SurfaceInteraction& si) const override;
+    bool hasEmission() const override {
+        return !m_emission.isBlack() && (!m_emissionTex || !m_emissionTexAvg.isBlack());
+    }
+    bool hasTexturedEmission() const override {
+        return !m_emission.isBlack() && m_emissionTex != nullptr && !m_emissionTexAvg.isBlack();
+    }
+    Color3f averageEmission() const override {
+        if (m_emission.isBlack()) return Color3f::black();
+        return m_emissionTex ? (m_emission * m_emissionTexAvg) : m_emission;
+    }
 
     /// Yüklü doku görüntüleri (gerçek zamanlı mod GPU'ya yükler); yoksa nullptr.
     std::shared_ptr<const Image> albedoImage() const { return m_albedoTex; }
     std::shared_ptr<const Image> normalImage() const { return m_normalTex; }
     std::shared_ptr<const Image> roughnessImage() const { return m_roughnessTex; }
     std::shared_ptr<const Image> metalnessImage() const { return m_metalnessTex; }
+    std::shared_ptr<const Image> emissionImage() const { return m_emissionTex; }
+    std::shared_ptr<const Image> displacementImage() const { return m_displacementTex; }
 
     const std::string& albedoMap() const { return m_albedoMap; }
     const std::string& normalMap() const { return m_normalMap; }
     const std::string& roughnessMap() const { return m_roughnessMap; }
     const std::string& metalnessMap() const { return m_metalnessMap; }
+    const std::string& emissionMap() const { return m_emissionMap; }
+    const std::string& displacementMap() const { return m_displacementMap; }
     void setAlbedoMap(const std::string& p);
     void setNormalMap(const std::string& p);
     void setRoughnessMap(const std::string& p);
     void setMetalnessMap(const std::string& p);
+    void setEmissionMap(const std::string& p);
+    void setEmissionImage(std::shared_ptr<Image> image);
+    void setDisplacementMap(const std::string& p);
+    void setDisplacementImage(std::shared_ptr<Image> image) { m_displacementTex = std::move(image); }
+    float displacementScale() const { return m_displacementScale; }
+    float displacementMidlevel() const { return m_displacementMidlevel; }
+    int displacementSubdivLevel() const { return m_displacementSubdivLevel; }
+    bool displacementVector() const { return m_displacementVector; }
+    void setDisplacementScale(float v) { m_displacementScale = v; }
+    void setDisplacementMidlevel(float v) { m_displacementMidlevel = v; }
+    void setDisplacementSubdivLevel(int lvl) { m_displacementSubdivLevel = std::clamp(lvl, 0, 6); }
+    void setDisplacementVector(bool v) { m_displacementVector = v; }
 
     /// Resolved scalar/texture parameters at a shading point (for tests / debug).
     struct ShadingParams {
@@ -214,12 +233,10 @@ public:
         Color3f flakeColor{0.9f};
         Vec3f normal{0, 1, 0};
         Vec3f tangent{1, 0, 0};
+        float tangentSign = 1.0f;
         bool frontFace = true;
-        /// Normal haritası uygulanmadan önceki gölgelendirme normali (integratörün kosinüsü buna göre).
-        Vec3f baseNormal{0, 1, 0};
-        bool normalMapped = false;    ///< normal haritası p.normal'i baseNormal'den ayırdı mı
     };
-    ShadingParams resolve(const SurfaceInteraction& si) const;
+    ShadingParams resolve(const SurfaceInteraction& si, const Vec3f* wo = nullptr) const;
 
 private:
     static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding);
@@ -259,13 +276,19 @@ private:
     std::string m_metalnessMap;
     std::string m_opacityMap;
     std::string m_emissionMap;
-    std::shared_ptr<Image> m_emissionTex;
-    Color3f m_emissionTexMean{1.0f}; ///< dokunun ortalaması (doku yoksa 1)
+    std::string m_displacementMap;
     std::shared_ptr<Image> m_albedoTex;
     std::shared_ptr<Image> m_normalTex;
     std::shared_ptr<Image> m_roughnessTex;
     std::shared_ptr<Image> m_metalnessTex;
     std::shared_ptr<Image> m_opacityTex;
+    std::shared_ptr<Image> m_emissionTex;
+    std::shared_ptr<Image> m_displacementTex;
+    float m_displacementScale = 0.0f;
+    float m_displacementMidlevel = 0.5f;
+    int m_displacementSubdivLevel = 2;
+    bool m_displacementVector = false;
+    Color3f m_emissionTexAvg{1.0f};
     float m_opacity = 1.0f;
     TextureMapping m_mapping = TextureMapping::UV;
     float m_texScale = 1.0f;

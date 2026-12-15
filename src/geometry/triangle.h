@@ -9,6 +9,12 @@
 
 namespace photon {
 
+/// Su geçirmez ışın–üçgen kesişimi (Woop, Benthin & Wald 2013, JCGT 2(1), F6.3).
+/// Paylaşılan üçgen kenarlarında kayan nokta yuvarlama çatlağı ve ışık sızıntısı bırakmaz;
+/// kenar üstü eşitliklerde çift duyarlığa düşer.
+bool watertightTriangleIntersect(const Ray& ray, const Vec3f& v0, const Vec3f& v1, const Vec3f& v2,
+                                 float& tOut, float& uOut, float& vOut);
+
 /// @brief Triangle shape primitive.
 class Triangle : public Shape {
 public:
@@ -20,6 +26,14 @@ public:
           m_n0(n0), m_n1(n1), m_n2(n2),
           m_uv0(uv0), m_uv1(uv1), m_uv2(uv2),
           m_material(material) {}
+
+    /// MikkTSpace veya glTF TANGENT köşe teğetleri (xyz = birim teğet, w = ±1 el yönü).
+    void setTangents(const Vec4f& t0, const Vec4f& t1, const Vec4f& t2) {
+        m_t0 = t0;
+        m_t1 = t1;
+        m_t2 = t2;
+        m_hasTangents = true;
+    }
 
     bool intersect(Ray& ray, SurfaceInteraction& isect) const override;
     AABB bounds() const override;
@@ -44,6 +58,8 @@ private:
     Vec3f m_v0, m_v1, m_v2;
     Vec3f m_n0, m_n1, m_n2;
     Vec2f m_uv0, m_uv1, m_uv2;
+    Vec4f m_t0{0.0f}, m_t1{0.0f}, m_t2{0.0f};
+    bool m_hasTangents = false;
     const Material* m_material;
 };
 

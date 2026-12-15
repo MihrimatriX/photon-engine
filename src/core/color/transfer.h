@@ -31,4 +31,10 @@ uint8_t quantizeUnorm8(float value, float dither = 0.0f);
 /// Hides 8-bit banding in smooth gradients and keeps exports reproducible.
 float tpdfDither(int x, int y, int channel);
 
+/// SMPTE ST.2084 PQ EOTF: kodlanmış [0, 1] → doğrusal parlaklık (nit, 0..10000).
+float pqDecode(float encoded);
+
+/// SMPTE ST.2084 PQ OETF: doğrusal parlaklık (nit, 0..10000) → kodlanmış [0, 1].
+float pqEncode(float linearNits);
+
 } // namespace photon

@@ -1,8 +1,10 @@
 // scene_graph.cpp — Sahne ağacı işlemleri (arama, silme) ve Scene'e derleme (bake).
 #include "scene/scene_graph.h"
+#include "geometry/displacement.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/triangle.h"
 #include "geometry/sphere.h"
+#include "materials/disney.h"
 #include "materials/labeled_material.h"
 #include "scene/material_library.h"
 #include <cmath>
@@ -60,6 +62,7 @@ std::unique_ptr<SceneNode> cloneNodeRec(const SceneNode& src, bool cloneMaterial
     n->uid = src.uid;
     n->localTransform = src.localTransform;
     n->mesh = src.mesh;
+    n->hair = src.hair;
     n->sphereRadius = src.sphereRadius;
     n->volume = src.volume;
     n->volumePath = src.volumePath;
@@ -156,7 +159,23 @@ std::shared_ptr<TriangleMesh> SceneGraph::bakeMesh(const TriangleMesh& mesh, con
         for (size_t i = 0; i + 2 < indices.size(); i += 3) std::swap(indices[i + 1], indices[i + 2]);
     }
     const Material* mat = material ? material : mesh.material();
-    return std::make_shared<TriangleMesh>(positions, normals, mesh.uvs(), indices, mat);
+    auto baked = std::make_shared<TriangleMesh>(positions, normals, mesh.uvs(), indices, mat);
+    if (mesh.hasDeformation()) {
+        std::vector<Vec3f> pos1;
+        pos1.reserve(mesh.positionsT1().size());
+        for (const auto& p : mesh.positionsT1()) pos1.push_back(xform.transformPoint(p));
+        std::vector<Vec3f> nrm1;
+        if (!mesh.normalsT1().empty()) {
+            nrm1.reserve(mesh.normalsT1().size());
+            for (const auto& n : mesh.normalsT1()) {
+                Vec3f tn = xform.transformNormal(n);
+                if (tn.lengthSquared() > 0.0f) tn = tn.normalized();
+                nrm1.push_back(tn);
+            }
+        }
+        baked->setDeformation(std::move(pos1), std::move(nrm1));
+    }
+    return baked;
 }
 
 GroundQuad placeGroundUnder(const AABB& box) {
@@ -194,6 +213,7 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
     if (isolateMaterials && mat && !overrideMaterial) {
         if (auto copy = cloneMaterial(*mat)) mat = copy;
     }
+    const DisneyMaterial* dispMat = dynamic_cast<const DisneyMaterial*>(mat.get());
     // Etiketler parçanın nesne uzayında: dünya dönüşümüyle sarılır (parça başına bir sarmalayıcı).
     // Alttaki malzeme ve etiket yüzeyleri Cryptomatte'de parçanın adıyla görünsün diye adlandırılır.
     if (mat && !overrideMaterial && mat->hasLabels() &&
@@ -214,8 +234,20 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
         // Hacmi olmayan nesne zaten görünmez: sahneye alınmaz, kullanıcıya adıyla bildirilir.
         outScene.noteDegenerateNode(node.name);
     } else if (node.type == SceneNodeType::Mesh && node.mesh) {
+        std::shared_ptr<TriangleMesh> compiledMesh = node.mesh;
+        if (dispMat && dispMat->displacementImage() && std::abs(dispMat->displacementScale()) > 1e-6f) {
+            DisplacementParams dp;
+            dp.map = dispMat->displacementImage();
+            dp.scale = dispMat->displacementScale();
+            dp.midlevel = dispMat->displacementMidlevel();
+            dp.subdivLevel = dispMat->displacementSubdivLevel();
+            dp.vectorDisplacement = dispMat->displacementVector();
+            dp.texScale = dispMat->textureScale();
+            dp.boxMapping = dispMat->textureMapping() == DisneyMaterial::TextureMapping::Box;
+            compiledMesh = applyDisplacement(*node.mesh, dp, mat.get());
+        }
         // BLAS/TLAS instancing: yerel TriangleMesh paylaşılır, dönüşüm MeshInstance üzerindedir.
-        auto inst = std::make_shared<MeshInstance>(node.mesh, world0, mat.get());
+        auto inst = std::make_shared<MeshInstance>(std::move(compiledMesh), world0, mat.get());
         inst->setVisibilityMask(node.visibilityMask);
         if (hasShutter && transformsDiffer(world0, world1)) {
             inst->setMotionTransform(world1);
@@ -227,6 +259,16 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
             outScene.setMaterialName(mat.get(), node.name + "_Mat");
         }
         outScene.addShape(inst);
+    } else if (node.type == SceneNodeType::Hair && node.hair && node.hair->segmentCount() > 0) {
+        auto worldHair = node.hair->transformed(world0, mat.get());
+        worldHair->setVisibilityMask(node.visibilityMask);
+        outScene.retainMaterial(mat);
+        outScene.tagShape(worldHair.get(), node.uid);
+        outScene.setShapeName(worldHair.get(), node.name);
+        if (mat && outScene.materialNames().find(mat.get()) == outScene.materialNames().end()) {
+            outScene.setMaterialName(mat.get(), node.name + "_Mat");
+        }
+        outScene.addShape(worldHair);
     } else if (node.type == SceneNodeType::Sphere && mat && node.sphereRadius > 0) {
         Vec3f center = world0.transformPoint(Vec3f(0, 0, 0));
         // Eşit olmayan ölçekte küre elipsoid olmalı; ponytail: en büyük eksen ölçeği alınır.
@@ -291,6 +333,8 @@ AABB SceneGraph::nodeWorldBounds(const SceneNode& node) {
             Transform world = parent * n.localTransform;
             if (n.mesh) {
                 for (const auto& p : n.mesh->positions()) box.merge(world.transformPoint(p));
+            } else if (n.type == SceneNodeType::Hair && n.hair && n.hair->segmentCount() > 0) {
+                box.merge(world.transformAABB(n.hair->bounds()));
             } else if (n.type == SceneNodeType::Sphere && n.sphereRadius > 0) {
                 Vec3f c = world.transformPoint(Vec3f(0, 0, 0));
                 box.merge(c - Vec3f(n.sphereRadius));

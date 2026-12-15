@@ -77,11 +77,13 @@ void MeshInstance::transformHitToWorld(const Transform& xf, const Ray& worldRay,
     tW = tW - isect.normal * isect.normal.dot(tW);
     if (tW.lengthSquared() > 1e-12f) {
         isect.tangent = tW.normalized();
+        if (det < 0.0f) isect.tangentSign = -isect.tangentSign;
     } else {
         const float sign = std::copysign(1.0f, isect.normal.z);
         const float a = -1.0f / (sign + isect.normal.z);
         const float b = isect.normal.x * isect.normal.y * a;
         isect.tangent = Vec3f(1.0f + sign * isect.normal.x * isect.normal.x * a, sign * b, -sign * isect.normal.x).normalized();
+        isect.tangentSign = 1.0f;
     }
 
     // Dünya uzayı hata kutusu (ölçekli/dönmüş örneklerde kendi kendine kesişim olmasın).

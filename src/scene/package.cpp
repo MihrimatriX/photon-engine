@@ -89,7 +89,43 @@ bool savePackage(const std::string& path, const SceneGraph& graph, const Project
         meshByPtr[&m] = name;
         return name;
     };
-    const std::string text = projectJsonText(graph, data, std::string(), &hooks);
+    // F7.19: Yerel OCIO yapılandırma dosyasını ve LUT'larını (varsa) paketin ocio/ klasörüne ekle.
+    ProjectData packedData = data;
+    std::vector<Asset> ocioAssets;
+    if (packedData.render.is_object() && packedData.render.contains("ocio") &&
+        packedData.render["ocio"].is_object()) {
+        const std::string cfgStr = packedData.render["ocio"].value("config", std::string());
+        if (!cfgStr.empty() && cfgStr.rfind("ocio://", 0) != 0) {
+            std::error_code oec;
+            const fs::path cfgPath = fs::absolute(pathFromUtf8(cfgStr), oec).lexically_normal();
+            if (!oec && fs::is_regular_file(cfgPath, oec)) {
+                const std::string cfgEntry = "ocio/" + safeFileName(cfgPath);
+                ocioAssets.push_back({cfgEntry, cfgPath});
+                packedData.render["ocio"]["config"] = cfgEntry;
+
+                // Yapılandırmanın klasörü altındaki LUT dosyalarını (.spi1d/.spi3d/.cube/.clf/.lut/...) paketle
+                const fs::path cfgDir = cfgPath.parent_path();
+                auto isLutExt = [](const std::string& e) {
+                    return e == ".spi1d" || e == ".spi3d" || e == ".spimtx" || e == ".cube" ||
+                           e == ".clf" || e == ".ctf" || e == ".lut" || e == ".3dl" || e == ".csp";
+                };
+                for (auto it = fs::recursive_directory_iterator(cfgDir, oec);
+                     !oec && it != fs::recursive_directory_iterator(); it.increment(oec)) {
+                    if (!it->is_regular_file(oec)) continue;
+                    if (!isLutExt(lowerExt(it->path()))) continue;
+                    const fs::path rel = fs::relative(it->path(), cfgDir, oec);
+                    if (oec || rel.empty()) continue;
+                    std::string relStr = pathToUtf8(rel);
+                    std::replace(relStr.begin(), relStr.end(), '\\', '/');
+                    ocioAssets.push_back({"ocio/" + relStr, it->path()});
+                }
+            } else if (warnings) {
+                warnings->push_back("Bulunamayan OCIO yapılandırması pakete alınmadı: " + cfgStr);
+            }
+        }
+    }
+
+    const std::string text = projectJsonText(graph, packedData, std::string(), &hooks);
 
     const fs::path file = pathFromUtf8(path);
     fs::path tmp = file;
@@ -99,6 +135,7 @@ bool savePackage(const std::string& path, const SceneGraph& graph, const Project
     bool ok = zip.add(kProjectEntry, text.data(), text.size(), true, error);
     for (const auto& [name, bytes] : meshes) ok = ok && zip.add(name, bytes.data(), bytes.size(), true, error);
     for (const Asset& a : assets) ok = ok && zip.addFile(a.name, a.file, worthCompressing(a.file), error);
+    for (const Asset& a : ocioAssets) ok = ok && zip.addFile(a.name, a.file, true, error);
     ok = zip.close(ok ? error : nullptr) && ok;
     std::error_code ec;
     if (!ok) {
@@ -161,7 +198,18 @@ bool loadPackage(const std::string& path, SceneGraph& graph, ProjectData& data, 
             }
         }
     }
-    return loadProject(pathToUtf8(dir / kProjectEntry), graph, data, error);
+    if (!loadProject(pathToUtf8(dir / kProjectEntry), graph, data, error)) return false;
+    // Paket içi göreli OCIO yapılandırma yolunu çıkarılan klasöre çöz
+    if (data.render.is_object() && data.render.contains("ocio") && data.render["ocio"].is_object()) {
+        const std::string cfgStr = data.render["ocio"].value("config", std::string());
+        if (!cfgStr.empty() && cfgStr.rfind("ocio://", 0) != 0) {
+            const fs::path cand = dir / pathFromUtf8(cfgStr);
+            if (fs::is_regular_file(cand, ec)) {
+                data.render["ocio"]["config"] = pathToUtf8(cand);
+            }
+        }
+    }
+    return true;
 }
 
 } // namespace photon

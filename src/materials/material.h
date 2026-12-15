@@ -36,11 +36,24 @@ struct SubsurfaceCoeffs {
     float g = 0.0f;
 };
 
+/// BSDF lob bayrakları (F5.2): integratör örneklenen lobun türünü ekstra evalSplit() çağırmadan bilir.
+enum BsdfFlags : uint8_t {
+    BsdfNone         = 0,
+    BsdfDiffuse      = 1u << 0,
+    BsdfGlossy       = 1u << 1,
+    BsdfTransmission = 1u << 2,
+    BsdfSpecular     = 1u << 3,
+    BsdfSubsurface   = 1u << 4,
+};
+
 /// BSDF örneklemesinin sonucu (PBRT-v4 BSDFSample'ın sadeleşmiş hali).
 struct BSDFSample {
     Vec3f wi;
     Color3f f;
     float pdf = 0.0f;
+    float eta = 1.0f;        ///< Kırılma oranı (η_wi / η_wo); yansıma için 1
+    uint8_t flags = BsdfNone;///< Örneklenen lob türü (BsdfFlags)
+    Vec3f shadingNormal{0.0f}; ///< Normal haritası/tutarlılık sonrası gölgelendirme normali (0 → si.normal)
     bool delta = false;      ///< Dirac lobu (ayna, pürüzsüz cam): NEE ve MIS yok.
     /// Doğrultu değişmeden geçiş (ince duvarlı cam): integratör MIS durumunu (önceki köşe)
     /// korur; böylece aynı ışığa gölge ışınıyla ve BSDF ışınıyla ulaşan yollar çakışmaz.
@@ -97,12 +110,22 @@ public:
     /// @brief Evaluate the probability density function for sampling wi.
     virtual float pdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const = 0;
 
+    /// Normal haritası ve yansıma tutarlılığı sonrası gölgelendirme normali (F5.3).
+    /// Integratör kosinüsü (|wi·ns|) bu normalle alır ki NEE ve BSDF aynı çerçevede tutarlı olsun.
+    virtual Vec3f shadingNormal(const Vec3f& /*wo*/, const SurfaceInteraction& si) const {
+        return si.normal;
+    }
+
     /// sampleWithLobe'un zengin hali: lob bayraklarını da döner. Integratör bunu çağırır.
     /// Varsayılan uygulama sampleWithLobe + isDelta()'dır.
     virtual bool sampleFull(const Vec3f& wo, const SurfaceInteraction& si, float uc, const Vec2f& u,
                             BSDFSample& out) const {
         out.delta = isDelta();
         out.subsurface = false;
+        out.passThrough = false;
+        out.eta = 1.0f;
+        out.flags = out.delta ? BsdfSpecular : BsdfDiffuse;
+        out.shadingNormal = shadingNormal(wo, si);
         return sampleWithLobe(wo, si, uc, u, out.wi, out.f, out.pdf);
     }
 
@@ -172,12 +195,18 @@ public:
         return Color3f::black();
     }
 
-    /// Yayım yüzey üzerinde değişiyor mu (emisyon dokusu: ekran, LED panel, neon tabela)? Öyleyse
-    /// sahne her yayıcı üçgene malzemeyi ve UV'leri verir; ışık örneklemesi seçilen noktadaki
-    /// gerçek değeri okur (F7.20). Değilse emitted() her yerde aynıdır.
-    virtual bool hasEmissionTexture() const { return false; }
-    /// Yüzey ortalaması yayım: ışık kaydı kararı ve doku okuyamayan yollar (GPU, gerçek zamanlı
-    /// önizleme) için. Varsayılan: sabit yayım.
+    /// Malzeme en az bir noktada ışık yayıyor mu? Dokulu emisyonda emitted(defaultSi) 0
+    /// dönebilir; sahne derleyicisi üçgen ışıklarını bu bayrakla kaydeder.
+    virtual bool hasEmission() const {
+        SurfaceInteraction si;
+        return !emitted(si).isBlack();
+    }
+
+    /// Emisyon yüzey boyunca (dokuyla) değişiyor mu? Öyleyse TriangleLight örneklemede
+    /// malzemeyi noktada değerlendirir; değilse sabit radiance hızlı yolu kullanılır.
+    virtual bool hasTexturedEmission() const { return false; }
+
+    /// Işık ağacı (LightBVH) güç tahmini ve taban ağırlığı için ortalama ışık yayımı.
     virtual Color3f averageEmission() const {
         SurfaceInteraction si;
         return emitted(si);

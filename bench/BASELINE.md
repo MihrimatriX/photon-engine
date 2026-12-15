@@ -54,3 +54,18 @@ Makine: 4 vCPU Intel Xeon @ 2.3 GHz (AVX2), GCC 13.3, Embree 4.4.1 + OIDN 2.5.1 
 | `showcase.photon` | 480×270, 64 | 1.83 | **2.13** (+%17) |
 
 Doğruluk (Mitsuba 3) ve verim (Cycles) ölçümleri: [`reference/REPORT.md`](reference/REPORT.md).
+
+## Linux bulut kabı, Aşama 1 + Aşama 3 (2026-12-14, Embree 4.4.1 8-ışın paketi + Vose alias + spiral karo)
+
+Makine: Linux x86_64 bulut VM (Intel Xeon @ 2.30 GHz, AVX2/FMA), GCC 13.3 `-O3 -mavx2 -mfma`, Embree 4.4.1 + OIDN 2.5.1 + Vulkan 1.4 (`llvmpipe`).
+Aşama 1 CPU hızlandırmaları (4×2 birincil ışın paketi `rtcIntersect8`, O(1) Vose alias ortam tablosu, merkezden dışa spiral karo sıralaması, kalıcı iş parçacığı havuzu) ve dahili `--profile` bölge ölçümü:
+
+| Sahne | Çözünürlük, spp | Render süresi | M örnek/sn | `buildAccelerator` | `savePNG` |
+|---|---|---|---|---|---|
+| `--cornell` (8 sekme, `--filter box --no-denoise`) | 256×256, 64 | 18.74 sn | 0.224 | 1.53 ms | 31.3 ms |
+| `bench/scenes/showcase.photon` (8 sekme, `--filter box --no-denoise`) | 480×270, 32 | 14.36 sn | 0.289 | 5.05 ms | 50.0 ms |
+
+**Mavi gürültü (F5.16, 48×48 @ 2 spp, 4 tohum ortalaması, 5×5 düşük frekans MSE):**
+- Stüdyo küre: `blue/sobol = 0.392` (**2.55×** daha düşük düşük-frekans hatası)
+- Cornell kutusu: `blue/sobol = 0.498` (**2.01×** daha düşük düşük-frekans hatası)
+

@@ -66,27 +66,16 @@ private:
             : primIndex(index), bounds(b), centroid(b.centroid()) {}
     };
 
-    struct LinearBVHNode {
-        AABB bounds;
-        union {
-            int primitivesOffset;  // leaf
-            int secondChildOffset; // interior
-        };
-        uint16_t nPrimitives; // 0 -> interior node
-        uint8_t axis;         // interior node: xyz
-        uint8_t pad[1];       // Padding to keep structure 32-byte aligned
-    };
-
     std::vector<std::shared_ptr<Shape>> m_keep;
     std::vector<PrimRef> m_prims;
-    /// Yaprak sırasında, m_prims ile paralel yalın üçgen verisi (köşe + iki kenar).
-    /// Aday testi yalnız bunu okur; tam gölgelendirme verisi en yakın isabette bir kez.
+    /// Yaprak sırasında, m_prims ile paralel yalın üçgen köşeleri (Woop 2013 su geçirmez test).
+    /// Aday testi yalnız bunu okur; tam gölgelendirme verisi en yakın isabette bir kez kurulur.
     struct TriAccel {
-        Vec3f v0, e1, e2;
-        float parallelEps = 0.0f; ///< 1e-14·|e1|²·|e2|² (Triangle::intersect ile aynı eşik)
+        Vec3f v0, v1, v2;
     };
     std::vector<TriAccel> m_tris;
-    bool hitTriangleLean(uint32_t primIndex, const Ray& ray, float& t) const;
+    bool m_hasDeformation = false;
+    bool hitTriangleLean(uint32_t primIndex, const Ray& ray, float& t, float& u, float& v) const;
     std::vector<BVHNode> m_nodes;
 
     // Helper structures for SAH building
@@ -115,7 +104,7 @@ private:
 
     BVHBuildNode* recursiveBuild(
         std::vector<BuildPrimitive>& buildPrims,
-        int start, int end, int* totalNodes,
+        int start, int end, int depth, int* totalNodes,
         std::vector<PrimRef>& orderedPrims,
         const std::vector<PrimRef>& refs);
 

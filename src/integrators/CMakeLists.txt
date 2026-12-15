@@ -3,6 +3,7 @@
 add_library(photon_integrators STATIC
     path_tracer.cpp
     path_guiding.cpp
+    mnee.cpp
 )
 
 target_link_libraries(photon_integrators PUBLIC
@@ -13,6 +14,7 @@ target_link_libraries(photon_integrators PUBLIC
     photon_volumes
     photon_camera
     photon_samplers
+    photon_render_scene
 )
 
 target_include_directories(photon_integrators PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

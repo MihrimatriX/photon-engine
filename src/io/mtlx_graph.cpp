@@ -7,11 +7,13 @@
 #include "io/mtlx_graph.h"
 
 #include "core/math/constants.h"
+#include "core/platform/path.h"
 #include "core/threading/parallel.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <sstream>
 
 namespace photon {
@@ -238,7 +240,121 @@ Value worleyNoise2d(float px, float py, float jitter, int style, int components)
     return out;
 }
 
-// ─────────────────────────────── Görüntü ───────────────────────────────
+namespace {
+
+inline float grad3(uint32_t hash, float x, float y, float z) {
+    const uint32_t h = hash & 15u;
+    const float u = h < 8u ? x : y;
+    const float v = h < 4u ? y : (h == 12u || h == 14u ? x : z);
+    return ((h & 1u) ? -u : u) + ((h & 2u) ? -v : v);
+}
+
+inline float lerp1(float a, float b, float t) { return a + (b - a) * t; }
+
+} // namespace
+
+float perlinNoise3d(Vec3f p) {
+    int X = 0, Y = 0, Z = 0;
+    const float fx = floorfrac(p.x, X), fy = floorfrac(p.y, Y), fz = floorfrac(p.z, Z);
+    const float u = fade(fx), v = fade(fy), w = fade(fz);
+    const float n000 = grad3(hashInt(X, Y, Z), fx, fy, fz);
+    const float n100 = grad3(hashInt(X + 1, Y, Z), fx - 1.0f, fy, fz);
+    const float n010 = grad3(hashInt(X, Y + 1, Z), fx, fy - 1.0f, fz);
+    const float n110 = grad3(hashInt(X + 1, Y + 1, Z), fx - 1.0f, fy - 1.0f, fz);
+    const float n001 = grad3(hashInt(X, Y, Z + 1), fx, fy, fz - 1.0f);
+    const float n101 = grad3(hashInt(X + 1, Y, Z + 1), fx - 1.0f, fy, fz - 1.0f);
+    const float n011 = grad3(hashInt(X, Y + 1, Z + 1), fx, fy - 1.0f, fz - 1.0f);
+    const float n111 = grad3(hashInt(X + 1, Y + 1, Z + 1), fx - 1.0f, fy - 1.0f, fz - 1.0f);
+    const float nx00 = lerp1(n000, n100, u);
+    const float nx10 = lerp1(n010, n110, u);
+    const float nx01 = lerp1(n001, n101, u);
+    const float nx11 = lerp1(n011, n111, u);
+    return lerp1(lerp1(nx00, nx10, v), lerp1(nx01, nx11, v), w) * 0.9820f;
+}
+
+Value perlinNoise3dVec3(Vec3f p) {
+    return Value{{perlinNoise3d(p),
+                  perlinNoise3d(p + Vec3f(19.0f, 193.0f, 17.0f)),
+                  perlinNoise3d(p + Vec3f(73.0f, 31.0f, 151.0f)),
+                  0.0f}};
+}
+
+float cellNoise3d(Vec3f p) {
+    const int ix = static_cast<int>(std::floor(p.x));
+    const int iy = static_cast<int>(std::floor(p.y));
+    const int iz = static_cast<int>(std::floor(p.z));
+    return bitsTo01(hashInt(ix, iy, iz));
+}
+
+Value cellNoise3dVec3(Vec3f p) {
+    const int ix = static_cast<int>(std::floor(p.x));
+    const int iy = static_cast<int>(std::floor(p.y));
+    const int iz = static_cast<int>(std::floor(p.z));
+    return Value{{bitsTo01(hashInt(ix, iy, iz)),
+                  bitsTo01(hashInt(ix + 19, iy + 193, iz + 17)),
+                  bitsTo01(hashInt(ix + 73, iy + 31, iz + 151)),
+                  0.0f}};
+}
+
+Value worleyNoise3d(Vec3f p, float jitter, int style, int components) {
+    const int cx = static_cast<int>(std::floor(p.x));
+    const int cy = static_cast<int>(std::floor(p.y));
+    const int cz = static_cast<int>(std::floor(p.z));
+    const float fx = p.x - static_cast<float>(cx);
+    const float fy = p.y - static_cast<float>(cy);
+    const float fz = p.z - static_cast<float>(cz);
+    const float jit = std::clamp(jitter, 0.0f, 1.0f);
+    float d[3] = {1e6f, 1e6f, 1e6f};
+    Vec3f minCell(0.0f);
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int nx = cx + dx, ny = cy + dy, nz = cz + dz;
+                const float ox = static_cast<float>(dx) + 0.5f + jit * (bitsTo01(hashInt(nx, ny, nz)) - 0.5f);
+                const float oy = static_cast<float>(dy) + 0.5f + jit * (bitsTo01(hashInt(nx + 19, ny + 73, nz + 37)) - 0.5f);
+                const float oz = static_cast<float>(dz) + 0.5f + jit * (bitsTo01(hashInt(nx + 53, ny + 11, nz + 109)) - 0.5f);
+                const float vx = ox - fx, vy = oy - fy, vz = oz - fz;
+                const float dist2 = vx * vx + vy * vy + vz * vz;
+                if (dist2 < d[0]) {
+                    d[2] = d[1]; d[1] = d[0]; d[0] = dist2;
+                    minCell = Vec3f(static_cast<float>(nx), static_cast<float>(ny), static_cast<float>(nz));
+                } else if (dist2 < d[1]) {
+                    d[2] = d[1]; d[1] = dist2;
+                } else if (dist2 < d[2]) {
+                    d[2] = dist2;
+                }
+            }
+        }
+    }
+    Value out;
+    if (style == 1) {
+        if (components == 1) return Value::splat(cellNoise3d(minCell));
+        out = cellNoise3dVec3(minCell);
+        if (components == 2) out[2] = 0.0f;
+        return out;
+    }
+    for (int k = 0; k < 3; ++k) out[k] = std::sqrt(d[k]);
+    if (components == 1) return Value::splat(out[0]);
+    if (components == 2) out[2] = 0.0f;
+    return out;
+}
+
+// ─────────────────────────────── Görüntü & UDIM ───────────────────────────────
+
+std::vector<std::pair<int, std::string>> resolveUdimTiles(const std::string& pattern) {
+    std::vector<std::pair<int, std::string>> out;
+    const size_t pos = pattern.find("<UDIM>");
+    if (pos == std::string::npos) return out;
+    std::error_code ec;
+    for (int udim = 1001; udim <= 1099; ++udim) {
+        std::string cand = pattern;
+        cand.replace(pos, 6, std::to_string(udim));
+        if (std::filesystem::is_regular_file(pathFromUtf8(cand), ec)) {
+            out.emplace_back(udim, std::move(cand));
+        }
+    }
+    return out;
+}
 
 namespace {
 
@@ -265,19 +381,14 @@ int wrap(int i, int n) {
     return i < 0 ? i + n : i;
 }
 
-} // namespace
-
-Value GraphImage::sample(float s, float t) const {
-    if (!rgb || rgb->width() <= 0) return fallback;
-    if (!address(s, uMode) || !address(t, vMode)) return fallback;
+Value sampleImagePtr(const Image& img, const std::vector<float>* alpha, float s, float t, int uMode, int vMode) {
     float v = 1.0f - t; // MaterialX: t = 0 altta; görüntü satırları üstten başlar
-    // Kıstırma kipinde son tekselin merkezinde dur (sampleBilinear kenarda karşı tarafa sarar).
-    if (uMode == 1) s = std::clamp(s, 0.5f / static_cast<float>(rgb->width()), 1.0f - 0.5f / static_cast<float>(rgb->width()));
-    if (vMode == 1) v = std::clamp(v, 0.5f / static_cast<float>(rgb->height()), 1.0f - 0.5f / static_cast<float>(rgb->height()));
-    const Color3f c = rgb->sampleBilinear(s, v);
+    if (uMode == 1) s = std::clamp(s, 0.5f / static_cast<float>(img.width()), 1.0f - 0.5f / static_cast<float>(img.width()));
+    if (vMode == 1) v = std::clamp(v, 0.5f / static_cast<float>(img.height()), 1.0f - 0.5f / static_cast<float>(img.height()));
+    const Color3f c = img.sampleBilinear(s, v);
     Value out{{c.r, c.g, c.b, 1.0f}};
     if (alpha && !alpha->empty()) {
-        const int w = rgb->width(), h = rgb->height();
+        const int w = img.width(), h = img.height();
         const float x = (s - std::floor(s)) * static_cast<float>(w) - 0.5f;
         const float y = (v - std::floor(v)) * static_cast<float>(h) - 0.5f;
         const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
@@ -288,6 +399,25 @@ Value GraphImage::sample(float s, float t) const {
         out[3] = (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
     }
     return out;
+}
+
+} // namespace
+
+Value GraphImage::sample(float s, float t) const {
+    if (!udimTiles.empty()) {
+        const int uT = static_cast<int>(std::floor(s));
+        const int vT = static_cast<int>(std::floor(t));
+        for (const UdimTile& tile : udimTiles) {
+            if (tile.uTile == uT && tile.vTile == vT && tile.rgb && tile.rgb->width() > 0) {
+                return sampleImagePtr(*tile.rgb, tile.alpha.get(),
+                                      s - static_cast<float>(uT), t - static_cast<float>(vT), 1, 1);
+            }
+        }
+        return fallback;
+    }
+    if (!rgb || rgb->width() <= 0) return fallback;
+    if (!address(s, uMode) || !address(t, vMode)) return fallback;
+    return sampleImagePtr(*rgb, alpha.get(), s, t, uMode, vMode);
 }
 
 // ─────────────────────────────── Grafik ───────────────────────────────
@@ -360,8 +490,21 @@ uint64_t Graph::hash(int out) const {
 }
 
 bool Graph::varying(int out) const {
-    for (int i : schedule(out))
-        if (m_nodes[static_cast<size_t>(i)].op == Op::TexCoord || m_nodes[static_cast<size_t>(i)].op == Op::Image) return true;
+    for (int i : schedule(out)) {
+        const Op op = m_nodes[static_cast<size_t>(i)].op;
+        if (op == Op::TexCoord || op == Op::Image || op == Op::Position || op == Op::Normal || op == Op::Triplanar)
+            return true;
+    }
+    return false;
+}
+
+bool Graph::uses3D(int out) const {
+    for (int i : schedule(out)) {
+        const Op op = m_nodes[static_cast<size_t>(i)].op;
+        if (op == Op::Position || op == Op::Normal || op == Op::Noise3d || op == Op::Fractal3d ||
+            op == Op::CellNoise3d || op == Op::WorleyNoise3d || op == Op::Triplanar)
+            return true;
+    }
     return false;
 }
 
@@ -413,6 +556,8 @@ struct Evaluator {
     std::vector<Value> val;
     bool texSpace = false;
     const std::vector<char>* skip = nullptr;
+    Vec3f pos3{0.0f};
+    Vec3f norm3{0.0f, 1.0f, 0.0f};
 
     Evaluator(const Graph& graph, const std::vector<int>& o) : g(graph), order(o), val(graph.m_nodes.size()) {}
 
@@ -439,6 +584,8 @@ struct Evaluator {
         switch (n.op) {
         case Op::Constant: return n.c;
         case Op::TexCoord: return Value{{st.x, st.y, 0.0f, 0.0f}};
+        case Op::Position: return Value{{pos3.x, pos3.y, pos3.z, 0.0f}};
+        case Op::Normal: return Value{{norm3.x, norm3.y, norm3.z, 0.0f}};
         case Op::Image: {
             const GraphImage& img = g.m_images[static_cast<size_t>(n.ip)];
             Value s = texSpace ? Value{{st.x, st.y, 0, 0}} : Value{{in(0, 0), in(0, 1), 0, 0}};
@@ -551,7 +698,6 @@ struct Evaluator {
         case Op::SplitLR: { const bool right = in(3, 0) >= in(2, 0); each([&](int k) { return right ? in(1, k) : in(0, k); }); break; }
         case Op::SplitTB: { const bool top = in(3, 1) >= in(2, 0); each([&](int k) { return top ? in(0, k) : in(1, k); }); break; }
         case Op::Noise2d: {
-            // girişler: amplitude, pivot, texcoord
             const float x = in(2, 0), y = in(2, 1);
             Value nv;
             if (N == 1) nv = Value::splat(perlinNoise2d(x, y));
@@ -563,7 +709,6 @@ struct Evaluator {
             break;
         }
         case Op::Fractal2d: {
-            // girişler: amplitude, lacunarity, diminish, texcoord; ip = oktav
             float x = in(3, 0), y = in(3, 1);
             const float lac = in(1, 0), dim = in(2, 0);
             Value sum;
@@ -589,6 +734,56 @@ struct Evaluator {
             return cellNoise2dVec3(x, y);
         }
         case Op::WorleyNoise2d: return worleyNoise2d(in(0, 0), in(0, 1), in(1, 0), n.ip, N);
+        case Op::Noise3d: {
+            // girişler: amplitude, pivot, position
+            const Vec3f p(in(2, 0), in(2, 1), in(2, 2));
+            Value nv = (N == 1) ? Value::splat(perlinNoise3d(p)) : perlinNoise3dVec3(p);
+            if (N == 4) nv[3] = perlinNoise3d(p + Vec3f(31.0f, 59.0f, 83.0f));
+            each([&](int k) { return nv[k] * in(0, k) + in(1, 0); });
+            break;
+        }
+        case Op::Fractal3d: {
+            // girişler: amplitude, lacunarity, diminish, position; ip = oktav
+            Vec3f p(in(3, 0), in(3, 1), in(3, 2));
+            const float lac = in(1, 0), dim = in(2, 0);
+            Value sum;
+            float amp = 1.0f;
+            for (int o = 0; o < n.ip; ++o) {
+                if (N == 1) sum[0] += amp * perlinNoise3d(p);
+                else {
+                    const Value v3 = perlinNoise3dVec3(p);
+                    for (int k = 0; k < 3; ++k) sum[k] += amp * v3[k];
+                    if (N == 4) sum[3] += amp * perlinNoise3d(p + Vec3f(31.0f, 59.0f, 83.0f));
+                }
+                amp *= dim;
+                p = p * lac;
+            }
+            if (N == 1) sum = Value::splat(sum[0]);
+            each([&](int k) { return sum[k] * in(0, k); });
+            break;
+        }
+        case Op::CellNoise3d: {
+            const Vec3f p(in(0, 0), in(0, 1), in(0, 2));
+            return (N == 1) ? Value::splat(cellNoise3d(p)) : cellNoise3dVec3(p);
+        }
+        case Op::WorleyNoise3d:
+            return worleyNoise3d(Vec3f(in(0, 0), in(0, 1), in(0, 2)), in(1, 0), n.ip, N);
+        case Op::Triplanar: {
+            // ip = imageIdx (veya 3 ayrı görüntü yerine tek görüntü 3 eksene izdüşürülür); girişler: position, normal, blend
+            const Vec3f p(in(0, 0), in(0, 1), in(0, 2));
+            const Vec3f nn(std::abs(in(1, 0)), std::abs(in(1, 1)), std::abs(in(1, 2)));
+            const float sharp = std::max(0.1f, in(2, 0));
+            const float wx = std::pow(nn.x, sharp);
+            const float wy = std::pow(nn.y, sharp);
+            const float wz = std::pow(nn.z, sharp);
+            const float wsum = std::max(wx + wy + wz, 1e-6f);
+            const GraphImage& img = g.m_images[static_cast<size_t>(n.ip)];
+            const Value cx = img.sample(p.z, p.y);
+            const Value cy = img.sample(p.x, p.z);
+            const Value cz = img.sample(p.x, p.y);
+            each([&](int k) { return (cx[k] * wx + cy[k] * wy + cz[k] * wz) / wsum; });
+            break;
+        }
         // Birleştirme düğümleri: girişler fg, bg, mix (Inside/Outside: in, mask)
         case Op::Plus: each([&](int k) { const float m = in(2, 0); return m * (in(1, k) + in(0, k)) + (1 - m) * in(1, k); }); break;
         case Op::Minus: each([&](int k) { const float m = in(2, 0); return m * (in(1, k) - in(0, k)) + (1 - m) * in(1, k); }); break;
@@ -618,6 +813,38 @@ struct Evaluator {
             r = Value{{safeDiv(in(0, 0), a), safeDiv(in(0, 1), a), safeDiv(in(0, 2), a), a}};
             break;
         }
+        // Porter-Duff alfa birleştirme operatörleri (fg, bg, mix; önceden çarpılmış RGBA)
+        case Op::Over: {
+            const float fa = in(0, 3), m = n.in.size() > 2 ? in(2, 0) : 1.0f;
+            each([&](int k) {
+                const float res = in(0, k) + in(1, k) * (1.0f - fa);
+                return m * res + (1.0f - m) * in(1, k);
+            });
+            break;
+        }
+        case Op::In: {
+            const float ba = in(1, 3), m = n.in.size() > 2 ? in(2, 0) : 1.0f;
+            each([&](int k) { return m * (in(0, k) * ba) + (1.0f - m) * in(1, k); });
+            break;
+        }
+        case Op::Out: {
+            const float ba = in(1, 3), m = n.in.size() > 2 ? in(2, 0) : 1.0f;
+            each([&](int k) { return m * (in(0, k) * (1.0f - ba)) + (1.0f - m) * in(1, k); });
+            break;
+        }
+        case Op::Mask: {
+            const float fa = in(0, 3), m = n.in.size() > 2 ? in(2, 0) : 1.0f;
+            each([&](int k) { return m * (in(1, k) * fa) + (1.0f - m) * in(1, k); });
+            break;
+        }
+        case Op::Matte: {
+            const float fa = in(0, 3), m = n.in.size() > 2 ? in(2, 0) : 1.0f;
+            each([&](int k) {
+                const float res = (k < 3) ? (in(0, k) * fa + in(1, k) * (1.0f - fa)) : (fa + in(1, 3) * (1.0f - fa));
+                return m * res + (1.0f - m) * in(1, k);
+            });
+            break;
+        }
         }
         return r;
     }
@@ -626,6 +853,14 @@ struct Evaluator {
 Value Graph::eval(int out, Vec2f st) const {
     const std::vector<int> order = schedule(out);
     Evaluator e(*this, order);
+    return e.run(out, st);
+}
+
+Value Graph::eval3D(int out, Vec3f pos, Vec3f normal, Vec2f st) const {
+    const std::vector<int> order = schedule(out);
+    Evaluator e(*this, order);
+    e.pos3 = pos;
+    e.norm3 = normal;
     return e.run(out, st);
 }
 
@@ -847,12 +1082,18 @@ const std::vector<Prim>& prims() {
         {"splitlr", Op::SplitLR, {"valuel", "valuer", "center", "texcoord"}, 0, {0, 0, 1, 2}},
         {"splittb", Op::SplitTB, {"valuet", "valueb", "center", "texcoord"}, 0, {0, 0, 1, 2}},
         {"cellnoise2d", Op::CellNoise2d, {"texcoord"}, 0, {2}},
+        {"cellnoise3d", Op::CellNoise3d, {"position"}, 0, {3}},
         {"plus", Op::Plus, {"fg", "bg", "mix"}, 0, {0, 0, 1}},
         {"minus", Op::Minus, {"fg", "bg", "mix"}, 0, {0, 0, 1}},
         {"difference", Op::Difference, {"fg", "bg", "mix"}, 0, {0, 0, 1}},
         {"burn", Op::Burn, {"fg", "bg", "mix"}, 0, {0, 0, 1}},
         {"dodge", Op::Dodge, {"fg", "bg", "mix"}, 0, {0, 0, 1}},
         {"screen", Op::Screen, {"fg", "bg", "mix"}, 0, {0, 0, 1}},
+        {"over", Op::Over, {"fg", "bg", "mix"}, 4, {4, 4, 1}},
+        {"in", Op::In, {"fg", "bg", "mix"}, 4, {4, 4, 1}},
+        {"out", Op::Out, {"fg", "bg", "mix"}, 4, {4, 4, 1}},
+        {"mask", Op::Mask, {"fg", "bg", "mix"}, 4, {4, 4, 1}},
+        {"matte", Op::Matte, {"fg", "bg", "mix"}, 4, {4, 4, 1}},
         {"inside", Op::Inside, {"in", "mask"}, 0, {0, 1}},
         {"outside", Op::Outside, {"in", "mask"}, 0, {0, 1}},
         {"premult", Op::Premult, {"in"}},
@@ -903,6 +1144,12 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
     if (category == "dot") {
         const int v = need(in, ctx, "in", n, ok);
         return ok ? v : -1;
+    }
+    if (category == "position") {
+        return g.add(Op::Position, 3, {});
+    }
+    if (category == "normal") {
+        return g.add(Op::Normal, 3, {});
     }
     if (category == "texcoord") {
         int index = 0;
@@ -958,18 +1205,16 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
         const int a = need(in, ctx, "value1", 1, ok), b = need(in, ctx, "value2", 1, ok);
         if (!ok) return -1;
         if (!g.varying(a) && !g.varying(b)) {
-            // Koşul sabit (switch'in "which"i, place2d'nin işlem sırası): yalnız seçilen dal kurulur.
-            // Böylece dal UV dönüşümü olarak tanınır ve kullanılmayan dalın düğümleri yüklenmez.
             const float x = g.eval(a, Vec2f(0.0f))[0], y = g.eval(b, Vec2f(0.0f))[0];
             const bool c = op == Op::IfGreater ? x > y : (op == Op::IfGreaterEq ? x >= y : x == y);
             const int v = in.input(c ? "in1" : "in2", n);
             if (v >= 0) return v;
-            if (in.input("in1", n) >= 0) return -1; // dal var ama çözülemedi
-            return g.constant(Value::splat(c ? 1.0f : 0.0f), 1); // boolean çıktılı çeşit
+            if (in.input("in1", n) >= 0) return -1;
+            return g.constant(Value::splat(c ? 1.0f : 0.0f), 1);
         }
         const int t = in.input("in1", n);
         const int f = t >= 0 ? in.input("in2", n) : -1;
-        if (t < 0 || f < 0) return g.add(op, 1, {a, b}); // boolean çıktılı çeşit
+        if (t < 0 || f < 0) return g.add(op, 1, {a, b});
         return g.add(op, n, {a, b, t, f});
     }
     if (category == "noise2d" || category == "fractal2d" || category == "worleynoise2d") {
@@ -992,6 +1237,42 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
         const int st = style >= 0 && !g.varying(style) ? static_cast<int>(g.eval(style, Vec2f(0.0f))[0]) : 0;
         return g.add(Op::WorleyNoise2d, n, {tc, jit}, st);
     }
+    if (category == "noise3d" || category == "fractal3d" || category == "worleynoise3d") {
+        if (category == "noise3d") {
+            const int amp = need(in, ctx, "amplitude", n, ok), piv = need(in, ctx, "pivot", 1, ok), pos = need(in, ctx, "position", 3, ok);
+            if (!ok) return -1;
+            return g.add(Op::Noise3d, n, {amp, piv, pos});
+        }
+        if (category == "fractal3d") {
+            const int amp = need(in, ctx, "amplitude", n, ok), oct = need(in, ctx, "octaves", 1, ok);
+            const int lac = need(in, ctx, "lacunarity", 1, ok), dim = need(in, ctx, "diminish", 1, ok);
+            const int pos = need(in, ctx, "position", 3, ok);
+            if (!ok || g.varying(oct)) return -1;
+            const int octaves = std::clamp(static_cast<int>(g.eval(oct, Vec2f(0.0f))[0]), 0, 16);
+            return g.add(Op::Fractal3d, n, {amp, lac, dim, pos}, octaves);
+        }
+        const int pos = need(in, ctx, "position", 3, ok), jit = need(in, ctx, "jitter", 1, ok);
+        const int style = in.input("style", 1);
+        if (!ok) return -1;
+        const int st = style >= 0 && !g.varying(style) ? static_cast<int>(g.eval(style, Vec2f(0.0f))[0]) : 0;
+        return g.add(Op::WorleyNoise3d, n, {pos, jit}, st);
+    }
+    if (category == "triplanarprojection") {
+        std::string path, cs;
+        int pos = in.input("position", 3);
+        if (pos < 0) pos = g.add(Op::Position, 3, {});
+        int nrm = in.input("normal", 3);
+        if (nrm < 0) nrm = g.add(Op::Normal, 3, {});
+        int blend = in.input("blend", 1);
+        if (blend < 0) blend = g.constant(Value::splat(4.0f), 1);
+        if (!in.file("filex", path, cs) && !in.file("file", path, cs)) return fail();
+        if (!ctx.loadImage) return fail();
+        std::shared_ptr<const GraphImage> loaded = ctx.loadImage(path, cs, n >= 3, ctx.user);
+        if (!loaded || !loaded->rgb) return fail();
+        GraphImage img = *loaded;
+        const int id = g.addImage(std::move(img));
+        return g.add(Op::Triplanar, n, {pos, nrm, blend}, id);
+    }
     if (category == "image") {
         std::string path, cs;
         const int tc = need(in, ctx, "texcoord", 2, ok);
@@ -1003,6 +1284,23 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
         img.uMode = addressMode(in.string("uaddressmode"));
         img.vMode = addressMode(in.string("vaddressmode"));
         if (!in.file("file", path, cs) || !ctx.loadImage) return g.constant(img.fallback, n);
+        if (path.find("<UDIM>") != std::string::npos) {
+            const auto tiles = resolveUdimTiles(path);
+            for (const auto& [udim, tilePath] : tiles) {
+                std::shared_ptr<const GraphImage> loaded = ctx.loadImage(tilePath, cs, n >= 3, ctx.user);
+                if (!loaded || !loaded->rgb) continue;
+                UdimTile ut;
+                ut.uTile = (udim - 1001) % 10;
+                ut.vTile = (udim - 1001) / 10;
+                ut.rgb = loaded->rgb;
+                ut.alpha = loaded->alpha;
+                img.udimTiles.push_back(std::move(ut));
+                img.key += "|" + loaded->key;
+            }
+            if (img.udimTiles.empty()) return g.constant(img.fallback, n);
+            const int id = g.addImage(std::move(img));
+            return g.add(Op::Image, n, {tc}, id);
+        }
         std::shared_ptr<const GraphImage> loaded = ctx.loadImage(path, cs, n >= 3, ctx.user);
         if (!loaded || !loaded->rgb) return g.constant(img.fallback, n);
         img.rgb = loaded->rgb;
@@ -1011,12 +1309,12 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
         const int id = g.addImage(std::move(img));
         return g.add(Op::Image, n, {tc}, id);
     }
-    // Pişirilemeyen (geometri ya da zaman isteyen) temel düğümler.
-    static const char* geometric[] = {"position", "normal", "tangent", "bitangent", "geomcolor", "time", "frame",
-                                      "noise3d", "fractal3d", "cellnoise3d", "worleynoise3d", "heighttonormal",
-                                      "hextiledimage", "hextilednormalmap", "flake2d", "flake3d", "rotate3d",
+    // Pişirilemeyen (zaman ya da özel uzay dönüşümü isteyen) temel düğümler.
+    static const char* geometric[] = {"tangent", "bitangent", "geomcolor", "time", "frame",
+                                      "heighttonormal", "hextiledimage", "hextilednormalmap",
+                                      "flake2d", "flake3d", "rotate3d",
                                       "transformpoint", "transformvector", "transformnormal", "transformmatrix",
-                                      "normalmap", "bump", "triplanarprojection", "latlongimage", "blur"};
+                                      "normalmap", "bump", "latlongimage", "blur"};
     for (const char* gname : geometric)
         if (category == gname) return fail();
 

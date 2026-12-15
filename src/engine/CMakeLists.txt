@@ -1,5 +1,4 @@
 add_library(photon_engine STATIC
-    scene.cpp
     renderer.cpp
     render_device.cpp
     render_session.cpp
@@ -7,7 +6,6 @@ add_library(photon_engine STATIC
     vulkan_device.cpp
     hybrid_device.cpp
     denoiser.cpp
-    embree_accel.cpp
 )
 
 target_link_libraries(photon_engine PUBLIC
@@ -18,6 +16,7 @@ target_link_libraries(photon_engine PUBLIC
     photon_volumes
     photon_camera
     photon_samplers
+    photon_render_scene
     photon_integrators
     photon_io
 )
@@ -34,15 +33,6 @@ if(PHOTON_OIDN_FOUND)
     else()
         target_link_libraries(photon_engine PUBLIC OpenImageDenoise)
     endif()
-endif()
-
-# Intel Embree 4 (Apache-2.0): bulunursa üretim ışın kesişimi onunla yapılır.
-if(embree_FOUND)
-    target_compile_definitions(photon_engine PRIVATE PHOTON_HAS_EMBREE)
-    target_link_libraries(photon_engine PRIVATE embree)
-    message(STATUS "Embree: found ${embree_VERSION} — production ray queries")
-else()
-    message(STATUS "Embree: not found — using the built-in BVH")
 endif()
 
 target_link_libraries(photon_engine PRIVATE photon_build_flags)

@@ -1,6 +1,7 @@
 // embree_accel.cpp — Sahne şekillerini Embree 4 geometrilerine çevirme (BLAS/TLAS instancing,
 // ışın görünürlük maskesi, çok adımlı nesne hareket bulanıklığı) ve ışın sorguları.
 #include "engine/embree_accel.h"
+#include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
 #include "geometry/mesh_instance.h"
 #include "geometry/triangle.h"
@@ -39,6 +40,7 @@ struct GeomInfo {
     const TriangleMesh* mesh = nullptr;       ///< Doğrudan üçgen mesh
     const MeshInstance* instance = nullptr;   ///< TLAS örneği (paylaşılan BLAS + dönüşüm/hareket)
     const Triangle* triangle = nullptr;       ///< Tek üçgen (alan ışığı dörtgenleri)
+    const HairCurves* hair = nullptr;         ///< Saç / kürk yuvarlatılmış doğrusal eğrileri
     const Shape* shape = nullptr;             ///< Diğer şekiller (küre): kullanıcı geometrisi
 };
 
@@ -57,12 +59,24 @@ RTCScene buildMeshBlas(RTCDevice dev, const TriangleMesh& mesh) {
     rtcSetSceneFlags(blas, RTC_SCENE_FLAG_ROBUST);
     rtcSetSceneBuildQuality(blas, RTC_BUILD_QUALITY_MEDIUM);
     RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_TRIANGLE);
-    auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
-                                                          3 * sizeof(float), pos.size()));
+    const bool deform = mesh.hasDeformation();
+    if (deform) rtcSetGeometryTimeStepCount(g, 2);
+    auto* v0 = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
+                                                           3 * sizeof(float), pos.size()));
     for (size_t i = 0; i < pos.size(); ++i) {
-        v[i * 3 + 0] = pos[i].x;
-        v[i * 3 + 1] = pos[i].y;
-        v[i * 3 + 2] = pos[i].z;
+        v0[i * 3 + 0] = pos[i].x;
+        v0[i * 3 + 1] = pos[i].y;
+        v0[i * 3 + 2] = pos[i].z;
+    }
+    if (deform) {
+        const auto& pos1 = mesh.positionsT1();
+        auto* v1 = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 1, RTC_FORMAT_FLOAT3,
+                                                               3 * sizeof(float), pos1.size()));
+        for (size_t i = 0; i < pos1.size(); ++i) {
+            v1[i * 3 + 0] = pos1[i].x;
+            v1[i * 3 + 1] = pos1[i].y;
+            v1[i * 3 + 2] = pos1[i].z;
+        }
     }
     auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
                                                               3 * sizeof(uint32_t), idx.size() / 3));
@@ -90,34 +104,44 @@ void userBounds(const RTCBoundsFunctionArguments* args) {
 }
 
 void userIntersect(const RTCIntersectFunctionNArguments* args) {
-    if (!args->valid[0]) return;
     const auto* shape = static_cast<const Shape*>(args->geometryUserPtr);
-    RTCRayHit* rh = reinterpret_cast<RTCRayHit*>(args->rayhit); // N = 1
-    Ray r(Vec3f(rh->ray.org_x, rh->ray.org_y, rh->ray.org_z), Vec3f(rh->ray.dir_x, rh->ray.dir_y, rh->ray.dir_z),
-          rh->ray.tnear, rh->ray.tfar);
-    r.time = rh->ray.time;
-    r.visibilityMask = static_cast<uint8_t>(rh->ray.mask);
-    SurfaceInteraction tmp;
-    if (!shape->intersect(r, tmp)) return;
-    rh->ray.tfar = tmp.t;
-    rh->hit.geomID = args->geomID;
-    rh->hit.primID = args->primID;
-    rh->hit.u = 0.0f;
-    rh->hit.v = 0.0f;
-    rh->hit.Ng_x = tmp.ng.x;
-    rh->hit.Ng_y = tmp.ng.y;
-    rh->hit.Ng_z = tmp.ng.z;
+    const unsigned int N = args->N;
+    RTCRayN* rayN = RTCRayHitN_RayN(args->rayhit, N);
+    RTCHitN* hitN = RTCRayHitN_HitN(args->rayhit, N);
+    for (unsigned int i = 0; i < N; ++i) {
+        if (!args->valid[i]) continue;
+        Ray r(Vec3f(RTCRayN_org_x(rayN, N, i), RTCRayN_org_y(rayN, N, i), RTCRayN_org_z(rayN, N, i)),
+              Vec3f(RTCRayN_dir_x(rayN, N, i), RTCRayN_dir_y(rayN, N, i), RTCRayN_dir_z(rayN, N, i)),
+              RTCRayN_tnear(rayN, N, i), RTCRayN_tfar(rayN, N, i));
+        r.time = RTCRayN_time(rayN, N, i);
+        r.visibilityMask = static_cast<uint8_t>(RTCRayN_mask(rayN, N, i));
+        SurfaceInteraction tmp;
+        if (!shape->intersect(r, tmp)) continue;
+        RTCRayN_tfar(rayN, N, i) = tmp.t;
+        RTCHitN_geomID(hitN, N, i) = args->geomID;
+        RTCHitN_primID(hitN, N, i) = args->primID;
+        RTCHitN_u(hitN, N, i) = 0.0f;
+        RTCHitN_v(hitN, N, i) = 0.0f;
+        RTCHitN_Ng_x(hitN, N, i) = tmp.ng.x;
+        RTCHitN_Ng_y(hitN, N, i) = tmp.ng.y;
+        RTCHitN_Ng_z(hitN, N, i) = tmp.ng.z;
+    }
 }
 
 void userOccluded(const RTCOccludedFunctionNArguments* args) {
-    if (!args->valid[0]) return;
     const auto* shape = static_cast<const Shape*>(args->geometryUserPtr);
-    RTCRay* ray = reinterpret_cast<RTCRay*>(args->ray);
-    Ray r(Vec3f(ray->org_x, ray->org_y, ray->org_z), Vec3f(ray->dir_x, ray->dir_y, ray->dir_z), ray->tnear, ray->tfar);
-    r.time = ray->time;
-    r.visibilityMask = static_cast<uint8_t>(ray->mask);
-    SurfaceInteraction tmp;
-    if (shape->intersect(r, tmp)) ray->tfar = -std::numeric_limits<float>::infinity();
+    const unsigned int N = args->N;
+    RTCRayN* rayN = args->ray;
+    for (unsigned int i = 0; i < N; ++i) {
+        if (!args->valid[i]) continue;
+        Ray r(Vec3f(RTCRayN_org_x(rayN, N, i), RTCRayN_org_y(rayN, N, i), RTCRayN_org_z(rayN, N, i)),
+              Vec3f(RTCRayN_dir_x(rayN, N, i), RTCRayN_dir_y(rayN, N, i), RTCRayN_dir_z(rayN, N, i)),
+              RTCRayN_tnear(rayN, N, i), RTCRayN_tfar(rayN, N, i));
+        r.time = RTCRayN_time(rayN, N, i);
+        r.visibilityMask = static_cast<uint8_t>(RTCRayN_mask(rayN, N, i));
+        SurfaceInteraction tmp;
+        if (shape->intersect(r, tmp)) RTCRayN_tfar(rayN, N, i) = -std::numeric_limits<float>::infinity();
+    }
 }
 
 } // namespace
@@ -203,12 +227,14 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
                 fillRowMajor3x4(inst->transform0(), xf);
                 rtcSetGeometryTransform(ig, 0, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, xf);
             }
-            attach(ig, mask, GeomInfo{nullptr, inst, nullptr, nullptr});
+            attach(ig, mask, GeomInfo{nullptr, inst, nullptr, nullptr, nullptr});
         } else if (const auto* mesh = dynamic_cast<const TriangleMesh*>(s.get())) {
             const auto& pos = mesh->positions();
             const auto& idx = mesh->indices();
             if (pos.empty() || idx.size() < 3) continue;
             RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_TRIANGLE);
+            const bool deform = mesh->hasDeformation();
+            if (deform) rtcSetGeometryTimeStepCount(g, 2);
             // Embree tamponları kendisi ayırır (SSE yükleri için sonda dolgu ister); kopyalanır.
             auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
                                                                   3 * sizeof(float), pos.size()));
@@ -217,10 +243,20 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
                 v[i * 3 + 1] = pos[i].y;
                 v[i * 3 + 2] = pos[i].z;
             }
+            if (deform) {
+                const auto& pos1 = mesh->positionsT1();
+                auto* v1 = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 1, RTC_FORMAT_FLOAT3,
+                                                                       3 * sizeof(float), pos1.size()));
+                for (size_t i = 0; i < pos1.size(); ++i) {
+                    v1[i * 3 + 0] = pos1[i].x;
+                    v1[i * 3 + 1] = pos1[i].y;
+                    v1[i * 3 + 2] = pos1[i].z;
+                }
+            }
             auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
                                                                       3 * sizeof(uint32_t), idx.size() / 3));
             std::memcpy(ib, idx.data(), (idx.size() / 3) * 3 * sizeof(uint32_t));
-            attach(g, mask, GeomInfo{mesh, nullptr, nullptr, nullptr});
+            attach(g, mask, GeomInfo{mesh, nullptr, nullptr, nullptr, nullptr});
         } else if (const auto* tri = dynamic_cast<const Triangle*>(s.get())) {
             RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_TRIANGLE);
             auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
@@ -236,7 +272,24 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
             ib[0] = 0;
             ib[1] = 1;
             ib[2] = 2;
-            attach(g, mask, GeomInfo{nullptr, nullptr, tri, nullptr});
+            attach(g, mask, GeomInfo{nullptr, nullptr, tri, nullptr, nullptr});
+        } else if (const auto* hair = dynamic_cast<const HairCurves*>(s.get())) {
+            const auto& pts = hair->points();
+            const auto& segs = hair->segmentStarts();
+            if (pts.size() < 2 || segs.empty()) continue;
+            RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE);
+            auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4,
+                                                                  4 * sizeof(float), pts.size()));
+            for (size_t i = 0; i < pts.size(); ++i) {
+                v[i * 4 + 0] = pts[i].x;
+                v[i * 4 + 1] = pts[i].y;
+                v[i * 4 + 2] = pts[i].z;
+                v[i * 4 + 3] = pts[i].w;
+            }
+            auto* ib = static_cast<uint32_t*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT,
+                                                                      sizeof(uint32_t), segs.size()));
+            std::memcpy(ib, segs.data(), segs.size() * sizeof(uint32_t));
+            attach(g, mask, GeomInfo{nullptr, nullptr, nullptr, hair, nullptr});
         } else {
             RTCGeometry g = rtcNewGeometry(dev, RTC_GEOMETRY_TYPE_USER);
             rtcSetGeometryUserPrimitiveCount(g, 1);
@@ -244,7 +297,7 @@ void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>& shapes) {
             rtcSetGeometryBoundsFunction(g, userBounds, nullptr);
             rtcSetGeometryIntersectFunction(g, userIntersect);
             rtcSetGeometryOccludedFunction(g, userOccluded);
-            attach(g, mask, GeomInfo{nullptr, nullptr, nullptr, s.get()});
+            attach(g, mask, GeomInfo{nullptr, nullptr, nullptr, nullptr, s.get()});
         }
     }
     rtcCommitScene(scene);
@@ -288,6 +341,9 @@ bool EmbreeAccel::intersect(Ray& ray, SurfaceInteraction& isect) const {
     } else if (g.triangle) {
         g.triangle->fillHit(ray, t, rh.hit.u, rh.hit.v, isect);
         isect.hitObject = g.triangle;
+    } else if (g.hair) {
+        g.hair->shadeSegment(rh.hit.primID, ray, t, rh.hit.u, Vec3f(rh.hit.Ng_x, rh.hit.Ng_y, rh.hit.Ng_z), isect);
+        isect.hitObject = g.hair;
     } else if (g.shape) {
         // Kullanıcı geometrisi: tam yüzey verisi için şeklin kendi testini tekrarla.
         Ray r = ray;
@@ -299,6 +355,91 @@ bool EmbreeAccel::intersect(Ray& ray, SurfaceInteraction& isect) const {
     }
     ray.tMax = t;
     return true;
+}
+
+int EmbreeAccel::intersect8(Ray rays[8], SurfaceInteraction isects[8], bool hits[8], int count) const {
+    const int n = count < 0 ? 0 : (count > 8 ? 8 : count);
+    for (int i = 0; i < n; ++i) hits[i] = false;
+    if (!m_impl->scene || n == 0) return 0;
+
+    alignas(32) int valid[8];
+    alignas(32) RTCRayHit8 rh;
+    for (int i = 0; i < 8; ++i) {
+        if (i < n) {
+            valid[i] = -1;
+            rh.ray.org_x[i] = rays[i].origin.x;
+            rh.ray.org_y[i] = rays[i].origin.y;
+            rh.ray.org_z[i] = rays[i].origin.z;
+            rh.ray.dir_x[i] = rays[i].direction.x;
+            rh.ray.dir_y[i] = rays[i].direction.y;
+            rh.ray.dir_z[i] = rays[i].direction.z;
+            rh.ray.tnear[i] = rays[i].tMin;
+            rh.ray.tfar[i] = rays[i].tMax;
+            rh.ray.time[i] = rays[i].time;
+            rh.ray.mask[i] = static_cast<unsigned int>(rays[i].visibilityMask);
+            rh.ray.id[i] = static_cast<unsigned int>(i);
+            rh.ray.flags[i] = 0;
+        } else {
+            valid[i] = 0;
+            rh.ray.org_x[i] = rh.ray.org_y[i] = rh.ray.org_z[i] = 0.0f;
+            rh.ray.dir_x[i] = 1.0f;
+            rh.ray.dir_y[i] = rh.ray.dir_z[i] = 0.0f;
+            rh.ray.tnear[i] = 0.0f;
+            rh.ray.tfar[i] = 0.0f;
+            rh.ray.time[i] = 0.0f;
+            rh.ray.mask[i] = 0;
+            rh.ray.id[i] = 0;
+            rh.ray.flags[i] = 0;
+        }
+        rh.hit.geomID[i] = RTC_INVALID_GEOMETRY_ID;
+        rh.hit.instID[0][i] = RTC_INVALID_GEOMETRY_ID;
+        rh.hit.primID[i] = 0;
+        rh.hit.u[i] = 0.0f;
+        rh.hit.v[i] = 0.0f;
+        rh.hit.Ng_x[i] = rh.hit.Ng_y[i] = rh.hit.Ng_z[i] = 0.0f;
+    }
+
+    rtcIntersect8(valid, m_impl->scene, &rh);
+
+    int hitCount = 0;
+    for (int i = 0; i < n; ++i) {
+        if (rh.hit.geomID[i] == RTC_INVALID_GEOMETRY_ID) continue;
+        const float t = rh.ray.tfar[i];
+        SurfaceInteraction& isect = isects[i];
+        if (rh.hit.instID[0][i] != RTC_INVALID_GEOMETRY_ID) {
+            const GeomInfo& g = m_impl->geoms[rh.hit.instID[0][i]];
+            if (!g.instance) continue;
+            g.instance->shadeInstanceHit(rh.hit.primID[i], rays[i], t, rh.hit.u[i], rh.hit.v[i], isect);
+            isect.hitObject = g.instance;
+            rays[i].tMax = t;
+            hits[i] = true;
+            ++hitCount;
+            continue;
+        }
+        const GeomInfo& g = m_impl->geoms[rh.hit.geomID[i]];
+        if (g.mesh) {
+            g.mesh->shadeTriangle(rh.hit.primID[i], rays[i], t, rh.hit.u[i], rh.hit.v[i], isect);
+            isect.hitObject = g.mesh;
+        } else if (g.triangle) {
+            g.triangle->fillHit(rays[i], t, rh.hit.u[i], rh.hit.v[i], isect);
+            isect.hitObject = g.triangle;
+        } else if (g.hair) {
+            g.hair->shadeSegment(rh.hit.primID[i], rays[i], t, rh.hit.u[i],
+                                 Vec3f(rh.hit.Ng_x[i], rh.hit.Ng_y[i], rh.hit.Ng_z[i]), isect);
+            isect.hitObject = g.hair;
+        } else if (g.shape) {
+            Ray r = rays[i];
+            r.tMax = t * 1.00001f + 1e-6f;
+            if (!g.shape->intersect(r, isect)) continue;
+            isect.hitObject = g.shape;
+        } else {
+            continue;
+        }
+        rays[i].tMax = t;
+        hits[i] = true;
+        ++hitCount;
+    }
+    return hitCount;
 }
 
 bool EmbreeAccel::intersectAny(const Ray& ray) const {
@@ -328,6 +469,10 @@ EmbreeAccel::~EmbreeAccel() = default;
 bool EmbreeAccel::available() { return false; }
 void EmbreeAccel::build(const std::vector<std::shared_ptr<Shape>>&) {}
 bool EmbreeAccel::intersect(Ray&, SurfaceInteraction&) const { return false; }
+int EmbreeAccel::intersect8(Ray[8], SurfaceInteraction[8], bool hits[8], int count) const {
+    for (int i = 0; i < count && i < 8; ++i) hits[i] = false;
+    return 0;
+}
 bool EmbreeAccel::intersectAny(const Ray&) const { return false; }
 
 #endif

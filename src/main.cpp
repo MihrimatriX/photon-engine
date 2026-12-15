@@ -32,6 +32,7 @@
 #include "core/image/imager.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
+#include "core/profiling/profiler.h"
 #include "volumes/vdb_file.h"
 #ifdef PHOTON_HAS_HYDRA
 #include "hydra/hydra_driver.h"
@@ -90,11 +91,14 @@ struct Options {
     bool ocioSet = false;
     bool hydra = false;         ///< --hydra: USD sahnesi Hydra render delegesi (hdPhoton) üzerinden
     std::string camera;         ///< --camera: Hydra'da kamera prim yolu
+    bool profile = false;       ///< --profile: dahili bölge profili özeti yazdır
+    std::string profileJson;    ///< --profile-json: profil raporunu JSON dosyasına yaz
 };
 
 void usage() {
     std::cout << "photon_render <sahne.photon | model.obj | --cornell> [--out dosya.png|.jpg|.exr] [--spp N]\n"
                  "              [--res GxY] [--threads N] [--bounces N] [--no-denoise] [--stats stats.json]\n"
+                 "              [--profile] [--profile-json profil.json]  (dahili bölge profili raporu)\n"
                  "              [--noise 0.02] [--min-spp N] [--clamp X] [--time saniye]\n"
                  "              [--filter box|triangle|gaussian|blackman-harris] [--filter-width piksel]\n"
                  "              [--sampler blue-noise|sobol]  (örnekleme deseni; varsayılan mavi gürültü)\n"
@@ -306,9 +310,15 @@ int main(int argc, char** argv) {
         else if (a == "--ocio-look") { o.ocio.look = next(); o.ocioSet = true; }
         else if (a == "--hydra") o.hydra = true;
         else if (a == "--camera") o.camera = next();
+        else if (a == "--profile") o.profile = true;
+        else if (a == "--profile-json") { o.profile = true; o.profileJson = next(); }
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (!a.empty() && a[0] != '-') o.input = a;
         else { usage(); return 2; }
+    }
+    if (o.profile) {
+        Profiler::reset();
+        Profiler::setEnabled(true);
     }
     if (o.listDevices) {
         printDevices();
@@ -531,6 +541,12 @@ int main(int argc, char** argv) {
                             {"msamplesPerSecond", mrays}, {"threads", o.threads > 0 ? o.threads : static_cast<int>(std::thread::hardware_concurrency())},
                             {"denoise", o.denoise}, {"output", o.out}};
         std::ofstream(pathFromUtf8(o.stats)) << s.dump(2) << "\n";
+    }
+    if (o.profile) {
+        std::cout << Profiler::formatTable();
+        if (!o.profileJson.empty()) {
+            std::ofstream(pathFromUtf8(o.profileJson)) << Profiler::formatJson();
+        }
     }
     if (!ok) {
         std::cerr << "Çıktı yazılamadı: " << o.out << std::endl;

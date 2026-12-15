@@ -34,9 +34,8 @@ bool Lambertian::sample(const Vec3f& wo, const SurfaceInteraction& si, const Vec
 }
 
 Color3f Lambertian::eval(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
-    Frame frame(si.normal);
-    float cosThetaI = frame.toLocal(wi).z;
-    float cosThetaO = frame.toLocal(wo).z;
+    const float cosThetaI = wi.dot(si.normal);
+    const float cosThetaO = wo.dot(si.normal);
 
     // Both directions must be on the positive hemisphere side
     if (cosThetaI <= 0.0f || cosThetaO <= 0.0f) {
@@ -48,15 +47,25 @@ Color3f Lambertian::eval(const Vec3f& wo, const Vec3f& wi, const SurfaceInteract
 }
 
 float Lambertian::pdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si) const {
-    Frame frame(si.normal);
-    float cosThetaI = frame.toLocal(wi).z;
-    float cosThetaO = frame.toLocal(wo).z;
+    const float cosThetaI = wi.dot(si.normal);
+    const float cosThetaO = wo.dot(si.normal);
 
     if (cosThetaI <= 0.0f || cosThetaO <= 0.0f) {
         return 0.0f;
     }
 
     return cosineHemispherePdf(cosThetaI);
+}
+
+Color3f Lambertian::evalPdf(const Vec3f& wo, const Vec3f& wi, const SurfaceInteraction& si, float& pdfOut) const {
+    const float cosThetaI = wi.dot(si.normal);
+    const float cosThetaO = wo.dot(si.normal);
+    if (cosThetaI <= 0.0f || cosThetaO <= 0.0f) {
+        pdfOut = 0.0f;
+        return Color3f::black();
+    }
+    pdfOut = cosineHemispherePdf(cosThetaI);
+    return m_albedo * INV_PI;
 }
 
 } // namespace photon

@@ -77,45 +77,77 @@ bool generalizedHalf(const Vec3f& wo, const Vec3f& wi, float ior, Vec3f& wm, flo
 /// (TIR) böylece F = 1 olarak doğal biçimde çıkar (bulgu materials-2).
 /// Son 1/etap² terimi radyansın n² ile ölçeklenmesidir: L/n² korunur (Veach 1997 §5.2).
 Color3f evalRoughLocal(const Vec3f& wo, const Vec3f& wi, float ior, float alpha, const Color3f& tint) {
+    const float cosO = wo.z;
+    const float cosI = wi.z;
+    if (cosO == 0.0f || cosI == 0.0f) return Color3f::black();
+    const bool entering = cosO > 0.0f;
+    const bool reflect = cosO * cosI > 0.0f;
+
+    Color3f f = Color3f::black();
     Vec3f wm;
     float etap = 1.0f;
-    if (!generalizedHalf(wo, wi, ior, wm, etap)) return Color3f::black();
-    float cosO = wo.z;
-    float cosI = wi.z;
-    float woDotH = wo.dot(wm);
-    float wiDotH = wi.dot(wm);
-    float F = fresnelDielectric(woDotH, 1.0f, ior);
-    float D = ggxD(wm, alpha, alpha);
-    float G = ggxG(wo, wi, alpha, alpha);
-    if (cosO * cosI > 0.0f) {
-        return tint * (D * G * F / std::abs(4.0f * cosI * cosO));
+    if (generalizedHalf(wo, wi, ior, wm, etap)) {
+        const float woDotH = wo.dot(wm);
+        const float wiDotH = wi.dot(wm);
+        const float F = fresnelDielectric(woDotH, 1.0f, ior);
+        const float D = ggxD(wm, alpha, alpha);
+        const float G = ggxG(wo, wi, alpha, alpha);
+        if (reflect) {
+            f += tint * (D * G * F / std::abs(4.0f * cosI * cosO));
+        } else {
+            const float s = wiDotH + woDotH / etap;
+            const float denom = s * s * cosI * cosO;
+            if (std::abs(denom) > 1e-12f) {
+                const float ft = D * (1.0f - F) * G * std::abs(wiDotH * woDotH / denom);
+                f += tint * (ft / (etap * etap));
+            }
+        }
     }
-    float s = wiDotH + woDotH / etap;
-    float denom = s * s * cosI * cosO;
-    if (std::abs(denom) <= 1e-12f) return Color3f::black();
-    float ft = D * (1.0f - F) * G * std::abs(wiDotH * woDotH / denom);
-    return tint * (ft / (etap * etap));
+
+    // Kulla–Conty 2017 eklemeli çoklu saçılma lobu: tek saçılmanın kaybettiği (1 − E) enerjiyi
+    // ekler; çarpımsal 1/E ölçeklemesinin aksine çoklu iç yansımalarda ağırlık sınırlı kalır.
+    if (ggxDielectricMsWeight(std::abs(cosO), alpha, ior, entering) > 0.0f) {
+        const float fMs = ggxDielectricMsEval(std::abs(cosO), std::abs(cosI), alpha, ior, entering, reflect);
+        if (fMs > 0.0f) {
+            f += tint * tint * fMs;
+        }
+    }
+    return f;
 }
 
-/// Pürüzlü camın örnekleme pdf'i (katı açı), sampleRoughLocal ile birebir aynı süreç:
-///   h ~ D_wo(h) (görünür normaller), sonra R = F(wo·h) olasılığıyla yansıma.
-///   yansıma:  pdf = D_wo(h) · 1/(4|wo·h|) · R
-///   kırılma:  pdf = D_wo(h) · |wi·h| / (wi·h + (wo·h)/etap)² · (1-R)
-/// İkinci satırdaki kesir dh/dwi Jacobian'ıdır (Walter 2007 denklem 17, etap ile).
+/// Pürüzlü camın kesin örnekleme pdf'i (katı açı), sampleWithLobe ile birebir aynı süreç:
+///   (G(wo, wi) / G1(wo)) · pdf_VNDF + (1 − E(wo)) · pdf_MS.
+/// Kayıpsız camda pdf = (f_ss + f_ms)·|cosθi|·η'² olduğundan her sekmede ağırlık = 1.000!
 float pdfRoughLocal(const Vec3f& wo, const Vec3f& wi, float ior, float alpha) {
+    if (wo.z == 0.0f || wi.z == 0.0f) return 0.0f;
+    const bool entering = wo.z > 0.0f;
+    const bool reflect = wo.z * wi.z > 0.0f;
+    const float wMs = ggxDielectricMsWeight(std::abs(wo.z), alpha, ior, entering);
+
+    float pdfSs = 0.0f;
     Vec3f wm;
     float etap = 1.0f;
-    if (!generalizedHalf(wo, wi, ior, wm, etap)) return 0.0f;
-    float woDotH = wo.dot(wm);
-    float wiDotH = wi.dot(wm);
-    float R = fresnelDielectric(woDotH, 1.0f, ior);
-    float visible = ggxVisiblePdf(wo, wm, alpha, alpha);
-    if (wo.z * wi.z > 0.0f) {
-        return visible / (4.0f * std::abs(woDotH)) * R;
+    if (generalizedHalf(wo, wi, ior, wm, etap)) {
+        const float woDotH = wo.dot(wm);
+        const float wiDotH = wi.dot(wm);
+        const float R = fresnelDielectric(woDotH, 1.0f, ior);
+        const float visible = ggxVisiblePdf(wo, wm, alpha, alpha);
+        const float accept = wMs > 0.0f ? (ggxG(wo, wi, alpha, alpha) / ggxG1(wo, alpha, alpha)) : 1.0f;
+        if (reflect) {
+            pdfSs = accept * visible / (4.0f * std::abs(woDotH)) * R;
+        } else {
+            const float s = wiDotH + woDotH / etap;
+            if (s * s > 1e-12f) {
+                pdfSs = accept * visible * std::abs(wiDotH) / (s * s) * (1.0f - R);
+            }
+        }
     }
-    float s = wiDotH + woDotH / etap;
-    if (s * s <= 1e-12f) return 0.0f;
-    return visible * std::abs(wiDotH) / (s * s) * (1.0f - R);
+
+    float pdfMs = 0.0f;
+    if (wMs > 0.0f) {
+        pdfMs = wMs * ggxDielectricMsPdf(std::abs(wi.z), alpha, ior, entering, reflect);
+    }
+    return pdfSs + pdfMs;
 }
 
 } // namespace
@@ -167,9 +199,22 @@ bool Dielectric::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, float
                             BSDFSample& out) const {
     out.subsurface = false;
     out.passThrough = false;
+    out.eta = 1.0f;
+    out.shadingNormal = si.normal;
     if (!m_thinWalled) {
         out.delta = isDelta();
-        return sampleWithLobe(wo, si, uc, u, out.wi, out.f, out.pdf);
+        if (!sampleWithLobe(wo, si, uc, u, out.wi, out.f, out.pdf)) return false;
+        const Vec3f ng = si.ng.lengthSquared() > 0.0f ? si.ng : si.normal;
+        const bool refracted = wo.dot(ng) * out.wi.dot(ng) < 0.0f;
+        const float ior = iorAt(si);
+        if (refracted) {
+            out.flags = static_cast<uint8_t>(BsdfTransmission | (out.delta ? BsdfSpecular : BsdfGlossy));
+            out.eta = (wo.dot(ng) > 0.0f) ? ior : (1.0f / ior);
+        } else {
+            out.flags = static_cast<uint8_t>(out.delta ? (BsdfSpecular | BsdfGlossy) : BsdfGlossy);
+            out.eta = 1.0f;
+        }
+        return true;
     }
     // İnce duvar: olasılık ortalama R ile yansı, yoksa doğrultu değişmeden geç.
     out.delta = true;
@@ -183,11 +228,13 @@ bool Dielectric::sampleFull(const Vec3f& wo, const SurfaceInteraction& si, float
         out.wi = (n * (2.0f * cosO) - wo).normalized();
         out.pdf = pr;
         out.f = m_tint * R / c; // f·|cos|/pdf = tint·R/pr
+        out.flags = static_cast<uint8_t>(BsdfSpecular | BsdfGlossy);
     } else {
         out.wi = -wo;
         out.pdf = 1.0f - pr;
         out.f = m_tint * (Color3f(1.0f) - R) / c;
         out.passThrough = true;
+        out.flags = static_cast<uint8_t>(BsdfSpecular | BsdfTransmission);
     }
     return true;
 }
@@ -249,20 +296,38 @@ bool Dielectric::sampleWithLobe(const Vec3f& woWorld, const SurfaceInteraction& 
         return true;
     }
 
-    // Pürüzlü cam (PBRT-v4 DielectricBxDF::Sample_f): önce wo'dan görünen bir mikro-normal
-    // h seç, sonra o mikro-yüzeyin Fresnel'i R = F(wo·h) ile yansı ya da kır.
+    // Pürüzlü cam: kesin (G/G1) kabul-red + Kulla–Conty çoklu saçılma devamlılığı.
+    // Tek saçılma önerisi maskelenirse (1 − G/G1 olasılıkla, toplam = 1 − E) çoklu saçılma lobuna geçilir;
+    // pdf = (G/G1)·pdf_SS + (1 − E)·pdf_MS olduğundan kayıpsız camda her sekmenin ağırlığı tam 1.000!
     const float alpha = alphaOf(m_roughness);
-    Vec3f wm = ggxSampleVisibleNormal(wo, alpha, alpha, u.x, u.y);
-    float R = fresnelDielectric(wo.dot(wm), 1.0f, ior);
+    const float wMs = ggxDielectricMsWeight(std::abs(wo.z), alpha, ior, entering);
+    const Vec3f wm = ggxSampleVisibleNormal(wo, alpha, alpha, u.x, u.y);
+    const float R = fresnelDielectric(wo.dot(wm), 1.0f, ior);
     Vec3f wiLocal;
+    bool valid = false;
+    float uAccept = 0.0f;
     if (uc < R) {
+        uAccept = std::min(uc / R, 0.99999994f);
         wiLocal = reflectVec(wo, wm);
-        if (wiLocal.z * wo.z <= 0.0f) return false;
+        valid = (wiLocal.z * wo.z > 0.0f);
     } else {
-        Vec3f n = entering ? wm : -wm;
-        if (!refractVec(wo, n, eta, wiLocal)) return false;
-        if (wiLocal.z * wo.z >= 0.0f) return false;
+        uAccept = std::min((uc - R) / std::max(1.0f - R, 1e-7f), 0.99999994f);
+        const Vec3f n = entering ? wm : -wm;
+        if (refractVec(wo, n, eta, wiLocal)) {
+            valid = (wiLocal.z * wo.z < 0.0f);
+        }
     }
+    if (wMs > 0.0f) {
+        const float a = valid ? std::clamp(ggxG(wo, wiLocal, alpha, alpha) / ggxG1(wo, alpha, alpha), 0.0f, 1.0f) : 0.0f;
+        if (uAccept >= a) {
+            const float uRem = (uAccept - a) / std::max(1.0f - a, 1e-7f);
+            bool isReflect = false;
+            wiLocal = ggxDielectricMsSampleResidual(alpha, ior, entering, uRem, u.x, u.y, isReflect);
+            if (!entering) wiLocal.z = -wiLocal.z;
+            valid = true;
+        }
+    }
+    if (!valid) return false;
     // f ve pdf'i aynı fonksiyonlardan almak eval()/pdf() ile tutarlılığı garanti eder.
     brdf = evalRoughLocal(wo, wiLocal, ior, alpha, m_tint);
     pdf = pdfRoughLocal(wo, wiLocal, ior, alpha);

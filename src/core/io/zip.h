@@ -24,6 +24,9 @@ bool isSafeZipEntryName(const std::string& name);
 
 uint32_t crc32(const void* data, size_t size, uint32_t crc = 0);
 
+/// Zlib başlıklı sıkıştırılmış akışı açar (KTX2 ZLIB süper sıkıştırması vb. için).
+bool zlibInflate(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out);
+
 class ZipWriter {
 public:
     ZipWriter() = default;
