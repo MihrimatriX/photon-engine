@@ -95,7 +95,11 @@ int Library::defaultInput(BuildContext& ctx, const std::string& nodedef, const s
         return ctx.graph->add(Op::TexCoord, 2, {});
     }
     if (!info.defaultGeomProp.empty()) {
-        ctx.unsupported.push_back(info.defaultGeomProp);
+        // Uyarıda yalnız "Pobject" değil, kullanıcının grafikte gördüğü düğüm de geçsin
+        // (örn. "noise3d.position=Pobject": bağlanmamış position girişi nesne uzayı konumu ister).
+        const mx::NodeDefPtr nd = m->doc->getNodeDef(nodedef);
+        const std::string node = nd ? nd->getNodeString() : std::string();
+        ctx.unsupported.push_back(node.empty() ? info.defaultGeomProp : node + "." + name + "=" + info.defaultGeomProp);
         return -1;
     }
     return ctx.graph->constant(Value{}, std::max(n, 1));
