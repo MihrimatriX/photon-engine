@@ -482,7 +482,7 @@ int main(int argc, char** argv) {
     }
     // Son render oturumu: hedef örnek, süre sınırı ya da (uyarlamalıda) yakınsama durdurur.
     // Süre sınırıyla biten render da gürültü giderilir (eskiden giderilmiyordu).
-    // Hacimli sahne GPU istese de CPU'da (hacimler henüz yalnız CPU yol izleyicisinde).
+    // GPU'nun izlemediği bir özellik (Scene::cpuOnlyFeature) varsa GPU istense de CPU'da.
     if (std::string note; device->info().kind != DeviceKind::Cpu && deviceForScene(o.device, scene.get(), &note) == "cpu") {
         if (!note.empty()) std::cerr << note << std::endl;
         device = createDevice("cpu", &deviceError);
@@ -502,6 +502,10 @@ int main(int argc, char** argv) {
     while (session.advance()) {
     }
     const int sppDone = session.samples();
+    if (sppDone == 0) {
+        std::cerr << "Render tamamlanamadı: " << device->info().name << std::endl;
+        return 1;
+    }
     Image img;
     if (o.denoise) {
         Denoiser denoiser;

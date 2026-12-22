@@ -11,6 +11,7 @@
 #include "lights/area_light.h"
 #include "lights/emitter_overlap.h"
 #include "lights/shape_lights.h"
+#include "lights/spot_light.h"
 #include "materials/lambertian.h"
 #include "materials/labeled_material.h"
 #include <atomic>
@@ -149,6 +150,19 @@ void Scene::setEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
 void Scene::updateEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
     m_environment = std::move(envLight);
     if (m_built) refreshLightsAndMaterials();
+}
+
+const char* Scene::cpuOnlyFeature() const {
+    if (m_hasHair) return "Saç/kürk eğrileri";
+    if (m_shadowCatcher) return "Gölge yakalayıcı";
+    for (const Light* l : m_lightPtrs)
+        if (const auto* spot = dynamic_cast<const SpotLight*>(l); spot && spot->hasProfile()) return "IES ışık profili";
+    for (const auto& m : m_materials) {
+        if (!m) continue;
+        if (m->interiorMedium()) return "Cam içi soğurma ve saçılma";
+        if (m->isDispersive()) return "Cam dispersiyonu";
+    }
+    return nullptr;
 }
 
 void Scene::retainMaterial(std::shared_ptr<const Material> material) {

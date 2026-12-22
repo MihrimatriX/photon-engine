@@ -98,8 +98,14 @@ Katmanların görevleri:
     örnekleme). Enerji tabloları CPU'da bir kez kurulur ve binding 20 ile yüklenir; iki taraf aynı
     sayıları okur. `VulkanV2.DisneyLobesMatchCpu` 15 malzemede ortalamayı %2 içinde tutar (1024
     örnekte fark %0,5'in altında; eski GLSL modelinde pürüzlü metal %27 sönüktü).
-  - GPU'da henüz yok: anizotropi (teğet yok, izotrop α = r²), normal haritası, ince film, metalik
-    pullar ve yüzey altı saçılma (payı difüze eklenir).
+  - Işıklar (`pt_lights.glsl`): HDRI alias tablosu + güneş konisi, noktaya özel ışık seçimi, ışık BVH'si ve
+    dikdörtgende katı açı örneklemesi CPU ile aynıdır (tablolar `EnvironmentLight` ve `LightSampler`'dan gelir).
+    `VulkanV2.LightSamplingNoiseMatchesCpu` yalnız ortalamayı değil gürültüyü de karşılaştırır.
+  - Bellek ve gönderim: sahne ve kuyruklar VRAM'de (ara tamponla yüklenir), sonuç CPU önbellekli tampona
+    kopyalanır. Parti ~0.1 sn'lik gönderimlere bölünür (Windows TDR sınırı ~2 sn). `Auto` ekran kartında
+    wavefront'u seçer.
+  - GPU'da henüz yok: IES profili, gölge yakalayıcı, cam içi ortam, dispersiyon, saç. `Scene::cpuOnlyFeature`
+    bunları bulur, `deviceForScene` sahneyi uyarıyla CPU'ya yönlendirir.
 - **`RenderSession`**: mod politikasını taşır: parti boyu, durma koşulları (hedef, süre,
   uyarlamalı yakınsama), çıktılar (AOV, geçişler) ve gürültü gidermeli çözüm.
   - Final modda parti boyu ölçülen hıza göre ~`batchSeconds` sürecek şekilde büyür. Karo-önce

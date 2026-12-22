@@ -56,15 +56,23 @@ layout(push_constant) uniform WfPush {
     uint bounce;
     uint sampleIdx;
     uint pingPong;
-    uint isFirstInBatch;
+    uint flag; // wf_gen: 1 = partinin ilk örneği (çıktıyı sıfırla); wf_shadow: 1 = SSS çıkış kuyruğu
 } pc;
 
+// Gölge kuyruğu iki bölümdür. Yüzey altı saçılmada bir piksel aynı sekmede iki kayıt üretir (giriş
+// yüzeyi ve yürüyüşün çıkışı). Gölge aşaması piksele atomik olmayan toplamayla yazdığı için ikisi
+// ayrı dağıtımlarda işlenir: [0, totalPix) giriş (wfCounters[2]), [totalPix, 2·totalPix) çıkış
+// (wfCounters[3]). Her bölümde piksel başına en çok bir kayıt vardır.
+
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// Kuyruk sırası. Grup sayısı bir boyutta 65535'i aşabildiği için (4K) dağıtım iki boyutludur.
+uint queueIndex() { return gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64u + gl_GlobalInvocationID.x; }
 
 #if WF_STAGE == 0
 // ── Stage 0: wf_gen ──
 void main() {
-    uint idx = gl_GlobalInvocationID.x;
+    uint idx = queueIndex();
     uint totalPix = u.dims.x * u.dims.y;
     if (idx >= totalPix) return;
 
@@ -99,8 +107,9 @@ void main() {
         wfCounters[0] = totalPix;
         wfCounters[1] = 0u;
         wfCounters[2] = 0u;
+        wfCounters[3] = 0u;
     }
-    if (pc.isFirstInBatch != 0u) {
+    if (pc.flag != 0u) {
         outBeauty[idx] = vec4(0.0);
         if (u.flags.x != 0u) {
             outAovs[idx * 3u + 0u] = vec4(0.0);
@@ -117,7 +126,7 @@ void main() {
 #elif WF_STAGE == 1
 // ── Stage 1: wf_intersect ──
 void main() {
-    uint i = gl_GlobalInvocationID.x;
+    uint i = queueIndex();
     uint activeCount = wfCounters[pc.pingPong];
     if (i >= activeCount) return;
 
@@ -154,7 +163,7 @@ void insertCryptoGlobal(uint baseSlot, float h) {
 }
 
 void main() {
-    uint i = gl_GlobalInvocationID.x;
+    uint i = queueIndex();
     uint activeCount = wfCounters[pc.pingPong];
     if (i >= activeCount) return;
 
@@ -191,7 +200,6 @@ void main() {
     uint nExplicit = u.counts.z;
     bool hasEnv = (u.flags.w & 2u) != 0u;
     uint totalLights = nExplicit + (hasEnv ? 1u : 0u);
-    float lightPmfAll = totalLights > 0u ? (1.0 / float(totalLights)) : 0.0;
     uint passBase = pixIdx * PASS_STRIDE;
 
     // Heterojen ızgara hacimleri: delta izleme + emisyon + saçılma
@@ -316,7 +324,7 @@ void main() {
             vec3 Le = evalEnvironment(rd);
             float w = 1.0;
             if (!specBounce) {
-                float lPdf = envNeePdf(rd, lastNormal);
+                float lPdf = envNeePdf(rd, lastPoint, lastNormal);
                 w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
             }
             vec3 c = throughput * Le * w;
@@ -375,7 +383,8 @@ void main() {
         if (linked) {
             float w = 1.0;
             if (!specBounce && sh.emitterIdx >= 0) {
-                float lPdf = lightPmfAll * lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p);
+                float lPdf = lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p) *
+                             lightPmf(uint(sh.emitterIdx), lastPoint, lastNormal);
                 if (lPdf > 0.0 && lastBsdfPdf > 0.0) w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
             }
             vec3 c = throughput * rm.emission * w;
@@ -459,7 +468,7 @@ void main() {
                     float w = ls.delta ? 1.0 : powerHeuristic(1.0, ls.pdf, 1.0, bPdf);
                     vec3 c = throughput * (INV_PI * cosL * w / ls.pdf) * ls.Li;
                     if (isFiniteVec3(c) && max(c.r, max(c.g, c.b)) > 0.0) {
-                        uint slot = atomicAdd(wfCounters[2], 1u);
+                        uint slot = u.dims.x * u.dims.y + atomicAdd(wfCounters[3], 1u);
                         GpuShadowWork sw;
                         sw.origin_tMin = vec4(offsetOrigin(sh.p, sh.ng, ls.wi), 1e-4);
                         sw.dir_tMax = vec4(ls.wi, ls.dist);
@@ -543,11 +552,11 @@ void main() {
 #elif WF_STAGE == 3
 // ── Stage 3: wf_shadow ──
 void main() {
-    uint i = gl_GlobalInvocationID.x;
-    uint shCount = wfCounters[2];
+    uint i = queueIndex();
+    uint shCount = wfCounters[2u + pc.flag];
     if (i >= shCount) return;
 
-    GpuShadowWork sw = wfShadows[i];
+    GpuShadowWork sw = wfShadows[pc.flag * u.dims.x * u.dims.y + i];
     uint pixIdx = sw.meta.x;
     bool isDepth0 = sw.meta.y != 0u;
     float rayTime = uintBitsToFloat(sw.meta.z);

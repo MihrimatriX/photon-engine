@@ -67,7 +67,6 @@ void main() {
     uint nExplicit = u.counts.z;
     bool hasEnv = (u.flags.w & 2u) != 0u;
     uint totalLights = nExplicit + (hasEnv ? 1u : 0u);
-    float lightPmfAll = totalLights > 0u ? (1.0 / float(totalLights)) : 0.0;
 
     uint volCount = floatBitsToUint(u.camEndVert_p.w);
 
@@ -199,7 +198,7 @@ void main() {
                         vec3 Le = evalEnvironment(rd);
                         float w = 1.0;
                         if (!specBounce) {
-                            float lPdf = envNeePdf(rd, lastNormal);
+                            float lPdf = envNeePdf(rd, lastPoint, lastNormal);
                             w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
                         }
                         vec3 c = throughput * Le * w;
@@ -250,7 +249,8 @@ void main() {
                         if (linked) {
                             float w = 1.0;
                             if (!specBounce && sh.emitterIdx >= 0) {
-                                float lPdf = lightPmfAll * lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p);
+                                float lPdf = lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p) *
+                                             lightPmf(uint(sh.emitterIdx), lastPoint, lastNormal);
                                 if (lPdf > 0.0 && lastBsdfPdf > 0.0) w = powerHeuristic(1.0, lastBsdfPdf, 1.0, lPdf);
                             }
                             vec3 c = throughput * rm.emission * w;

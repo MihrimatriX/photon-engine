@@ -64,11 +64,13 @@ for s in 0 1 2 3; do
     [[ "$s" == "0" ]] && mode="write"
     spv_to_header "$TMPDIR/wf_${s}.spv" "kWf${STAGES[$s]}Spv" "$WF_OUT" "$mode"
 done
-# Donanım RT kesişim aşaması (WF_STAGE=1 + PHOTON_USE_RAY_QUERY)
-echo "[+] wf_pathtracer.comp (WF_STAGE=1 + PHOTON_USE_RAY_QUERY)..."
-glslangValidator -V --target-env vulkan1.2 -DWF_STAGE=1 -DPHOTON_USE_RAY_QUERY -I"$SHADERS" \
-    "$SHADERS/wf_pathtracer.comp" -o "$TMPDIR/wf_1_rt.spv"
-spv_to_header "$TMPDIR/wf_1_rt.spv" "kWfIntersectRtSpv" "$WF_OUT" append
+# Işın izleyen aşamaların donanım RT sürümleri (kesişim, SSS yürüyüşü olan gölgelendirme, gölge)
+for s in 1 2 3; do
+    echo "[+] wf_pathtracer.comp (WF_STAGE=$s + PHOTON_USE_RAY_QUERY)..."
+    glslangValidator -V --target-env vulkan1.2 -DWF_STAGE=$s -DPHOTON_USE_RAY_QUERY -I"$SHADERS" \
+        "$SHADERS/wf_pathtracer.comp" -o "$TMPDIR/wf_${s}_rt.spv"
+    spv_to_header "$TMPDIR/wf_${s}_rt.spv" "kWf${STAGES[$s]}RtSpv" "$WF_OUT" append
+done
 close_header "$WF_OUT"
 
 echo "Tamamlandı:"

@@ -207,6 +207,7 @@ constexpr VkFlags VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR = 0x001
 
 constexpr VkFlags VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT = 0x00000002u;
 constexpr VkFlags VK_SHADER_STAGE_COMPUTE_BIT = 0x00000020u;
+constexpr VkFlags VK_PIPELINE_CREATE_DISPATCH_BASE_BIT = 0x00000010u;
 constexpr VkFlags VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT = 0x00000002u;
 constexpr VkFlags VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT = 0x00000001u;
 constexpr VkFlags VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT = 0x00000001u;
@@ -223,6 +224,8 @@ constexpr VkFlags VK_ACCESS_TRANSFER_READ_BIT = 0x00000800u;
 constexpr VkFlags VK_ACCESS_TRANSFER_WRITE_BIT = 0x00001000u;
 constexpr VkFlags VK_ACCESS_HOST_READ_BIT = 0x00002000u;
 constexpr VkFlags VK_ACCESS_HOST_WRITE_BIT = 0x00004000u;
+constexpr VkFlags VK_ACCESS_MEMORY_READ_BIT = 0x00008000u;
+constexpr VkFlags VK_ACCESS_MEMORY_WRITE_BIT = 0x00010000u;
 constexpr VkFlags VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR = 0x00200000u;
 constexpr VkFlags VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR = 0x00400000u;
 
@@ -728,6 +731,7 @@ using PFN_vkCmdBindPipeline = void(PHOTON_VKAPI*)(VkCommandBuffer, VkPipelineBin
 using PFN_vkCmdBindDescriptorSets = void(PHOTON_VKAPI*)(VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint32_t, uint32_t, const VkDescriptorSet*, uint32_t, const uint32_t*);
 using PFN_vkCmdPushConstants = void(PHOTON_VKAPI*)(VkCommandBuffer, VkPipelineLayout, VkFlags, uint32_t, uint32_t, const void*);
 using PFN_vkCmdDispatch = void(PHOTON_VKAPI*)(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
+using PFN_vkCmdDispatchBase = void(PHOTON_VKAPI*)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 using PFN_vkCmdCopyBuffer = void(PHOTON_VKAPI*)(VkCommandBuffer, VkBuffer, VkBuffer, uint32_t, const VkBufferCopy*);
 using PFN_vkCmdFillBuffer = void(PHOTON_VKAPI*)(VkCommandBuffer, VkBuffer, VkDeviceSize, VkDeviceSize, uint32_t);
 using PFN_vkCmdPipelineBarrier = void(PHOTON_VKAPI*)(VkCommandBuffer, VkFlags, VkFlags, VkFlags, uint32_t, const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t, const void*);
@@ -794,6 +798,7 @@ struct VulkanApi {
     PFN_vkCmdBindDescriptorSets cmdBindDescriptorSets = nullptr;
     PFN_vkCmdPushConstants cmdPushConstants = nullptr;
     PFN_vkCmdDispatch cmdDispatch = nullptr;
+    PFN_vkCmdDispatchBase cmdDispatchBase = nullptr;
     PFN_vkCmdCopyBuffer cmdCopyBuffer = nullptr;
     PFN_vkCmdFillBuffer cmdFillBuffer = nullptr;
     PFN_vkCmdPipelineBarrier cmdPipelineBarrier = nullptr;

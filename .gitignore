@@ -68,6 +68,8 @@ third_party_dl/
 # OIDN / Embree prebuilt packages (scripts/fetch_deps.ps1)
 third_party/oidn/
 third_party/embree/
+# Portable build tools (setup.ps1, compile_shaders.ps1)
+third_party/tools/
 # OpenUSD + oneTBB + MaterialX (scripts/build_usd.ps1 / build_usd.sh)
 third_party/usd
 third_party/tbb

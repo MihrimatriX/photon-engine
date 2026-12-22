@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -80,6 +81,14 @@ public:
     /// Disk radyansı (yoğunluk dahil) ve yarı açının kosinüsü.
     const Color3f& sunRadiance() const { return m_sunRadiance; }
     float sunCosMax() const { return m_sunCosMax; }
+    /// Örneklemede güneş konisinin seçilme olasılığı (güneş yoksa 0) ve ortalama parlaklık (önem tahmini).
+    float sunPdfWeight() const { return m_sunPdfWeight; }
+    float meanLuminance() const { return m_meanLuminance; }
+
+    /// sampleLi'nin görüntü dağılımı GPU için: @p pdfUv piksel başına (u,v) pdf'i; @p alias önce satır içi
+    /// sütun tabloları (w·h), sonra satır tablosu (h); üst 16 bit eşik, alt 16 bit yedek indeks.
+    /// Dağılım yoksa ya da indeks 16 bite sığmıyorsa false.
+    bool exportDistribution(std::vector<float>& pdfUv, std::vector<uint32_t>& alias) const;
 
     /// sampleLi'nin katı açı (solid angle) PDF'i. İki aşırı yükleme de parlaklık
     /// CDF'ini kullanır (normal kullanılmaz).

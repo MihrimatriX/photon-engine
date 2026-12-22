@@ -10,9 +10,9 @@ Görev listesindeki açık maddeler hedefe göre yedi aşamaya dizilir. Madde ki
 flowchart TB
     subgraph ANA["Ana sıra: her aşama kendi bitiş ölçütüyle kapanır"]
         direction LR
-        H["<b>1. Hız</b><br/>GPU'da tüm malzemeler,<br/>CPU'nun vektörleştirilmesi<br/><i>Tamamlandı (HW GPU ölçümü hariç)</i>"]
+        H["<b>1. Hız</b><br/>GPU'da tüm malzemeler,<br/>CPU'nun vektörleştirilmesi<br/><i>Tamamlandı (OptiX isteğe bağlı)</i>"]
         G["<b>2. Gerçekçilik</b><br/>Kostikler, normal haritası,<br/>yer değiştirme, saç, spektral<br/><i>Tamamlandı</i>"]
-        K["<b>3. Kanıt</b><br/>Testler, profil, baseline<br/><i>Tamamlandı (HW GPU / ticari hariç)</i>"]
+        K["<b>3. Kanıt</b><br/>Testler, profil, baseline<br/><i>Tamamlandı (ticari hariç)</i>"]
         H --> G --> K
     end
     subgraph ARA["Ana aşamaların arasına alınır: küçük ve birbirinden bağımsız işler"]
@@ -36,22 +36,26 @@ flowchart TB
 | --- | --- |
 | Doğruluk | Mitsuba 3 ile görüntü ortalaması %0.01 içinde; pürüzlü cam çoklu saçılma, MikkTSpace, su geçirmez üçgen, MNEE kostik, dokulu emisyon, bulanık ortam NEE, yer değiştirme, saç/kürk ve 4 kanallı hero spektral taşıma doğrulandı |
 | Hız (CPU) | Blender Cycles'a göre eşit sürede 1.2–2.2 kat temiz; Embree 8 ışınlı paket (SIMD) kesişimi, kalıcı iş parçacığı havuzu, kilit-dışı karo-yerel uyarlamalı örnekleme ve artımlı ortam güncellemesi eklendi |
-| Hız (GPU) | Vulkan 1.1 yolunda tüm malzeme lobları (anizotropi, normal haritası, ince film, pullar, SSS), hacimler, etiketler ve mavi gürültü Mesa `llvmpipe` yazılım Vulkan ile doğrulandı; fiziksel GPU ölçümü (`F9.8`) ve OptiX/CUDA OIDN (`F9.9`) gerçek ekran kartı bekler |
+| Hız (GPU) | Vulkan 1.1 yolunda tüm malzeme lobları (anizotropi, normal haritası, ince film, pullar, SSS), hacimler, etiketler ve mavi gürültü; RTX 3070'te ölçüldü: 140 M örnek/sn (CPU 6.3), CPU ile aynı gürültü, 4K 64 spp + OIDN 4.6 sn (CPU 90 sn). Yalnız CPU'da: IES profili, gölge yakalayıcı, cam içi ortam, dispersiyon, saç (`F9.12`–`F9.14`) |
 | Ticari rakipler | V-Ray, Octane, Corona, Arnold, RenderMan ile yan yana ölçüm deneme lisansı bekler |
 | Testler | 427 C++ birim testi (419 geçti, 0 hata, 8 isteğe bağlı OpenVDB/OCCT atlandı), Python C ABI testi ve Xvfb GUI duman testi yeşil |
 
 ## 1. Hız
 
-Fiziksel GPU gerektirmeyen tüm 1. aşama maddeleri tamamlandı (`b6a65ae`); fiziksel ekran kartında hız ölçümü (`F9.8`) ve OptiX/CUDA OIDN (`F9.9`) donanım bekler.
+1. aşama maddeleri tamamlandı; RTX 3070 ölçümleri [`bench/BASELINE.md`](../bench/BASELINE.md) dosyasında. İlk fiziksel GPU ölçümünde bulunan eksikler aşağıda `F9.12`–`F9.15` olarak açıldı.
 
 | Madde | Yapılacak | Durum |
 | --- | --- | --- |
-| F9.8 | Gerçek ekran kartında ölçüm ve CPU–GPU karşılaştırma tablosu | Bekliyor (fiziksel GPU) |
+| F9.8 | Gerçek ekran kartında ölçüm ve CPU–GPU karşılaştırma tablosu | Tamamlandı (RTX 3070) |
 | F9.11 | GPU'da eksik malzeme özellikleri: anizotropi, normal haritası, ince film, metalik pullar, yüzey altı saçılma | Tamamlandı |
 | F7.22 | Hacimler (duman, bulut, ateş) GPU'da | Tamamlandı (GPU çekirdeği) |
 | F4.25 | Etiketler GPU'da ve gerçek zamanlı modda | Tamamlandı |
 | F5.16 | Mavi gürültülü örnekleme GPU'da; animasyonda kare başına tohum | Tamamlandı |
-| F9.9 | GPU'da gürültü giderme (OIDN GPU cihazı), isteğe bağlı OptiX arka ucu | Bekliyor (fiziksel GPU) |
+| F9.9 | GPU'da gürültü giderme (OIDN GPU cihazı), isteğe bağlı OptiX arka ucu | OIDN CUDA tamamlandı; OptiX isteğe bağlı, açık |
+| F9.12 | GPU'da cam içi ortam (soğurma, saçılma) ve dispersiyon | Açık (bugün CPU'ya düşer) |
+| F9.13 | GPU'da gölge yakalayıcı | Açık (bugün CPU'ya düşer) |
+| F9.14 | GPU'da IES ışık profili | Açık (bugün CPU'ya düşer) |
+| F9.15 | GPU'da uyarlamalı örnekleme (`--noise`) | Açık |
 | F2.18 | CPU yolunun vektörleştirilmesi (Embree 8-ışın paket / SIMD) | Tamamlandı |
 | F3.8 | Malzeme, ortam ya da ışık değişince sahnenin baştan kurulmaması | Tamamlandı |
 | F3.12, F3.3 | Uyarlamalı örnekleme maskesi ve iş parçacığı havuzu iyileştirmeleri | Tamamlandı |
@@ -77,13 +81,13 @@ Fiziksel GPU gerektirmeyen tüm 1. aşama maddeleri tamamlandı (`b6a65ae`); fiz
 
 ## 3. Kanıt
 
-Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tamamlandı (`8370b3d`); ticari rakipler ve fiziksel GPU sütunları lisans/donanım bekler.
+Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tamamlandı (`8370b3d`); ticari rakip sütunları lisans bekler.
 
 | Madde | Yapılacak | Durum |
 | --- | --- | --- |
 | F2.16 | Kostikli sahne Rus ruleti η² + MNEE doğrulaması (Cycles yeniden ölçümü ortamda Cycles yok) | Kısmen tamamlandı |
 | F5.16 | Mavi gürültü ölçümünü çok sahne ve tohumla tekrarlama testi | Tamamlandı |
-| F2.13 | Ölçüm tablosunu (`bench/BASELINE.md`) yenileme | Tamamlandı (CPU; HW GPU bekler) |
+| F2.13 | Ölçüm tablosunu (`bench/BASELINE.md`) yenileme | Tamamlandı (CPU + RTX 3070) |
 | Ek | V-Ray, Arnold, Octane ile yan yana ölçüm; deneme lisansı gerekir | Bekliyor (lisans) |
 | F2.10–F2.12 | Kesişim (BVH diferansiyel) ve renk testleri, yerleşik profil bölgeleri (`--profile`) | Tamamlandı |
 

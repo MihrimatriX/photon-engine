@@ -56,15 +56,24 @@ public:
 
     Context prepare(const Vec3f& p, const Vec3f& n) const;
 
-    /// Ölçüm/test kancası: tüm seçimler düzgün olsun (eski çok-ışık davranışı). Kurulumda okunur.
-    static void setForceUniform(bool uniform);
-
-private:
     struct Node {
         LightBounds lb;
         int32_t child1 = -1; ///< iç düğüm: ikinci çocuk (ilki hemen sonraki düğüm)
         int32_t light = -1;  ///< yaprak: ışığın aday sırası
     };
+
+    // GPU'ya aktarım (engine/shaders/pt_lights.glsl aynı seçimi yapar).
+    bool isUniform() const { return m_count <= 1 || m_forceUniform || (!m_bvh && m_count > kMaxExhaustive); }
+    const std::vector<Node>& nodes() const { return m_nodes; }
+    const std::vector<int>& infiniteCandidates() const { return m_infinite; }
+    int topSlot(int index) const { return m_topSlot[static_cast<size_t>(index)]; }   ///< −1: ağaçta
+    uint64_t trail(int index) const { return m_trail[static_cast<size_t>(index)]; }  ///< kökten yaprağa yön bitleri
+    int trailDepth(int index) const { return m_depth[static_cast<size_t>(index)]; }
+
+    /// Ölçüm/test kancası: tüm seçimler düzgün olsun (eski çok-ışık davranışı). Kurulumda okunur.
+    static void setForceUniform(bool uniform);
+
+private:
     struct BuildItem {
         int index;
         LightBounds lb;

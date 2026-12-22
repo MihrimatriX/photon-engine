@@ -15,7 +15,7 @@
 
 namespace photon {
 
-/// GPU yürütme kipi: Auto donanıma göre en hızlı yolu seçer (RayQuery → Wavefront → Megakernel).
+/// GPU yürütme kipi: Auto en hızlı yolu seçer: ekran kartında Wavefront (RT çekirdeği varsa onunla), yazılım sürücüde megakernel.
 enum class GpuMode : uint8_t { Auto = 0, Megakernel = 1, Wavefront = 2, RayQuery = 3 };
 
 /// Örnekleme deseni: örnek noktalarının pikseller arasında nasıl paylaştırıldığı.

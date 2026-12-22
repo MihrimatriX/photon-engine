@@ -1902,7 +1902,7 @@ void Application::drawImageProps() {
             for (int i = 0; i < 5; ++i)
                 if (limits[i] == m_s.previewSpp) idx = i;
             if (ImGui::Combo("##lim", &idx, names, 5)) m_s.previewSpp = limits[idx];
-            ui::Prop("Gürültü giderme", denoiseAvailable() ? "Intel Open Image Denoise (yapay zekâ)" : "OIDN bu derlemede yok");
+            ui::Prop("Gürültü giderme", denoiseAvailable() ? ("Intel Open Image Denoise (yapay zekâ), cihaz: " + denoiseDeviceName()).c_str() : "OIDN bu derlemede yok");
             ImGui::BeginDisabled(!denoiseAvailable());
             ui::Toggle("dn", &m_s.denoise);
             ImGui::EndDisabled();

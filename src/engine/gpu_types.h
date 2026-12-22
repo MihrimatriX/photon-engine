@@ -37,8 +37,10 @@ struct alignas(16) GpuUniforms {
     Vec4 camEndHoriz_p;  ///< xyz=endHorizontal, w=uintBitsToFloat(frameSeed)
     Vec4 camEndVert_p;   ///< xyz=endVertical, w=uintBitsToFloat(volumeCount)
     Vec4 camEndFwd_p;    ///< xyz=endForward, w=uintBitsToFloat(blueNoiseLog2Spp)
+    UVec4 lightSel;      ///< x=seçim kipi (0 düzgün, 1 kapsamlı, 2 ışık BVH'si), y=ışık tablosunun yeri, z=sınırsız aday, w=düğüm
+    Vec4 envSamp;        ///< x=güneş konisinin seçilme payı, y=ortalama parlaklık, z=1: görüntü dağılımı var
 };
-static_assert(sizeof(GpuUniforms) == 19 * 16, "GpuUniforms layout");
+static_assert(sizeof(GpuUniforms) == 21 * 16, "GpuUniforms layout");
 
 /// binding = 1 (SSBO): Üçgen, küre, disk ya da açık silindir ilkeli.
 /// e1_flags.w (uint):
@@ -205,6 +207,16 @@ struct alignas(16) GpuVolume {
     Vec4 tOff_pad;            ///< x=temperatureOffset, yzw=0
 };
 static_assert(sizeof(GpuVolume) == 13 * 16, "GpuVolume layout");
+
+/// binding = 26 (SSBO): Işık BVH düğümü (LightSampler::Node). binding = 25 düz uint dizisidir:
+/// ortamın alias tabloları, sonra ışık başına 4 sözcük ve sınırsız adaylar (pt_lights.glsl).
+struct alignas(16) GpuLightNode {
+    Vec4 lo_phi;  ///< xyz=kutu alt köşesi, w=güç
+    Vec4 hi_cosO; ///< xyz=kutu üst köşesi, w=cosThetaO
+    Vec4 w_cosE;  ///< xyz=koni ekseni, w=cosThetaE
+    int32_t link[4] = {-1, -1, 0, 0}; ///< ikinci çocuk, yaprakta ışık sırası, iki yüzlü, boş
+};
+static_assert(sizeof(GpuLightNode) == 64, "GpuLightNode layout");
 
 /// binding = 24 (SSBO): GPU etiket (logo/çıkartma) izdüşümü (F4.25: Planar, Cylindrical, Spherical).
 struct alignas(16) GpuLabel {

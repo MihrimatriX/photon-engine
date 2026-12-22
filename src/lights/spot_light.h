@@ -34,6 +34,7 @@ public:
     const Color3f& intensity() const { return m_intensity; }
     float cosInner() const { return m_cosInner; }
     float cosOuter() const { return m_cosOuter; }
+    bool hasProfile() const { return m_profile != nullptr; }
 
 private:
     Vec3f m_position;

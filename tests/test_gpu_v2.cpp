@@ -11,6 +11,8 @@
 #include "core/image/cryptomatte.h"
 #include "core/image/image.h"
 #include "core/math/transform.h"
+#include "engine/denoiser.h"
+#include "engine/hybrid_device.h"
 #include "engine/render_device.h"
 #include "engine/renderer.h"
 #include "engine/scene.h"
@@ -22,6 +24,8 @@
 #include "geometry/sphere.h"
 #include "lights/area_light.h"
 #include "lights/environment_light.h"
+#include "lights/light_sampler.h"
+#include "lights/point_light.h"
 #include "lights/shape_lights.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
@@ -35,6 +39,7 @@
 #include <algorithm>
 #include <functional>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -694,6 +699,159 @@ TEST(VulkanV2, PrincipledGlassFurnaceIsBoundedLikeCpu) {
 
 // ── Aşama 1: GPU Malzeme / Hacim / Etiket / Mavi Gürültü Eşliği ve CPU Hız Testleri ──
 
+// GPU yalnız doğru ortalamayı değil, CPU'ya yakın gürültüyü de vermeli: ortam önem örneklemesi, güneş
+// konisi, noktaya özel ışık seçimi ve ışık BVH'si (pt_lights.glsl). Bunlar yokken HDRI'li sahnede GPU
+// aynı örnekte CPU'nun ~15 katı gürültülüydü ve ortalama testleri bunu görmüyordu.
+TEST(VulkanV2, LightSamplingNoiseMatchesCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+    std::string err;
+    auto* gpu = sharedVulkanDevice(&err);
+    ASSERT_NE(gpu, nullptr) << err;
+    auto cpu = createDevice("cpu");
+    ASSERT_NE(cpu, nullptr);
+
+    auto makeScene = [](bool sun, int ledCount) {
+        auto scene = std::make_shared<Scene>();
+        auto clay = std::make_shared<Lambertian>(Color3f(0.6f));
+        auto paint = std::make_shared<DisneyMaterial>(Color3f(0.7f, 0.2f, 0.15f), 0.0f, 0.4f, 0.5f);
+        scene->retainMaterial(clay);
+        scene->retainMaterial(paint);
+        scene->addShape(makeQuad(Vec3f(-4, -0.6f, -4), Vec3f(-4, -0.6f, 4), Vec3f(4, -0.6f, 4), Vec3f(4, -0.6f, -4), clay.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.0f, 0.0f), 0.6f, paint.get()));
+        if (ledCount > 0) {
+            for (int i = 0; i < ledCount; ++i) {
+                const float a = TWO_PI * static_cast<float>(i) / static_cast<float>(ledCount);
+                scene->addLight(std::make_shared<PointLight>(Vec3f(2.0f * std::cos(a), 0.2f + 0.02f * static_cast<float>(i), 2.0f * std::sin(a)),
+                                                             Color3f(i % 5 == 0 ? 1.2f : 0.05f)));
+            }
+        } else {
+            // Sönük gök + katı açısı küçük, çok parlak bir pencere
+            auto hdr = std::make_shared<Image>(128, 64);
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 128; ++x)
+                    hdr->setPixel(x, y, x >= 20 && x < 26 && y >= 14 && y < 20 ? Color3f(220.0f, 200.0f, 170.0f) : Color3f(0.15f, 0.2f, 0.3f));
+            auto env = std::make_shared<EnvironmentLight>(hdr, 0.4f, 1.0f);
+            if (sun) env->setSun(Vec3f(0.5f, 0.7f, 0.4f), std::cos(0.005f), Color3f(20000.0f));
+            scene->setEnvironment(env);
+        }
+        scene->buildAccelerator();
+        return scene;
+    };
+
+    PerspectiveCamera cam(Vec3f(0.0f, 1.1f, 3.4f), Vec3f(0.0f, -0.1f, 0.0f), Vec3f(0, 1, 0), 38.0f, 1.0f);
+    RenderSettings rs;
+    rs.width = rs.height = 32;
+    rs.maxBounces = 3;
+    rs.denoiseEnabled = false;
+    rs.filter = PixelFilter{PixelFilterType::Box, 1.0f}; // desen: mavi gürültü (GPU'nun da uyguladığı)
+    auto relMse = [](const Image& a, const Image& ref) {
+        double e = 0.0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                for (int c = 0; c < 3; ++c) {
+                    const double r = ref.getPixel(x, y)[c], d = a.getPixel(x, y)[c] - r;
+                    e += d * d / (r * r + 0.01);
+                }
+        return e / (3.0 * a.width() * a.height());
+    };
+
+    struct Case { const char* name; bool sun; int leds; };
+    for (const Case& cs : {Case{"hdri_pencere", false, 0}, Case{"hdri_gunes", true, 0}, Case{"isik_bvh_60", false, 60}}) {
+        SCOPED_TRACE(cs.name);
+        auto scene = makeScene(cs.sun, cs.leds);
+        ASSERT_EQ(scene->lightSampler().usesBvh(), cs.leds > LightSampler::kMaxExhaustive);
+        cpu->setScene(scene);
+        gpu->setScene(scene);
+        RenderSettings refRs = rs;
+        refRs.samplesPerPixel = 1024;
+        refRs.seed = 77;
+        const Image ref = renderOn(*cpu, cam, refRs);
+        rs.samplesPerPixel = 32;
+        const double cpuErr = relMse(renderOn(*cpu, cam, rs), ref);
+        for (GpuMode mode : {GpuMode::Megakernel, GpuMode::Wavefront}) {
+            SCOPED_TRACE(static_cast<int>(mode));
+            rs.gpuMode = mode;
+            const double gpuErr = relMse(renderOn(*gpu, cam, rs), ref);
+            std::printf("  %s kip %d: GPU relMSE %.5f | CPU %.5f\n", cs.name, static_cast<int>(mode), gpuErr, cpuErr);
+            EXPECT_LT(gpuErr, cpuErr * 4.0 + 1e-4);
+            RenderSettings longRs = rs;
+            longRs.samplesPerPixel = 256;
+            verifyParity(renderOn(*gpu, cam, longRs), ref, 0.02, 0.02);
+        }
+    }
+}
+
+// Çıktı ve kuyruk tamponları, boyut başka bir kipte (AOV'siz, kuyruksuz) değiştikten sonra da yeterli
+// olmalı: bayraklara bakan eski denetim küçük tamponu bırakıyor, görüntünün bir kısmı siyah kalıyordu.
+TEST(VulkanV2, BuffersFollowSizeChangesAcrossModes) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+    auto* gpu = sharedVulkanDevice();
+    ASSERT_NE(gpu, nullptr);
+    auto cpu = createDevice("cpu");
+    auto scene = buildParityScene();
+    cpu->setScene(scene);
+    gpu->setScene(scene);
+    PerspectiveCamera cam(Vec3f(0.0f, 1.4f, 4.2f), Vec3f(0.0f, 0.5f, 0.0f), Vec3f(0, 1, 0), 38.0f, 1.0f);
+    RenderSettings rs;
+    rs.samplesPerPixel = 64;
+    rs.maxBounces = 4;
+    auto at = [&](int size, GpuMode mode, AovFilms* aovs) {
+        rs.width = rs.height = size;
+        rs.gpuMode = mode;
+        return renderOn(*gpu, cam, rs, aovs);
+    };
+    AovFilms small, big;
+    at(16, GpuMode::Wavefront, &small);   // AOV'li + kuyruklu, küçük
+    at(96, GpuMode::Megakernel, nullptr); // boyut AOV'siz ve kuyruksuz büyüdü
+    const Image img = at(96, GpuMode::Wavefront, &big);
+    AovFilms ref;
+    verifyParity(img, renderOn(*cpu, cam, rs, &ref), 0.02, 0.02);
+    verifyParity(big.albedo.resolve(), ref.albedo.resolve(), 0.02, 0.02);
+}
+
+// Ekran kartlı makinede CPU payı yalnız kazandırdığında ayrılır.
+TEST(VulkanV2, HybridNeverStarvesAFastGpu) {
+    EXPECT_EQ(HybridDevice::cpuSamples(1, 0.65), 0);
+    EXPECT_EQ(HybridDevice::cpuSamples(100, 0.65), 35);
+    EXPECT_EQ(HybridDevice::cpuSamples(100, 0.95), 0);
+    EXPECT_EQ(HybridDevice::cpuSamples(4, 0.15), 3);
+}
+
+// OIDN'in ekran kartı arka ucu CPU'dakiyle aynı görüntüyü verir; boyut ve kalite değişince de.
+TEST(Denoiser, GpuMatchesCpu) {
+    if (!denoiseAvailable()) GTEST_SKIP() << "OIDN yok";
+    Denoiser gpu, cpu(Denoiser::Backend::Cpu);
+    EXPECT_FALSE(cpu.onGpu());
+    if (!gpu.onGpu()) GTEST_SKIP() << "OIDN için uygun ekran kartı yok";
+    auto noisy = [](int w, int h) {
+        Image img(w, h);
+        uint32_t s = 1u;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                s = s * 1664525u + 1013904223u;
+                const float n = static_cast<float>(s >> 8) / 16777216.0f;
+                img.setPixel(x, y, Color3f(x < w / 2 ? 0.2f : 1.5f) * (0.5f + n));
+            }
+        return img;
+    };
+    auto flat = [](int w, int h, const Color3f& c) {
+        Image img(w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) img.setPixel(x, y, c);
+        return img;
+    };
+    struct Case { int w, h; bool aux; Denoiser::Quality q; };
+    for (const Case& c : {Case{160, 96, true, Denoiser::Quality::High}, Case{160, 96, true, Denoiser::Quality::Fast},
+                          Case{97, 61, false, Denoiser::Quality::High}}) {
+        Image a = noisy(c.w, c.h), b = a;
+        const Image alb = flat(c.w, c.h, Color3f(0.5f)), nrm = flat(c.w, c.h, Color3f(0.0f, 0.0f, 1.0f));
+        ASSERT_TRUE(gpu.run(a, c.aux ? &alb : nullptr, c.aux ? &nrm : nullptr, c.q));
+        ASSERT_TRUE(cpu.run(b, c.aux ? &alb : nullptr, c.aux ? &nrm : nullptr, c.q));
+        ASSERT_TRUE(gpu.onGpu()) << "GPU çalışması CPU'ya düştü";
+        verifyParity(a, b, 0.005, 0.001);
+    }
+}
+
 TEST(VulkanV2, Stage1MaterialsMatchCpu) {
     if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
 
@@ -719,14 +877,15 @@ TEST(VulkanV2, Stage1MaterialsMatchCpu) {
         cpu->setScene(scene);
         Image imgCpu = renderOn(*cpu, cam, rs);
         gpu->setScene(scene);
-        rs.gpuMode = GpuMode::Megakernel;
-        Image imgMega = renderOn(*gpu, cam, rs);
-        verifyParity(imgMega, imgCpu, maxMeanDiff, maxMse);
-        if (alsoWavefront) {
-            rs.gpuMode = GpuMode::Wavefront;
-            Image imgWf = renderOn(*gpu, cam, rs);
-            verifyParity(imgWf, imgCpu, maxMeanDiff, maxMse);
-        }
+        auto runMode = [&](const char* modeName, GpuMode mode) {
+            SCOPED_TRACE(modeName);
+            rs.gpuMode = mode;
+            verifyParity(renderOn(*gpu, cam, rs), imgCpu, maxMeanDiff, maxMse);
+        };
+        runMode("megakernel", GpuMode::Megakernel);
+        // Donanım RT, RT çekirdekli kartta varsayılan moddur.
+        if (gpu->info().hardwareRayTracing) runMode("rayquery", GpuMode::RayQuery);
+        if (alsoWavefront) runMode("wavefront", GpuMode::Wavefront);
     };
 
     // 1) Anizotropik GGX + teğet-uzayı normal haritası (F9.11)

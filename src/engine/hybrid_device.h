@@ -26,6 +26,9 @@ public:
                              int firstSample, int count, const std::atomic<bool>* cancel) override;
 
     double gpuShare() const { return m_gpuShare; }
+    /// @p count örnekten CPU'ya düşen: CPU, GPU'dan geç bitmeyecek kadar. Payı %10'un altındaysa 0:
+    /// ekleyeceği hız, iş parçacıklarının GPU sürücüsünden çaldığından ve birleştirmeden azdır.
+    static int cpuSamples(int count, double gpuShare);
 
 private:
     DeviceInfo m_info;
@@ -33,6 +36,7 @@ private:
     std::unique_ptr<RenderDevice> m_cpu;
     std::shared_ptr<const Scene> m_scene;
     double m_gpuShare = 0.65;
+    bool m_shareMeasured = false;
 };
 
 } // namespace photon

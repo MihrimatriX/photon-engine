@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include "camera/perspective_camera.h"
 #include "engine/render_session.h"
+#include "engine/vulkan_device.h"
 #include "engine/scene.h"
 #include "geometry/mesh.h"
 #include "geometry/sphere.h"
@@ -87,7 +88,9 @@ TEST(RenderDevice, CpuIsFirstAndUsableUnknownIdIsRejected) {
 
     auto autoDev = createDevice("auto");
     ASSERT_NE(autoDev, nullptr);
-    EXPECT_EQ(autoDev->info().id, "cpu");
+    // auto: varsa donanım GPU'su, yoksa CPU (yazılım Vulkan'ı CPU'nun önüne geçmez).
+    if (autoDev->info().kind == DeviceKind::Vulkan) EXPECT_TRUE(isVulkanHardwareGpu(autoDev->info().id));
+    else EXPECT_EQ(autoDev->info().id, "cpu");
     std::string err;
     EXPECT_EQ(createDevice("vulkan:7", &err), nullptr);
     EXPECT_NE(err.find("vulkan:7"), std::string::npos);

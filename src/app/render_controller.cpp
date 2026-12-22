@@ -489,9 +489,10 @@ void RenderController::threadMain() {
 
         std::string modeLabel;
         if (m_device && m_device->info().kind == DeviceKind::Vulkan) {
-            if (rs.gpuMode == GpuMode::Wavefront) modeLabel = "WF";
+            const bool rt = m_device->info().hardwareRayTracing;
+            if (rs.gpuMode == GpuMode::Wavefront || rs.gpuMode == GpuMode::Auto) modeLabel = rt ? "RT" : "WF";
             else if (rs.gpuMode == GpuMode::Megakernel) modeLabel = "Compute";
-            else if (m_device->info().hardwareRayTracing) modeLabel = "RT";
+            else if (rt) modeLabel = "RT";
             else modeLabel = "Compute";
         }
 

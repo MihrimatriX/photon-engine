@@ -210,8 +210,10 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   ve hangi modda (`RenderSession`: Etkileşimli viewport ya da Son render).
 - **Vulkan GPU yolu:** hesaplama çekirdeği (megakernel ya da wavefront), donanım ışın izleme
   (`VK_KHR_ray_query`) ve GPU + CPU birlikte (hibrit). Malzemeler CPU ile aynı modelle hesaplanır
-  (katmanlı Disney/OpenPBR: 15 malzemede fark %0,5'in altında). GPU'da henüz yok: anizotropi, normal
-  haritası, ince film, metalik pullar, yüzey altı saçılma.
+  (katmanlı Disney/OpenPBR: 15 malzemede fark %0,5'in altında), ışıklar ve HDRI aynı önem örneklemesiyle.
+  RTX 3070'te vitrin sahnesi 4K, 64 örnek ve gürültü giderme dahil 4,6 sn (Ryzen 9 5900X: 90 sn; `bench/BASELINE.md`).
+  Gürültü giderme de NVIDIA kartta çalışır (OIDN CUDA; `PHOTON_OIDN_DEVICE=cpu` kapatır). GPU'da henüz yok: IES
+  profili, gölge yakalayıcı, cam içi soğurma/saçılma, dispersiyon, saç; bu sahneler uyarıyla CPU'da render edilir.
   Viewport, son render, turntable ve CLI tek yoldan geçer. Makinedeki GPU'lar donanım bilgisiyle
   listelenir (ör. GTX 1080: sm_61, RT çekirdeği yok). Ayrıntı: `docs/architecture.md` §2b.
 - **Gerçek zamanlı mod (oyun motoru gibi):** viewport'ta OpenGL ile anında PBR — GGX metal/pürüzlülük,

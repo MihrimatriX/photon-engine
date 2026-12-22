@@ -13,6 +13,7 @@
 #include "scene/scene_graph.h"
 #include "integrators/path_tracer.h"
 #include "lights/environment_light.h"
+#include "materials/dielectric.h"
 #include "samplers/independent_sampler.h"
 #include "volumes/grid_volume.h"
 #include "volumes/vdb_file.h"
@@ -480,4 +481,26 @@ TEST(VolumeScene, GpuRequestFallsBackToCpu) {
     note.clear();
     EXPECT_EQ(deviceForScene("cpu", &withHair, &note), "cpu");
     EXPECT_TRUE(note.empty());
+
+    // GPU çekirdeklerinin izlemediği diğer özellikler: sessizce yanlış görüntü yerine CPU.
+    Scene catcher;
+    const int shape = 0;
+    catcher.setShadowCatcher(&shape);
+    EXPECT_EQ(deviceForScene("vulkan:0", &catcher, &note), "cpu");
+    EXPECT_NE(note.find("Gölge yakalayıcı"), std::string::npos) << note;
+
+    Scene tinted;
+    auto glass = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+    tinted.retainMaterial(glass);
+    EXPECT_EQ(deviceForScene("vulkan:0", &tinted), "vulkan:0");
+    auto absorbing = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+    absorbing->setAbsorption(Color3f(0.5f, 0.1f, 0.1f), 0.2f);
+    tinted.retainMaterial(absorbing);
+    EXPECT_EQ(deviceForScene("vulkan:0", &tinted), "cpu");
+
+    Scene dispersive;
+    auto gem = std::make_shared<Dielectric>(2.42f, Color3f(1.0f), 0.0f);
+    gem->setAbbe(12.0f);
+    dispersive.retainMaterial(gem);
+    EXPECT_EQ(deviceForScene("vulkan:0", &dispersive), "cpu");
 }

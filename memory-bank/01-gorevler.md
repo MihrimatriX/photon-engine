@@ -135,7 +135,7 @@ Nasıl okunur:
 - [x] **F2.10** (2026-12-14: `BVHTest.*` diferansiyel kaba kuvvet, `intersectAny` ve ölçek testleri; `tests/test_bvh.cpp`) BVH testi: rastgele sahnede kaba kuvvetle karşılaştırma, `intersectAny`, ölçek durumları. `[geometry-15]`
 - [x] **F2.11** (2026-12-14: `ColorTest.*` sRGB/PQ transfer, ton eşleme orta gri ve export parlaklık gidiş-dönüşü; `tests/test_color.cpp`) Renk testleri: transfer fonksiyonları, ton eşlemede orta gri, export parlaklığı. `[color-14]`
 - [x] **F2.12** (2026-12-14: yerleşik `src/core/profiling/profiler.{h,cpp}` + CLI `--profile`/`--profile-json`, `ProfilerTest.*`) Profil bölgeleri: `renderSamplePass`, `BVH::intersect`, Disney sample/eval, denoise.
-- [~] **F2.13** (2026-12-14: `bench/BASELINE.md` güncellendi; kalan: fiziksel GPU kartında ölçüm satırı) `bench/scenes/` altında 5 sahne (krom küre + softbox, cam şişe, plastik ürün, pürüzlü metal, iç mekân) ve `bench/BASELINE.md` (Mrays/s, spp/s, 64 spp varyans).
+- [x] **F2.13** (2026-12-16: RTX 3070 satırları eklendi) `bench/scenes/` altında 5 sahne (krom küre + softbox, cam şişe, plastik ürün, pürüzlü metal, iç mekân) ve `bench/BASELINE.md` (Mrays/s, spp/s, 64 spp varyans).
 - [x] **F2.14** (2026-11-27: Mitsuba 3.9 referansı, `bench/reference/` ve `bench/reference/REPORT.md`) (İsteğe bağlı) Mitsuba 3 referansı: ortak malzemelerde relMSE.
 - [x] **F2.15** (2026-12-14: `docs/ROADMAP.md` sırası ve kapsamı güncellendi) Faz 3–7'nin sırasını gerçek ölçümlere göre gözden geçir.
 - [~] **F2.16** (2026-12-13: Rus ruletinde η² ölçeği; kostikli Cornell'de eşit örnekte relMSE −%39, verim 1.56×; 2026-12-14: MNEE kostik çözücüsü eklendi. Kalan: Cycles kurulu ortamda yeniden ölçüm.) (2026-11-27, `bench/reference/REPORT.md`) Kostikli Cornell'de Cycles eşit örnekte %30 daha az gürültülü. Rus ruleti politikası (3. sekmeden, yalnız throughput, üst sınırsız; Mitsuba η² + %95 sınır) ve path guiding varsayılanı ölçülerek denenir. Kanıt: `efficiency.py` kostik satırında verim oranı ≥ 2.
@@ -351,10 +351,14 @@ Nasıl okunur:
 - [-] **F9.5** (2026-11-27: M4'te GPU yolu CUDA yerine sıfır-SDK Vulkan 1.1 compute + VK_KHR_ray_query, megakernel/wavefront/hybrid olarak yapıldı (`engine/shaders/`)) Önce megakernel; profil diverjans gösterirse wavefront.
 - [-] **F9.6** (2026-11-27: M4'te GPU yolu CUDA yerine sıfır-SDK Vulkan 1.1 compute + VK_KHR_ray_query, megakernel/wavefront/hybrid olarak yapıldı (`engine/shaders/`)) CUDA–GL interop ile viewport.
 - [x] **F9.7** (2026-10-29: `engine/render_device.*` + `engine/render_session.*`; viewport, son render, turntable ve CLI aynı yoldan; GPU sorgusu `gpu_probe.*`; update(delta) için sahne sürüm sayacı, gerçek delta GPU cihazıyla) `RenderDevice {upload, update(delta), renderPass, cancel}` arayüzü; CPU cihazı yedek kalır.
-- [~] **F9.8** (2026-11-27: M4, `tests/test_gpu_v2.cpp`. Kalan: GPU bench satırı (GPU'lu makinede)) CPU–GPU eşleşme testi ve GPU bench.
+- [x] **F9.8** (2026-12-16: RTX 3070'te ölçüldü, `bench/BASELINE.md`. Ölçüm şunları buldurdu ve düzeltildi: tüm tamponlar sistem belleğindeydi, geri okuma önbelleksizdi, HDRI ve ışıklar önem örneklemesizdi, SSS gölge kuyruğunda yarış, kip değişince küçük kalan tamponlar, 2 sn'ye varan tek gönderim) CPU–GPU eşleşme testi ve GPU bench.
 - [x] **F9.10** (2026-11-28) GPU malzeme eşitliği: GLSL Disney/OpenPBR BSDF, CPU `DisneyMaterial`'ın karşılığı (EON, F82, Turquin çoklu saçılma, Kulla–Conty katmanları, Charlie sheen, specular ağırlığı, difüz/speküler geçirgenlik, VNDF). Enerji tabloları `microfacetEnergyTables()` ile binding 20'ye. Kanıt: `VulkanV2.DisneyLobesMatchCpu`, 15 malzeme; eski modelde fark %27'ye (pürüzlü metal), %18'e (EON) ve %14'e (vernik) çıkıyordu, şimdi 1024 örnekte %0,5'in altında.
 - [x] **F9.11** (2026-12-14: GLSL anizotropi, normal haritası, ince film, Voronoi pullar ve rastgele yürüyüş SSS eklendi, SPIR-V yeniden derlendi, Mesa `llvmpipe` üzerinde doğrulandı; `b6a65ae`) GPU'da kalan malzeme özellikleri: anizotropi (GpuPrim'e teğet), normal haritası, ince film, metalik pullar, yüzey altı saçılma (rastgele yürüyüş).
-- [ ] **F9.9** RTX gelince OptiX 9.x ve OIDN CUDA cihazı. (2026-11-27: kullanıcı donanımı yükseltecek; yol haritası Adım 3'te Vulkan RT ana yol, OptiX isteğe bağlı arka uç.)
+- [~] **F9.9** (2026-12-16: OIDN CUDA tamam, 4K'da 2.5 sn → 0.18 sn. Kalan: OptiX, isteğe bağlı) RTX gelince OptiX 9.x ve OIDN CUDA cihazı. (2026-11-27: kullanıcı donanımı yükseltecek; yol haritası Adım 3'te Vulkan RT ana yol, OptiX isteğe bağlı arka uç.)
+- [ ] **F9.12** GPU'da cam içi ortam (soğurma, saçılma) ve dispersiyon. Bugün `Scene::cpuOnlyFeature` bu sahneleri CPU'ya yönlendirir; kütüphanedeki renkli cam, sıvı ve mücevherler bunu kullanır. Kanıt: `materials_volume` CPU–GPU ortalaması %0.5 içinde.
+- [ ] **F9.13** GPU'da gölge yakalayıcı (bayrak yükleniyor, shader okumuyor). Kanıt: `sky_shadow_catcher`.
+- [ ] **F9.14** GPU'da IES ışık profili. Kanıt: `spot_ies`.
+- [ ] **F9.15** GPU'da uyarlamalı örnekleme.
 - **Öğrenme:** CUDA Programming Guide; "Accelerated Ray Tracing in One Weekend in CUDA"; Laine 2013; Ylitie 2017.
 
 ## Faz 10 — İleri konular (seçmeli)

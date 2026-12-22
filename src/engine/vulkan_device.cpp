@@ -33,11 +33,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <mutex>
 #include <numeric>
 #include <sstream>
+#include <thread>
 #include <unordered_set>
 
 #if defined(_WIN32)
@@ -162,6 +165,7 @@ bool loadVulkanDevice(VkDevice device, VulkanApi& api, bool loadRayQuery) {
     VK_DEV_FN(cmdBindDescriptorSets, vkCmdBindDescriptorSets);
     VK_DEV_FN(cmdPushConstants, vkCmdPushConstants);
     VK_DEV_FN(cmdDispatch, vkCmdDispatch);
+    VK_DEV_FN(cmdDispatchBase, vkCmdDispatchBase);
     VK_DEV_FN(cmdCopyBuffer, vkCmdCopyBuffer);
     VK_DEV_FN(cmdFillBuffer, vkCmdFillBuffer);
     VK_DEV_FN(cmdPipelineBarrier, vkCmdPipelineBarrier);
@@ -176,7 +180,7 @@ bool loadVulkanDevice(VkDevice device, VulkanApi& api, bool loadRayQuery) {
               api.bindBufferMemory && api.mapMemory && api.createShaderModule && api.createComputePipelines &&
               api.createDescriptorSetLayout && api.createDescriptorPool && api.allocateDescriptorSets &&
               api.updateDescriptorSets && api.createCommandPool && api.allocateCommandBuffers &&
-              api.cmdBindPipeline && api.cmdDispatch && api.cmdFillBuffer && api.cmdPipelineBarrier &&
+              api.cmdBindPipeline && api.cmdDispatch && api.cmdDispatchBase && api.cmdCopyBuffer && api.cmdFillBuffer && api.cmdPipelineBarrier &&
               api.queueSubmit && api.createFence && api.waitForFences;
     if (!ok) return false;
 
@@ -503,6 +507,8 @@ VulkanDevice::~VulkanDevice() {
     freeBuf(m_volBuf);
     freeBuf(m_volDataBuf);
     freeBuf(m_labelBuf);
+    freeBuf(m_lightSampBuf);
+    freeBuf(m_lightNodeBuf);
     freeBuf(m_outBeautyBuf);
     freeBuf(m_outAovBuf);
     freeBuf(m_outPassBuf);
@@ -512,6 +518,8 @@ VulkanDevice::~VulkanDevice() {
     freeBuf(m_wfHitBuf);
     freeBuf(m_wfShadowBuf);
     freeBuf(m_wfCntBuf);
+    freeBuf(m_stagingBuf);
+    freeBuf(m_readbackBuf);
     if (m_fence && m_vk.destroyFence) m_vk.destroyFence(m_device, m_fence, nullptr);
     if (m_cmdPool && m_vk.destroyCommandPool) m_vk.destroyCommandPool(m_device, m_cmdPool, nullptr);
     if (m_device && m_vk.destroyDevice) m_vk.destroyDevice(m_device, nullptr);
@@ -551,6 +559,11 @@ bool VulkanDevice::init(std::string* error) {
     vk::VkPhysicalDeviceProperties props{};
     m_vk.getPhysicalDeviceProperties(m_phys, &props);
     m_vk.getPhysicalDeviceMemoryProperties(m_phys, &m_memProps);
+    m_discrete = props.deviceType == vk::VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    m_hardware = m_discrete || props.deviceType == vk::VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    for (uint32_t i = 0; i < m_memProps.memoryHeapCount; ++i)
+        if ((m_memProps.memoryHeaps[i].flags & vk::VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
+            m_vramBytes = std::max(m_vramBytes, m_memProps.memoryHeaps[i].size);
     m_queueFamily = selectComputeQueueFamily(m_vk, m_phys);
     m_hasRayQuery = queryRayQuerySupport(m_vk, m_phys, props);
 
@@ -642,7 +655,8 @@ bool VulkanDevice::init(std::string* error) {
     if (!createPipelines(error)) return false;
 
     // UBO ve başlangıç boş tamponları
-    if (!createBuffer(sizeof(gpu::GpuUniforms), vk::VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, m_uboBuf)) {
+    if (!createBuffer(sizeof(gpu::GpuUniforms), vk::VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, m_uboBuf, false,
+                      BufferHome::Upload)) {
         if (error) *error = "UBO tamponu oluşturulamadı";
         return false;
     }
@@ -660,30 +674,30 @@ bool VulkanDevice::init(std::string* error) {
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_volBuf);
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_volDataBuf);
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_labelBuf);
+    uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightSampBuf);
+    uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightNodeBuf);
     // Disney/OpenPBR katman enerjisi, çoklu saçılma ve sheen tabloları: CPU ile birebir aynı sayılar.
     const std::vector<float> lut = microfacetEnergyTables();
     uploadBuffer(lut.data(), lut.size() * sizeof(float), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_bsdfLutBuf);
     return true;
 }
 
-uint32_t VulkanDevice::findMemoryType(uint32_t typeBits, vk::VkFlags props) const {
+int VulkanDevice::findMemoryType(uint32_t typeBits, vk::VkFlags required, vk::VkFlags avoid) const {
     for (uint32_t i = 0; i < m_memProps.memoryTypeCount; ++i) {
-        if ((typeBits & (1u << i)) != 0u && (m_memProps.memoryTypes[i].propertyFlags & props) == props) return i;
+        const vk::VkFlags f = m_memProps.memoryTypes[i].propertyFlags;
+        if ((typeBits & (1u << i)) != 0u && (f & required) == required && (f & avoid) == 0u) return static_cast<int>(i);
     }
-    for (uint32_t i = 0; i < m_memProps.memoryTypeCount; ++i) {
-        if ((typeBits & (1u << i)) != 0u &&
-            (m_memProps.memoryTypes[i].propertyFlags & vk::VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0u)
-            return i;
-    }
-    return 0u;
+    return -1;
 }
 
-bool VulkanDevice::createBuffer(vk::VkDeviceSize size, vk::VkFlags usage, GpuBuffer& out, bool deviceAddress) {
+bool VulkanDevice::createBuffer(vk::VkDeviceSize size, vk::VkFlags usage, GpuBuffer& out, bool deviceAddress,
+                                BufferHome home) {
     destroyBuffer(out);
     const vk::VkDeviceSize allocSz = std::max<vk::VkDeviceSize>(size, 64ull);
     vk::VkBufferCreateInfo bci{};
     bci.size = allocSz;
-    bci.usage = usage | (deviceAddress ? vk::VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0u);
+    bci.usage = usage | vk::VK_BUFFER_USAGE_TRANSFER_SRC_BIT | vk::VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                (deviceAddress ? vk::VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0u);
     bci.sharingMode = vk::VK_SHARING_MODE_EXCLUSIVE;
     if (m_vk.createBuffer(m_device, &bci, nullptr, &out.buf) != vk::VK_SUCCESS) return false;
 
@@ -694,20 +708,38 @@ bool VulkanDevice::createBuffer(vk::VkDeviceSize size, vk::VkFlags usage, GpuBuf
     afi.flags = vk::VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     vk::VkMemoryAllocateInfo mai{};
     mai.allocationSize = req.size;
-    mai.memoryTypeIndex = findMemoryType(req.memoryTypeBits,
-                                         vk::VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk::VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (deviceAddress) mai.pNext = &afi;
 
-    if (m_vk.allocateMemory(m_device, &mai, nullptr, &out.mem) != vk::VK_SUCCESS) {
+    // Tercih sırası. Son çare her zaman CPU'nun gördüğü bellektir: VRAM dolunca yavaş ama çalışır.
+    constexpr vk::VkFlags kLocal = vk::VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    constexpr vk::VkFlags kVisible = vk::VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    constexpr vk::VkFlags kMapped = kVisible | vk::VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    std::array<int, 3> types = {-1, -1, findMemoryType(req.memoryTypeBits, kMapped)};
+    if (home == BufferHome::Readback) {
+        types[0] = findMemoryType(req.memoryTypeBits, kMapped | vk::VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    } else if (home == BufferHome::Device && m_discrete) {
+        types[0] = findMemoryType(req.memoryTypeBits, kLocal, kVisible);
+        types[1] = findMemoryType(req.memoryTypeBits, kLocal);
+    } else if (home == BufferHome::Device) {
+        types[0] = findMemoryType(req.memoryTypeBits, kLocal | kMapped); // tümleşik / yazılım: kopyasız
+    }
+    for (const int t : types) {
+        if (t < 0) continue;
+        mai.memoryTypeIndex = static_cast<uint32_t>(t);
+        if (m_vk.allocateMemory(m_device, &mai, nullptr, &out.mem) == vk::VK_SUCCESS) break;
+        out.mem = vk::VK_NULL_HANDLE;
+    }
+    if (out.mem == vk::VK_NULL_HANDLE) {
         m_vk.destroyBuffer(m_device, out.buf, nullptr);
         out.buf = vk::VK_NULL_HANDLE;
         return false;
     }
+    const bool mappable = (m_memProps.memoryTypes[mai.memoryTypeIndex].propertyFlags & kMapped) == kMapped;
     if (m_vk.bindBufferMemory(m_device, out.buf, out.mem, 0) != vk::VK_SUCCESS) {
         destroyBuffer(out);
         return false;
     }
-    if (m_vk.mapMemory(m_device, out.mem, 0, allocSz, 0, &out.mapped) != vk::VK_SUCCESS) {
+    if (mappable && m_vk.mapMemory(m_device, out.mem, 0, allocSz, 0, &out.mapped) != vk::VK_SUCCESS) {
         destroyBuffer(out);
         return false;
     }
@@ -746,12 +778,48 @@ bool VulkanDevice::uploadBuffer(const void* data, vk::VkDeviceSize bytes, vk::Vk
         if (!createBuffer(need, usage, out, deviceAddress)) return false;
         m_descriptorsDirty = true;
     }
-    if (data && bytes > 0 && out.mapped) {
-        std::memcpy(out.mapped, data, static_cast<size_t>(bytes));
-    } else if (out.mapped) {
-        std::memset(out.mapped, 0, static_cast<size_t>(std::min<vk::VkDeviceSize>(need, 64ull)));
+    static const uint8_t kZeros[64] = {};
+    const bool empty = !data || bytes == 0;
+    const void* src = empty ? kZeros : data;
+    const vk::VkDeviceSize n = empty ? sizeof(kZeros) : bytes;
+    if (!out.mapped) return stagingUpload(out, src, n);
+    std::memcpy(out.mapped, src, static_cast<size_t>(n));
+    return true;
+}
+
+bool VulkanDevice::stagingUpload(const GpuBuffer& dst, const void* data, vk::VkDeviceSize bytes) {
+    constexpr vk::VkDeviceSize kChunk = 32ull << 20;
+    const vk::VkDeviceSize want = std::clamp<vk::VkDeviceSize>(bytes, 1ull << 20, kChunk);
+    if (m_stagingBuf.size < want && !createBuffer(want, 0, m_stagingBuf, false, BufferHome::Upload)) return false;
+    const auto* src = static_cast<const uint8_t*>(data);
+    for (vk::VkDeviceSize off = 0; off < bytes;) {
+        vk::VkBufferCopy region{};
+        region.dstOffset = off;
+        region.size = std::min(bytes - off, m_stagingBuf.size);
+        std::memcpy(m_stagingBuf.mapped, src + off, static_cast<size_t>(region.size));
+        if (!beginCommands()) return false;
+        m_vk.cmdCopyBuffer(m_cmdBuf, m_stagingBuf.buf, dst.buf, 1, &region);
+        fullBarrier();
+        m_vk.endCommandBuffer(m_cmdBuf);
+        if (!submitAndWait(m_cmdBuf)) return false;
+        off += region.size;
     }
     return true;
+}
+
+bool VulkanDevice::beginCommands() {
+    m_vk.resetCommandBuffer(m_cmdBuf, 0);
+    vk::VkCommandBufferBeginInfo bi{};
+    bi.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    return m_vk.beginCommandBuffer(m_cmdBuf, &bi) == vk::VK_SUCCESS;
+}
+
+void VulkanDevice::fullBarrier() {
+    vk::VkMemoryBarrier mb{};
+    mb.srcAccessMask = vk::VK_ACCESS_MEMORY_WRITE_BIT;
+    mb.dstAccessMask = vk::VK_ACCESS_MEMORY_READ_BIT | vk::VK_ACCESS_MEMORY_WRITE_BIT;
+    m_vk.cmdPipelineBarrier(m_cmdBuf, vk::VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, vk::VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                            1, &mb, 0, nullptr, 0, nullptr);
 }
 
 bool VulkanDevice::submitAndWait(vk::VkCommandBuffer cmd) {
@@ -759,8 +827,11 @@ bool VulkanDevice::submitAndWait(vk::VkCommandBuffer cmd) {
     vk::VkSubmitInfo si{};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    if (m_vk.queueSubmit(m_queue, 1, &si, m_fence) != vk::VK_SUCCESS) return false;
-    return m_vk.waitForFences(m_device, 1, &m_fence, vk::VK_TRUE, ~0ull) == vk::VK_SUCCESS;
+    vk::VkResult r = m_vk.queueSubmit(m_queue, 1, &si, m_fence);
+    if (r == vk::VK_SUCCESS) r = m_vk.waitForFences(m_device, 1, &m_fence, vk::VK_TRUE, ~0ull);
+    if (r != vk::VK_SUCCESS)
+        std::cerr << "Vulkan: GPU gönderimi başarısız (VkResult " << static_cast<int>(r) << ")" << std::endl;
+    return r == vk::VK_SUCCESS;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -789,6 +860,8 @@ bool VulkanDevice::createPipelines(std::string* error) {
         addB(22, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         addB(23, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         addB(24, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        addB(25, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        addB(26, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         vk::VkDescriptorSetLayoutCreateInfo ci{};
         ci.bindingCount = static_cast<uint32_t>(b.size());
         ci.pBindings = b.data();
@@ -828,7 +901,7 @@ bool VulkanDevice::createPipelines(std::string* error) {
 
     std::vector<vk::VkDescriptorPoolSize> poolSizes = {
         {vk::VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-        {vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128},
+        {vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 160},
     };
     if (m_hasRayQuery) poolSizes.push_back({vk::VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4});
 
@@ -870,6 +943,7 @@ bool VulkanDevice::compileComputePipe(const uint32_t* spv, size_t spvBytes,
     vk::VkShaderModule sm = vk::VK_NULL_HANDLE;
     if (m_vk.createShaderModule(m_device, &smci, nullptr, &sm) != vk::VK_SUCCESS) return false;
     vk::VkComputePipelineCreateInfo pci{};
+    pci.flags = vk::VK_PIPELINE_CREATE_DISPATCH_BASE_BIT; // megakernel bant bant gönderilir
     pci.stage.stage = vk::VK_SHADER_STAGE_COMPUTE_BIT;
     pci.stage.module = sm;
     pci.stage.pName = "main";
@@ -896,19 +970,14 @@ bool VulkanDevice::ensureRtPipeline() {
 }
 
 bool VulkanDevice::ensureWfPipelines(bool wantRt) {
-    if (!compileComputePipe(shaders::kWfGenSpv, shaders::kWfGenSpvSize, m_plWf, m_pipeWfGen) ||
-        !compileComputePipe(shaders::kWfIntersectSpv, shaders::kWfIntersectSpvSize, m_plWf, m_pipeWfIntersect) ||
-        !compileComputePipe(shaders::kWfShadeSpv, shaders::kWfShadeSpvSize, m_plWf, m_pipeWfShade) ||
-        !compileComputePipe(shaders::kWfShadowSpv, shaders::kWfShadowSpvSize, m_plWf, m_pipeWfShadow)) {
-        return false;
-    }
-    if (wantRt && m_hasRayQuery) {
-        if (!compileComputePipe(shaders::kWfIntersectRtSpv, shaders::kWfIntersectRtSpvSize,
-                                m_plWfRt, m_pipeWfIntersectRt)) {
-            return false;
-        }
-    }
-    return true;
+    if (!compileComputePipe(shaders::kWfGenSpv, shaders::kWfGenSpvSize, m_plWf, m_pipeWfGen)) return false;
+    if (wantRt && m_hasRayQuery)
+        return compileComputePipe(shaders::kWfIntersectRtSpv, shaders::kWfIntersectRtSpvSize, m_plWfRt, m_pipeWfIntersectRt) &&
+               compileComputePipe(shaders::kWfShadeRtSpv, shaders::kWfShadeRtSpvSize, m_plWfRt, m_pipeWfShadeRt) &&
+               compileComputePipe(shaders::kWfShadowRtSpv, shaders::kWfShadowRtSpvSize, m_plWfRt, m_pipeWfShadowRt);
+    return compileComputePipe(shaders::kWfIntersectSpv, shaders::kWfIntersectSpvSize, m_plWf, m_pipeWfIntersect) &&
+           compileComputePipe(shaders::kWfShadeSpv, shaders::kWfShadeSpvSize, m_plWf, m_pipeWfShade) &&
+           compileComputePipe(shaders::kWfShadowSpv, shaders::kWfShadowSpvSize, m_plWf, m_pipeWfShadow);
 }
 
 void VulkanDevice::destroyPipelines() {
@@ -923,6 +992,8 @@ void VulkanDevice::destroyPipelines() {
     dp(m_pipeWfIntersectRt);
     dp(m_pipeWfShade);
     dp(m_pipeWfShadow);
+    dp(m_pipeWfShadeRt);
+    dp(m_pipeWfShadowRt);
     dpl(m_plCompute);
     dpl(m_plRt);
     dpl(m_plWf);
@@ -1047,11 +1118,9 @@ bool VulkanDevice::buildOrReuseBlasForMesh(const TriangleMesh* mesh, CachedBlas&
     range.primitiveCount = triCount;
     const vk::VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
 
-    m_vk.resetCommandBuffer(m_cmdBuf, 0);
-    vk::VkCommandBufferBeginInfo bi{};
-    bi.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    m_vk.beginCommandBuffer(m_cmdBuf, &bi);
+    beginCommands();
     m_vk.cmdBuildAccelerationStructuresKHR(m_cmdBuf, 1, &bgi, &pRange);
+    fullBarrier();
     m_vk.endCommandBuffer(m_cmdBuf);
     const bool ok = submitAndWait(m_cmdBuf);
     destroyBuffer(scratch);
@@ -1062,6 +1131,8 @@ bool VulkanDevice::buildOrReuseBlasForMesh(const TriangleMesh* mesh, CachedBlas&
         destroyBuffer(blas.idxBuf);
         return false;
     }
+    destroyBuffer(blas.vertBuf);
+    destroyBuffer(blas.idxBuf);
 
     vk::VkAccelerationStructureDeviceAddressInfoKHR dai{};
     dai.accelerationStructure = blas.handle;
@@ -1133,11 +1204,9 @@ bool VulkanDevice::buildBlasForStandalone(const std::vector<float>& verts, Cache
     range.primitiveCount = triCount;
     const vk::VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
 
-    m_vk.resetCommandBuffer(m_cmdBuf, 0);
-    vk::VkCommandBufferBeginInfo bi{};
-    bi.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    m_vk.beginCommandBuffer(m_cmdBuf, &bi);
+    beginCommands();
     m_vk.cmdBuildAccelerationStructuresKHR(m_cmdBuf, 1, &bgi, &pRange);
+    fullBarrier();
     m_vk.endCommandBuffer(m_cmdBuf);
     const bool ok = submitAndWait(m_cmdBuf);
     destroyBuffer(scratch);
@@ -1147,6 +1216,7 @@ bool VulkanDevice::buildBlasForStandalone(const std::vector<float>& verts, Cache
         destroyBuffer(blas.vertBuf);
         return false;
     }
+    destroyBuffer(blas.vertBuf);
 
     vk::VkAccelerationStructureDeviceAddressInfoKHR dai{};
     dai.accelerationStructure = blas.handle;
@@ -1239,11 +1309,9 @@ bool VulkanDevice::rebuildTlas(const std::vector<StaticTlasEntry>& entries) {
     range.primitiveCount = instCount;
     const vk::VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
 
-    m_vk.resetCommandBuffer(m_cmdBuf, 0);
-    vk::VkCommandBufferBeginInfo bi{};
-    bi.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    m_vk.beginCommandBuffer(m_cmdBuf, &bi);
+    beginCommands();
     m_vk.cmdBuildAccelerationStructuresKHR(m_cmdBuf, 1, &bgi, &pRange);
+    fullBarrier();
     m_vk.endCommandBuffer(m_cmdBuf);
     const bool ok = submitAndWait(m_cmdBuf);
     destroyBuffer(scratch);
@@ -1274,6 +1342,7 @@ void VulkanDevice::updateScene(std::shared_ptr<const Scene> scene, SceneUpdateKi
 
     if (!hadScene || kind == SceneUpdateKind::Full) {
         ++m_stats.fullUploads;
+        m_pathsPerSecond = 0.0; // yeni sahnenin hızı bilinmiyor: gönderimler yeniden küçükten başlar
         rebuildGeometryAndBvh(false);
         rebuildMaterialsAndTextures();
         rebuildLightsAndLinks();
@@ -1908,6 +1977,8 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         mats.push_back(gm);
     }
 
+    m_hasSubsurface = std::any_of(mats.begin(), mats.end(),
+                                  [](const gpu::GpuMaterial& m) { return m.thinFilm_emitTex.w > 0.0f; });
     uploadBuffer(mats.data(), mats.size() * sizeof(gpu::GpuMaterial), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_matBuf);
     uploadBuffer(texInfos.data(), texInfos.size() * sizeof(gpu::GpuTexInfo), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texInfoBuf);
     uploadBuffer(texPixels.data(), texPixels.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texPixBuf);
@@ -1933,7 +2004,7 @@ void VulkanDevice::rebuildLightsAndLinks() {
             gl.pos_type = makeV4(al->position(), 0.0f);
             gl.u_area = makeV4(al->u(), al->area());
             gl.v_cosIn = makeV4(al->v(), al->twoSided() ? 0.0f : 1.0f); // w: tek yüzlü
-            gl.rad_cosOut = makeC4(al->radiance(), 0.0f);
+            gl.rad_cosOut = makeC4(al->radiance(), al->isRectangle() ? 1.0f : 0.0f); // w: katı açıda örneklenir
             gl.norm_power = makeV4(al->normal(), al->power().luminance());
         } else if (const auto* dk = dynamic_cast<const DiskLight*>(l)) {
             type = 5u;
@@ -2037,20 +2108,60 @@ void VulkanDevice::rebuildLightsAndLinks() {
     m_hasEnv = (env != nullptr);
     m_envW = 0;
     m_envH = 0;
+    m_envHasDist = false;
     std::vector<gpu::Vec4> envPx;
+    std::vector<float> envPdf;
+    std::vector<uint32_t> lightSamp;
     if (env && env->image() && env->image()->width() > 0 && env->image()->height() > 0) {
         const Image& img = *env->image();
         m_envW = static_cast<uint32_t>(img.width());
         m_envH = static_cast<uint32_t>(img.height());
+        m_envHasDist = env->exportDistribution(envPdf, lightSamp);
         envPx.resize(static_cast<size_t>(m_envW) * m_envH);
         for (uint32_t y = 0; y < m_envH; ++y) {
             for (uint32_t x = 0; x < m_envW; ++x) {
                 const Color3f c = img.getPixel(static_cast<int>(x), static_cast<int>(y));
-                envPx[static_cast<size_t>(y) * m_envW + x] = gpu::Vec4{c.r, c.g, c.b, 1.0f};
+                const size_t i = static_cast<size_t>(y) * m_envW + x;
+                envPx[i] = gpu::Vec4{c.r, c.g, c.b, m_envHasDist ? envPdf[i] : 0.0f};
             }
         }
     }
     uploadBuffer(envPx.data(), envPx.size() * sizeof(gpu::Vec4), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_envPixBuf);
+
+    // Işık seçimi: CPU'nun LightSampler'ıyla aynı adaylar ve aynı ağaç (pt_lights.glsl)
+    const LightSampler& sampler = m_scene->lightSampler();
+    const int candidates = static_cast<int>(gpuLights.size()) + (env ? 1 : 0);
+    std::vector<gpu::GpuLightNode> lightNodes;
+    m_lightSel = {0u, static_cast<uint32_t>(lightSamp.size()), 0u, 0u};
+    if (sampler.candidateCount() == candidates && !sampler.isUniform()) {
+        m_lightSel[0] = 1u;
+        if (sampler.usesBvh()) {
+            m_lightSel[0] = 2u;
+            for (int i = 0; i < candidates; ++i) {
+                const uint64_t trail = sampler.trail(i);
+                lightSamp.push_back(static_cast<uint32_t>(trail));
+                lightSamp.push_back(static_cast<uint32_t>(trail >> 32u));
+                lightSamp.push_back(static_cast<uint32_t>(sampler.trailDepth(i)));
+                lightSamp.push_back(static_cast<uint32_t>(sampler.topSlot(i) + 1));
+            }
+            for (const int i : sampler.infiniteCandidates()) lightSamp.push_back(static_cast<uint32_t>(i));
+            lightNodes.reserve(sampler.nodes().size());
+            for (const LightSampler::Node& n : sampler.nodes()) {
+                gpu::GpuLightNode g{};
+                g.lo_phi = makeV4(n.lb.bounds.pMin, n.lb.phi);
+                g.hi_cosO = makeV4(n.lb.bounds.pMax, n.lb.cosThetaO);
+                g.w_cosE = makeV4(n.lb.w, n.lb.cosThetaE);
+                g.link[0] = n.child1;
+                g.link[1] = n.light;
+                g.link[2] = n.lb.twoSided ? 1 : 0;
+                lightNodes.push_back(g);
+            }
+            m_lightSel[2] = static_cast<uint32_t>(sampler.infiniteCandidates().size());
+            m_lightSel[3] = static_cast<uint32_t>(lightNodes.size());
+        }
+    }
+    uploadBuffer(lightSamp.data(), lightSamp.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightSampBuf);
+    uploadBuffer(lightNodes.data(), lightNodes.size() * sizeof(gpu::GpuLightNode), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightNodeBuf);
     m_descriptorsDirty = true;
 }
 
@@ -2113,55 +2224,43 @@ void VulkanDevice::rebuildVolumes() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, bool wantPasses, bool wantWavefront) {
-    const size_t pix = static_cast<size_t>(w) * static_cast<size_t>(h);
-    const bool sizeChanged = (w != m_outW || h != m_outH);
-    const bool needAovAlloc = wantAovs && (!m_outHasAovs || sizeChanged);
-    const bool needPassAlloc = wantPasses && (!m_outHasPasses || sizeChanged);
-    const bool needWfAlloc = wantWavefront && (!m_outHasWf || sizeChanged);
-
-    if (sizeChanged || m_outBeautyBuf.buf == vk::VK_NULL_HANDLE) {
-        if (!createBuffer(pix * sizeof(gpu::Vec4), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_outBeautyBuf)) return false;
+    const vk::VkDeviceSize pix = static_cast<vk::VkDeviceSize>(w) * static_cast<vk::VkDeviceSize>(h);
+    // Her tampon kendi boyutuna bakar: çözünürlük başka bir kipte (AOV'siz, kuyruksuz) değişmiş olabilir.
+    // Biraz büyük tampon saklanır (etkileşimde çözünürlük merdiveni), çok büyüğü VRAM'i geri vermek için
+    // yenilenir.
+    auto fit = [&](GpuBuffer& b, vk::VkDeviceSize bytes, vk::VkFlags usage, BufferHome home = BufferHome::Device) {
+        const vk::VkDeviceSize need = std::max<vk::VkDeviceSize>(bytes, 64u);
+        if (b.buf != vk::VK_NULL_HANDLE && b.size >= need && b.size <= std::max<vk::VkDeviceSize>(need * 4u, 1u << 20)) return true;
         m_descriptorsDirty = true;
+        return createBuffer(need, usage, b, false, home);
+    };
+    constexpr vk::VkFlags kStorage = vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (!fit(m_outBeautyBuf, pix * sizeof(gpu::Vec4), kStorage) ||
+        !fit(m_outAovBuf, wantAovs ? pix * 3 * sizeof(gpu::Vec4) : 0, kStorage) ||
+        !fit(m_outPassBuf, wantPasses ? pix * gpu::kGpuPassVec4Stride * sizeof(gpu::Vec4) : 0, kStorage)) {
+        return false;
     }
-    if (needAovAlloc || m_outAovBuf.buf == vk::VK_NULL_HANDLE) {
-        const size_t sz = wantAovs ? (pix * 3 * sizeof(gpu::Vec4)) : 64;
-        if (!createBuffer(sz, vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_outAovBuf)) return false;
-        m_outHasAovs = wantAovs;
-        m_descriptorsDirty = true;
+    // SSS'li sahnede gölge kuyruğunun ikinci yarısı çıkış köşelerinindir (wf_pathtracer.comp).
+    if (wantWavefront &&
+        (!fit(m_wfPathBuf, pix * sizeof(gpu::GpuPathState), kStorage) ||
+         !fit(m_wfRayABuf, pix * sizeof(gpu::GpuRayWork), kStorage) ||
+         !fit(m_wfRayBBuf, pix * sizeof(gpu::GpuRayWork), kStorage) ||
+         !fit(m_wfHitBuf, pix * sizeof(gpu::GpuHitWork), kStorage) ||
+         !fit(m_wfShadowBuf, pix * sizeof(gpu::GpuShadowWork) * (m_hasSubsurface ? 2u : 1u), kStorage) ||
+         !fit(m_wfCntBuf, 64, kStorage))) {
+        return false;
     }
-    if (needPassAlloc || m_outPassBuf.buf == vk::VK_NULL_HANDLE) {
-        const size_t sz = wantPasses ? (pix * gpu::kGpuPassVec4Stride * sizeof(gpu::Vec4)) : 64;
-        if (!createBuffer(sz, vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_outPassBuf)) return false;
-        m_outHasPasses = wantPasses;
-        m_descriptorsDirty = true;
-    }
-    if (needWfAlloc || (wantWavefront && m_wfPathBuf.buf == vk::VK_NULL_HANDLE)) {
-        const vk::VkFlags wfUsage = vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | vk::VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        if (!createBuffer(pix * sizeof(gpu::GpuPathState), wfUsage, m_wfPathBuf) ||
-            !createBuffer(pix * sizeof(gpu::GpuRayWork), wfUsage, m_wfRayABuf) ||
-            !createBuffer(pix * sizeof(gpu::GpuRayWork), wfUsage, m_wfRayBBuf) ||
-            !createBuffer(pix * sizeof(gpu::GpuHitWork), wfUsage, m_wfHitBuf) ||
-            !createBuffer(pix * sizeof(gpu::GpuShadowWork), wfUsage, m_wfShadowBuf) ||
-            !createBuffer(64, wfUsage, m_wfCntBuf)) {
-            return false;
-        }
-        m_outHasWf = true;
-        m_descriptorsDirty = true;
-    } else if (m_wfPathBuf.buf == vk::VK_NULL_HANDLE) {
-        // Wavefront tamponları henüz ayrılmadıysa en azından küçük yer tutucu oluşturma gerekmez;
-        // m_dsWf yalnız wantWavefront iken güncellenir.
-    }
-    m_outW = w;
-    m_outH = h;
-    return true;
+    // Geri okuma: beauty | AOV | geçişler
+    return fit(m_readbackBuf, pix * sizeof(gpu::Vec4) * (1u + (wantAovs ? 3u : 0u) + (wantPasses ? gpu::kGpuPassVec4Stride : 0u)),
+               0, BufferHome::Readback);
 }
 
 void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
     auto writeSet = [&](vk::VkDescriptorSet ds, bool withAs, bool withWf) {
         if (!ds) return;
-        std::array<vk::VkDescriptorBufferInfo, 25> bi{};
+        std::array<vk::VkDescriptorBufferInfo, 27> bi{};
         std::vector<vk::VkWriteDescriptorSet> writes;
-        writes.reserve(25);
+        writes.reserve(27);
         auto addBuf = [&](uint32_t b, vk::VkDescriptorType t, const GpuBuffer& gb) {
             bi[b] = vk::VkDescriptorBufferInfo{gb.buf, 0, vk::VK_WHOLE_SIZE};
             vk::VkWriteDescriptorSet w{};
@@ -2190,6 +2289,8 @@ void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
         addBuf(22, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_volBuf);
         addBuf(23, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_volDataBuf);
         addBuf(24, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_labelBuf);
+        addBuf(25, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_lightSampBuf);
+        addBuf(26, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_lightNodeBuf);
 
         vk::VkWriteDescriptorSetAccelerationStructureKHR asWrite{};
         if (withAs && m_tlas != vk::VK_NULL_HANDLE) {
@@ -2282,9 +2383,16 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
         }
     }
 
-    const bool useWavefront = (settings.gpuMode == GpuMode::Wavefront);
-    bool useRt = m_hasRayQuery && (m_tlas != vk::VK_NULL_HANDLE) &&
-                 (settings.gpuMode == GpuMode::Auto || settings.gpuMode == GpuMode::RayQuery);
+    // Auto: ekran kartında wavefront. Kuyruklar piksel başına ~320 bayt tutar (4K'da ~2.7 GB); VRAM'in
+    // %40'ını aşacak karede aynı fiziği kuyruksuz megakernel işler.
+    const uint64_t wfBytes = static_cast<uint64_t>(w) * static_cast<uint64_t>(h) *
+                             (sizeof(gpu::GpuPathState) + 2 * sizeof(gpu::GpuRayWork) + sizeof(gpu::GpuHitWork) +
+                              (m_hasSubsurface ? 2 : 1) * sizeof(gpu::GpuShadowWork));
+    const bool wfFits = !m_discrete || wfBytes * 5 <= m_vramBytes * 2;
+    const bool useWavefront =
+        wfFits && (settings.gpuMode == GpuMode::Wavefront || (settings.gpuMode == GpuMode::Auto && m_hardware));
+    bool useRt = m_hasRayQuery && (m_tlas != vk::VK_NULL_HANDLE) && !useWavefront &&
+                 settings.gpuMode != GpuMode::Megakernel;
     if (useWavefront) {
         const bool wfWantRt = m_hasRayQuery && (m_tlas != vk::VK_NULL_HANDLE);
         if (!ensureWfPipelines(wfWantRt)) return SampleBatchResult{false, 0};
@@ -2298,6 +2406,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     }
     if (!ensureOutputBuffers(w, h, wantAovs, wantPasses, useWavefront)) return SampleBatchResult{false, 0};
     if (m_descriptorsDirty || useWavefront) updateDescriptorSets(useWavefront);
+    if (!m_uboBuf.mapped || !m_readbackBuf.mapped) return SampleBatchResult{false, 0};
 
     // UBO doldur
     const CameraGpuDesc cam0 = camera.describeGpu();
@@ -2348,13 +2457,25 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     ubo.camEndHoriz_p = makeV4(cam1.horizontal, u32ToF32(settings.gpuSeed()));
     ubo.camEndVert_p = makeV4(cam1.vertical, u32ToF32(m_volumeCount));
     ubo.camEndFwd_p = makeV4(cam1.forward, u32ToF32(bnLog2));
+    ubo.lightSel = gpu::UVec4{m_lightSel[0], m_lightSel[1], m_lightSel[2], m_lightSel[3]};
+    if (env) ubo.envSamp = gpu::Vec4{env->sunPdfWeight(), env->meanLuminance(), m_envHasDist ? 1.0f : 0.0f, 0.0f};
     std::memcpy(m_uboBuf.mapped, &ubo, sizeof(ubo));
 
-    // Komut tamponu kaydı
-    m_vk.resetCommandBuffer(m_cmdBuf, 0);
-    vk::VkCommandBufferBeginInfo bi{};
-    bi.flags = vk::VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    m_vk.beginCommandBuffer(m_cmdBuf, &bi);
+    // Gönderim boyu: hedef ~0.1 sn. Tahmin yavaş parçada hemen düşer, hızlıda en çok 1.5 kat artar (boş
+    // gökyüzünden cama geçen bant gibi ani yavaşlamalar için); üst sınır da yavaş sahnede TDR'den uzak tutar.
+    constexpr double kTargetSeconds = 0.1;
+    constexpr double kMaxPathsPerSubmit = 8.0e6;
+    if (m_pathsPerSecond <= 0.0) m_pathsPerSecond = 2.0e6;
+    auto pathBudget = [&] { return std::clamp(m_pathsPerSecond * kTargetSeconds, 64.0, kMaxPathsPerSubmit); };
+    auto submitPaths = [&](double paths) {
+        m_vk.endCommandBuffer(m_cmdBuf);
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!submitAndWait(m_cmdBuf)) return false;
+        const double sec = std::max(1e-5, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        m_pathsPerSecond = std::min(paths / sec, m_pathsPerSecond * 1.5);
+        return true;
+    };
+    auto cancelled = [&] { return cancel && cancel->load(std::memory_order_relaxed); };
 
     auto memBarrier = [&](vk::VkFlags srcStage, vk::VkFlags srcAccess, vk::VkFlags dstStage, vk::VkFlags dstAccess) {
         vk::VkMemoryBarrier mb{};
@@ -2365,10 +2486,26 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
 
     if (useWavefront) {
         const uint32_t totalPix = static_cast<uint32_t>(w) * static_cast<uint32_t>(h);
+        // Vulkan bir boyutta yalnız 65535 grubu güvence eder: kuyruk satırlara katlanır (queueIndex()).
         const uint32_t groups = (totalPix + 63u) / 64u;
+        const uint32_t dx = std::min(groups, 65535u);
+        const uint32_t dy = (groups + dx - 1u) / dx;
         const bool wfUseRt = m_hasRayQuery && (m_tlas != vk::VK_NULL_HANDLE);
         const uint32_t maxB = static_cast<uint32_t>(std::max(1, settings.maxBounces));
+        // Işın izleyen aşamalar RT varsa onun boru hattını ve tanımlayıcı kümesini kullanır.
+        const vk::VkPipelineLayout traceLayout = wfUseRt ? m_plWfRt : m_plWf;
+        const vk::VkDescriptorSet traceSet = wfUseRt ? m_dsWfRt : m_dsWf;
+        auto bindTrace = [&](vk::VkPipeline pipe, const uint32_t* push) {
+            m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+            m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, traceLayout, 0, 1, &traceSet, 0, nullptr);
+            m_vk.cmdPushConstants(m_cmdBuf, traceLayout, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push);
+        };
+        int pending = 0; // kayıttaki örnek sayısı
         for (int s = 0; s < count; ++s) {
+            if (pending == 0) {
+                if (cancelled()) return SampleBatchResult{false, 0};
+                beginCommands();
+            }
             m_vk.cmdFillBuffer(m_cmdBuf, m_wfCntBuf.buf, 0, 16, 0);
             memBarrier(vk::VK_PIPELINE_STAGE_TRANSFER_BIT, vk::VK_ACCESS_TRANSFER_WRITE_BIT,
                        vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -2378,7 +2515,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
             m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeWfGen);
             m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plWf, 0, 1, &m_dsWf, 0, nullptr);
             m_vk.cmdPushConstants(m_cmdBuf, m_plWf, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
-            m_vk.cmdDispatch(m_cmdBuf, groups, 1, 1);
+            m_vk.cmdDispatch(m_cmdBuf, dx, dy, 1);
             memBarrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT,
                        vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
@@ -2391,121 +2528,158 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
 
                 // Sonraki kuyruk ve gölge sayacını sıfırla (yarışmasız)
                 m_vk.cmdFillBuffer(m_cmdBuf, m_wfCntBuf.buf, static_cast<vk::VkDeviceSize>((1u - ping) * 4u), 4, 0);
-                m_vk.cmdFillBuffer(m_cmdBuf, m_wfCntBuf.buf, 8, 4, 0);
+                m_vk.cmdFillBuffer(m_cmdBuf, m_wfCntBuf.buf, 8, 8, 0);
                 memBarrier(vk::VK_PIPELINE_STAGE_TRANSFER_BIT, vk::VK_ACCESS_TRANSFER_WRITE_BIT,
                            vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
 
                 // Stage 1: Intersect (RT veya Compute BVH2)
-                if (wfUseRt) {
-                    m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeWfIntersectRt);
-                    m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plWfRt, 0, 1, &m_dsWfRt, 0, nullptr);
-                    m_vk.cmdPushConstants(m_cmdBuf, m_plWfRt, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
-                } else {
-                    m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeWfIntersect);
-                    m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plWf, 0, 1, &m_dsWf, 0, nullptr);
-                    m_vk.cmdPushConstants(m_cmdBuf, m_plWf, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
-                }
-                m_vk.cmdDispatch(m_cmdBuf, groups, 1, 1);
+                bindTrace(wfUseRt ? m_pipeWfIntersectRt : m_pipeWfIntersect, pc);
+                m_vk.cmdDispatch(m_cmdBuf, dx, dy, 1);
                 memBarrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT,
                            vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
 
                 // Stage 2: Shade
-                m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeWfShade);
-                m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plWf, 0, 1, &m_dsWf, 0, nullptr);
-                m_vk.cmdPushConstants(m_cmdBuf, m_plWf, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
-                m_vk.cmdDispatch(m_cmdBuf, groups, 1, 1);
+                bindTrace(wfUseRt ? m_pipeWfShadeRt : m_pipeWfShade, pc);
+                m_vk.cmdDispatch(m_cmdBuf, dx, dy, 1);
                 memBarrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT,
                            vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
 
-                // Stage 3: Shadow
-                m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeWfShadow);
-                m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plWf, 0, 1, &m_dsWf, 0, nullptr);
-                m_vk.cmdPushConstants(m_cmdBuf, m_plWf, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
-                m_vk.cmdDispatch(m_cmdBuf, groups, 1, 1);
-                memBarrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT,
-                           vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                           vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
+                // Stage 3: Shadow (SSS çıkış kuyruğu ayrı dağıtım: aynı piksele iki eşzamanlı yazma olmaz)
+                for (uint32_t queue = 0; queue < (m_hasSubsurface ? 2u : 1u); ++queue) {
+                    pc[3] = queue;
+                    bindTrace(wfUseRt ? m_pipeWfShadowRt : m_pipeWfShadow, pc);
+                    m_vk.cmdDispatch(m_cmdBuf, dx, dy, 1);
+                    memBarrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT,
+                               vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                               vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
+                }
+            }
+            ++pending;
+            if (s + 1 == count || static_cast<double>(totalPix) * (pending + 1) > pathBudget()) {
+                fullBarrier();
+                if (!submitPaths(static_cast<double>(totalPix) * pending)) return SampleBatchResult{false, 0};
+                pending = 0;
             }
         }
     } else {
         const uint32_t gx = (static_cast<uint32_t>(w) + 7u) / 8u;
         const uint32_t gy = (static_cast<uint32_t>(h) + 7u) / 8u;
-        if (useRt) {
-            m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeRt);
-            m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plRt, 0, 1, &m_dsRt, 0, nullptr);
-        } else {
-            m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeCompute);
-            m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plCompute, 0, 1, &m_dsCompute, 0, nullptr);
+        // Her bant bütün örneklerini tek seferde izler ve yalnız kendi piksellerini yazar: bantlar arasında
+        // geri okuma gerekmez. Bütçe bir satır grubuna yetmiyorsa satır da bölünür.
+        const double pathsPerGroup = 64.0 * count;
+        for (uint32_t y = 0, x = 0; y < gy;) {
+            if (cancelled()) return SampleBatchResult{false, 0};
+            const uint64_t budget = static_cast<uint64_t>(std::max(1.0, pathBudget() / pathsPerGroup));
+            uint32_t nx = gx, ny = 1;
+            if (x == 0 && budget >= gx) ny = static_cast<uint32_t>(std::min<uint64_t>(budget / gx, gy - y));
+            else nx = static_cast<uint32_t>(std::min<uint64_t>(budget, gx - x));
+            beginCommands();
+            m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, useRt ? m_pipeRt : m_pipeCompute);
+            m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, useRt ? m_plRt : m_plCompute, 0, 1,
+                                       useRt ? &m_dsRt : &m_dsCompute, 0, nullptr);
+            m_vk.cmdDispatchBase(m_cmdBuf, x, y, 0, nx, ny, 1);
+            fullBarrier();
+            if (!submitPaths(pathsPerGroup * nx * ny)) return SampleBatchResult{false, 0};
+            x += nx;
+            if (x >= gx) {
+                x = 0;
+                y += ny;
+            }
         }
-        m_vk.cmdDispatch(m_cmdBuf, gx, gy, 1);
     }
 
-    memBarrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT,
+    // VRAM → CPU önbellekli tampon
+    const vk::VkDeviceSize pixBytes = static_cast<vk::VkDeviceSize>(w) * static_cast<vk::VkDeviceSize>(h) * sizeof(gpu::Vec4);
+    const vk::VkDeviceSize aovOff = pixBytes;
+    const vk::VkDeviceSize passOff = aovOff + (wantAovs ? pixBytes * 3 : 0);
+    beginCommands();
+    auto copyOut = [&](const GpuBuffer& src, vk::VkDeviceSize dstOff, vk::VkDeviceSize bytes) {
+        vk::VkBufferCopy region{};
+        region.dstOffset = dstOff;
+        region.size = bytes;
+        m_vk.cmdCopyBuffer(m_cmdBuf, src.buf, m_readbackBuf.buf, 1, &region);
+    };
+    copyOut(m_outBeautyBuf, 0, pixBytes);
+    if (wantAovs) copyOut(m_outAovBuf, aovOff, pixBytes * 3);
+    if (wantPasses) copyOut(m_outPassBuf, passOff, pixBytes * gpu::kGpuPassVec4Stride);
+    memBarrier(vk::VK_PIPELINE_STAGE_TRANSFER_BIT, vk::VK_ACCESS_TRANSFER_WRITE_BIT,
                vk::VK_PIPELINE_STAGE_HOST_BIT, vk::VK_ACCESS_HOST_READ_BIT);
     m_vk.endCommandBuffer(m_cmdBuf);
-
     if (!submitAndWait(m_cmdBuf)) return SampleBatchResult{false, 0};
 
     // Geri okuma: Beauty + AOV + LightPass + LightGroups + Cryptomatte
-    const auto* beautyPtr = static_cast<const gpu::Vec4*>(m_outBeautyBuf.mapped);
-    const auto* aovPtr = wantAovs ? static_cast<const gpu::Vec4*>(m_outAovBuf.mapped) : nullptr;
-    const auto* passPtr = wantPasses ? static_cast<const gpu::Vec4*>(m_outPassBuf.mapped) : nullptr;
+    const auto* readPtr = static_cast<const uint8_t*>(m_readbackBuf.mapped);
+    const auto* beautyPtr = reinterpret_cast<const gpu::Vec4*>(readPtr);
+    const auto* aovPtr = wantAovs ? reinterpret_cast<const gpu::Vec4*>(readPtr + aovOff) : nullptr;
+    const auto* passPtr = wantPasses ? reinterpret_cast<const gpu::Vec4*>(readPtr + passOff) : nullptr;
     const uint32_t cnt = static_cast<uint32_t>(count);
 
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
-            const gpu::Vec4& b = beautyPtr[idx];
-            targets.beauty->addBatch(x, y, Color3f(b.x, b.y, b.z), cnt, false);
+    auto accumulateRows = [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+                const gpu::Vec4& b = beautyPtr[idx];
+                targets.beauty->addBatch(x, y, Color3f(b.x, b.y, b.z), cnt, false);
 
-            if (wantAovs) {
-                const gpu::Vec4& a0 = aovPtr[idx * 3 + 0];
-                const gpu::Vec4& a1 = aovPtr[idx * 3 + 1];
-                targets.aovs->albedo.addBatch(x, y, Color3f(a0.x, a0.y, a0.z), cnt, false);
-                targets.aovs->alpha.addBatch(x, y, Color3f(a0.w), cnt, false);
-                targets.aovs->normal.addBatch(x, y, Color3f(a1.x, a1.y, a1.z), cnt, true);
-            }
-            if (wantPasses) {
-                const size_t base = idx * gpu::kGpuPassVec4Stride;
-                for (int k = 0; k < static_cast<int>(LightPass::Count); ++k) {
-                    const gpu::Vec4& lp = passPtr[base + static_cast<size_t>(k)];
-                    targets.passes->light[k].addBatch(x, y, Color3f(lp.x, lp.y, lp.z), cnt, false);
-                }
-                const size_t nGroups = std::min<size_t>(targets.passes->lightGroups.size(), 16u);
-                for (size_t g = 0; g < nGroups; ++g) {
-                    const gpu::Vec4& lg = passPtr[base + 8u + g];
-                    targets.passes->lightGroups[g].second.addBatch(x, y, Color3f(lg.x, lg.y, lg.z), cnt, false);
-                }
                 if (wantAovs) {
+                    const gpu::Vec4& a0 = aovPtr[idx * 3 + 0];
                     const gpu::Vec4& a1 = aovPtr[idx * 3 + 1];
-                    const gpu::Vec4& a2 = aovPtr[idx * 3 + 2];
-                    targets.passes->depth.addBatch(x, y, Color3f(a1.w), cnt, false);
-                    targets.passes->position.addBatch(x, y, Color3f(a2.x, a2.y, a2.z), cnt, true);
+                    targets.aovs->albedo.addBatch(x, y, Color3f(a0.x, a0.y, a0.z), cnt, false);
+                    targets.aovs->alpha.addBatch(x, y, Color3f(a0.w), cnt, false);
+                    targets.aovs->normal.addBatch(x, y, Color3f(a1.x, a1.y, a1.z), cnt, true);
                 }
-                const gpu::Vec4& oid = passPtr[base + 24u];
-                targets.passes->objectId.addBatch(x, y, Color3f(oid.x, oid.y, oid.z), cnt, false);
-                targets.passes->materialId.addBatch(x, y, idColor(f32ToU32(oid.w)) * static_cast<float>(cnt), cnt, false);
-
-                // Cryptomatte 4-girişli anti-aliased kapsama geri okuma
-                targets.passes->cryptoObject.addTotalSamples(x, y, cnt);
-                targets.passes->cryptoMaterial.addTotalSamples(x, y, cnt);
-                auto readCrypto = [&](size_t slot, CryptoFilm& cf) {
-                    const gpu::Vec4& v0 = passPtr[slot];
-                    const gpu::Vec4& v1 = passPtr[slot + 1u];
-                    const float pairs[4][2] = {{v0.x, v0.y}, {v0.z, v0.w}, {v1.x, v1.y}, {v1.z, v1.w}};
-                    for (int k = 0; k < 4; ++k) {
-                        const uint32_t c = static_cast<uint32_t>(std::lround(std::max(0.0f, pairs[k][1])));
-                        if (c > 0 && pairs[k][0] != 0.0f) cf.addSamples(x, y, pairs[k][0], c);
+                if (wantPasses) {
+                    const size_t base = idx * gpu::kGpuPassVec4Stride;
+                    for (int k = 0; k < static_cast<int>(LightPass::Count); ++k) {
+                        const gpu::Vec4& lp = passPtr[base + static_cast<size_t>(k)];
+                        targets.passes->light[k].addBatch(x, y, Color3f(lp.x, lp.y, lp.z), cnt, false);
                     }
-                };
-                readCrypto(base + 25u, targets.passes->cryptoObject);
-                readCrypto(base + 27u, targets.passes->cryptoMaterial);
+                    const size_t nGroups = std::min<size_t>(targets.passes->lightGroups.size(), 16u);
+                    for (size_t g = 0; g < nGroups; ++g) {
+                        const gpu::Vec4& lg = passPtr[base + 8u + g];
+                        targets.passes->lightGroups[g].second.addBatch(x, y, Color3f(lg.x, lg.y, lg.z), cnt, false);
+                    }
+                    if (wantAovs) {
+                        const gpu::Vec4& a1 = aovPtr[idx * 3 + 1];
+                        const gpu::Vec4& a2 = aovPtr[idx * 3 + 2];
+                        targets.passes->depth.addBatch(x, y, Color3f(a1.w), cnt, false);
+                        targets.passes->position.addBatch(x, y, Color3f(a2.x, a2.y, a2.z), cnt, true);
+                    }
+                    const gpu::Vec4& oid = passPtr[base + 24u];
+                    targets.passes->objectId.addBatch(x, y, Color3f(oid.x, oid.y, oid.z), cnt, false);
+                    targets.passes->materialId.addBatch(x, y, idColor(f32ToU32(oid.w)) * static_cast<float>(cnt), cnt, false);
+
+                    // Cryptomatte 4-girişli anti-aliased kapsama geri okuma
+                    targets.passes->cryptoObject.addTotalSamples(x, y, cnt);
+                    targets.passes->cryptoMaterial.addTotalSamples(x, y, cnt);
+                    auto readCrypto = [&](size_t slot, CryptoFilm& cf) {
+                        const gpu::Vec4& v0 = passPtr[slot];
+                        const gpu::Vec4& v1 = passPtr[slot + 1u];
+                        const float pairs[4][2] = {{v0.x, v0.y}, {v0.z, v0.w}, {v1.x, v1.y}, {v1.z, v1.w}};
+                        for (int k = 0; k < 4; ++k) {
+                            const uint32_t c = static_cast<uint32_t>(std::lround(std::max(0.0f, pairs[k][1])));
+                            if (c > 0 && pairs[k][0] != 0.0f) cf.addSamples(x, y, pairs[k][0], c);
+                        }
+                    };
+                    readCrypto(base + 25u, targets.passes->cryptoObject);
+                    readCrypto(base + 27u, targets.passes->cryptoMaterial);
+                }
             }
         }
-    }
+    };
+    // Satırlar bağımsızdır. Ortak havuz kullanılmaz: hibritte onu CPU render'ı doldurur ve GPU beklerdi.
+    const int workers = static_cast<size_t>(w) * static_cast<size_t>(h) < 100000u
+                            ? 1
+                            : std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 8);
+    std::vector<std::thread> threads;
+    for (int t = 1; t < workers; ++t)
+        threads.emplace_back(accumulateRows, static_cast<int>(static_cast<int64_t>(h) * t / workers),
+                             static_cast<int>(static_cast<int64_t>(h) * (t + 1) / workers));
+    accumulateRows(0, h / workers);
+    for (std::thread& t : threads) t.join();
 
     res.completed = true;
     res.samplesTraced = static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * static_cast<uint64_t>(count);

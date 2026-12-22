@@ -62,6 +62,8 @@ public:
     void setRadiance(const Color3f& r) { m_radiance = r; }
     /// İki yüzlü mü? Tek yüzlüde ışık yalnız normalin baktığı yarı uzaya ışır.
     bool twoSided() const { return m_twoSided; }
+    /// Kenarlar dik: katı açıda (küresel dikdörtgen) örneklenir.
+    bool isRectangle() const { return m_rectangle; }
 
 private:
     /// Tek yüzlü ışıkta alıcı normalin arkasındaysa ışık onu hiç görmez.

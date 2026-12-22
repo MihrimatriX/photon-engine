@@ -4,15 +4,22 @@
 //   * Donanım RT (VK_KHR_ray_query + VK_KHR_acceleration_structure + VK_KHR_buffer_device_address):
 //     TriangleMesh başına önbellekli BLAS + tek TLAS (görünürlük maskeli) + ikincil BVH2 (küre/hareket).
 //   * Vulkan 1.1 Compute yedek yolu: tüm GPU'larda (GTX 1080 Pascal dahil) SAH BVH2 Megakernel.
-//   * 4 aşamalı Wavefront yürütme: wf_gen → wf_intersect (RT/BVH2) → wf_shade → wf_shadow.
+//   * 4 aşamalı Wavefront yürütme: wf_gen → wf_intersect → wf_shade → wf_shadow (RT ya da BVH2). Ekran
+//     kartında Auto bunu seçer: RTX 3070'te megakernel'in ~2 katı hızlı ve ilk derlemesi daha kısa.
 //   * Artımlı güncelleme (F3.8): Materials → yalnız m_matBuf; Lights → yalnız m_lightBuf/m_linkBuf;
 //     Transforms → önbellekli BLAS'lar korunarak yalnız TLAS yeniden kurulur.
+//   * Bellek: sahne, hızlandırma yapısı, kuyruklar ve çıktı VRAM'dedir. Ayrık kartta sistem belleğindeki
+//     bir BVH her düğüm okumasında PCIe'den geçer. Yükleme ara tamponla, geri okuma CPU önbellekli
+//     (HOST_CACHED) tamponla yapılır; VRAM yetmezse sistem belleğine düşülür.
+//   * Gönderim: bir parti ~0.1 sn'lik parçalara bölünür. Windows ~2 sn süren tek bir gönderimde ekran
+//     kartını sıfırlar (TDR); kısa parçalar masaüstünü akıcı tutar ve iptali hızlandırır.
 #pragma once
 
 #include "engine/gpu_types.h"
 #include "engine/render_device.h"
 #include "engine/vulkan_abi.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -72,11 +79,14 @@ private:
         vk::VkDeviceAddress addr = 0;
     };
 
+    /// Tamponun evi: Device = VRAM (ayrık kartta eşlenmez), Upload = CPU yazar, Readback = CPU okur.
+    enum class BufferHome : uint8_t { Device, Upload, Readback };
+
     struct CachedBlas {
         vk::VkAccelerationStructureKHR handle = vk::VK_NULL_HANDLE;
         GpuBuffer asBuf;
-        GpuBuffer vertBuf;
-        GpuBuffer idxBuf;
+        GpuBuffer vertBuf; ///< yalnız kurulum girdisi; kurulum bitince bırakılır
+        GpuBuffer idxBuf;  ///< yalnız kurulum girdisi; kurulum bitince bırakılır
         vk::VkDeviceAddress deviceAddress = 0;
         uint32_t triCount = 0;
     };
@@ -95,11 +105,18 @@ private:
         std::unordered_map<const Material*, uint32_t> indexOf;
     };
 
-    bool createBuffer(vk::VkDeviceSize size, vk::VkFlags usage, GpuBuffer& out, bool deviceAddress = false);
+    bool createBuffer(vk::VkDeviceSize size, vk::VkFlags usage, GpuBuffer& out, bool deviceAddress = false,
+                      BufferHome home = BufferHome::Device);
+    /// Eşlenmemiş (VRAM) tampona ara tampon üzerinden kopyalar. m_cmdBuf kayıttayken çağrılmaz.
+    bool stagingUpload(const GpuBuffer& dst, const void* data, vk::VkDeviceSize bytes);
+    bool beginCommands();
+    /// Önceki tüm yazmaları sonraki komutlara (sonraki gönderimler dahil) görünür kılar.
+    void fullBarrier();
     void destroyBuffer(GpuBuffer& b);
     bool uploadBuffer(const void* data, vk::VkDeviceSize bytes, vk::VkFlags usage, GpuBuffer& out,
                       bool deviceAddress = false);
-    uint32_t findMemoryType(uint32_t typeBits, vk::VkFlags props) const;
+    /// @p required bayraklarını taşıyan, @p avoid bayraklarını taşımayan ilk bellek türü; yoksa -1.
+    int findMemoryType(uint32_t typeBits, vk::VkFlags required, vk::VkFlags avoid = 0) const;
     bool createPipelines(std::string* error);
     bool compileComputePipe(const uint32_t* spv, size_t spvBytes, vk::VkPipelineLayout pl, vk::VkPipeline& out);
     bool ensureComputePipeline();
@@ -130,6 +147,10 @@ private:
     vk::VkQueue m_queue = nullptr;
     uint32_t m_queueFamily = 0;
     vk::VkPhysicalDeviceMemoryProperties m_memProps{};
+    bool m_discrete = false;          ///< ayrı VRAM'i olan kart
+    bool m_hardware = false;          ///< yazılım sürücüsü (llvmpipe) değil
+    vk::VkDeviceSize m_vramBytes = 0; ///< en büyük VRAM yığını
+    double m_pathsPerSecond = 0.0;    ///< gönderim boyu tahmini (piksel·örnek / sn)
     vk::VkCommandPool m_cmdPool = vk::VK_NULL_HANDLE;
     vk::VkCommandBuffer m_cmdBuf = nullptr;
     vk::VkFence m_fence = vk::VK_NULL_HANDLE;
@@ -156,6 +177,8 @@ private:
     vk::VkPipeline m_pipeWfIntersectRt = vk::VK_NULL_HANDLE;
     vk::VkPipeline m_pipeWfShade = vk::VK_NULL_HANDLE;
     vk::VkPipeline m_pipeWfShadow = vk::VK_NULL_HANDLE;
+    vk::VkPipeline m_pipeWfShadeRt = vk::VK_NULL_HANDLE;
+    vk::VkPipeline m_pipeWfShadowRt = vk::VK_NULL_HANDLE;
 
     // Sahne tamponları
     std::shared_ptr<const Scene> m_scene;
@@ -177,6 +200,8 @@ private:
     GpuBuffer m_volBuf;      ///< binding 22: heterojen hacim tanımlayıcıları (F7.22)
     GpuBuffer m_volDataBuf;  ///< binding 23: hacim voksel + majorant float havuzu
     GpuBuffer m_labelBuf;    ///< binding 24: GPU etiket izdüşümleri (F4.25)
+    GpuBuffer m_lightSampBuf; ///< binding 25: ortam alias tabloları + ışık seçim tablosu
+    GpuBuffer m_lightNodeBuf; ///< binding 26: ışık BVH'si
 
     // Çıktı ve Wavefront tamponları
     GpuBuffer m_outBeautyBuf;
@@ -188,11 +213,8 @@ private:
     GpuBuffer m_wfHitBuf;
     GpuBuffer m_wfShadowBuf;
     GpuBuffer m_wfCntBuf;
-    int m_outW = 0;
-    int m_outH = 0;
-    bool m_outHasAovs = false;
-    bool m_outHasPasses = false;
-    bool m_outHasWf = false;
+    GpuBuffer m_stagingBuf;  ///< CPU → VRAM ara tamponu
+    GpuBuffer m_readbackBuf; ///< VRAM → CPU: beauty | AOV | geçişler art arda
 
     // Donanım RT BLAS önbelleği + TLAS
     std::unordered_map<const TriangleMesh*, CachedBlas> m_blasCache;
@@ -206,11 +228,14 @@ private:
     uint32_t m_bvhNodeCount = 0;
     uint32_t m_secBvhRoot = 0;
     bool m_hasSecBvh = false;
+    bool m_hasSubsurface = false; ///< SSS'li malzeme var: wavefront'ta ikinci gölge kuyruğu gerekir
     uint32_t m_lightCount = 0;
     uint32_t m_volumeCount = 0;
     uint32_t m_envW = 0;
     uint32_t m_envH = 0;
     bool m_hasEnv = false;
+    bool m_envHasDist = false;
+    std::array<uint32_t, 4> m_lightSel{}; ///< GpuUniforms::lightSel
     bool m_descriptorsDirty = true;
     VulkanUploadStats m_stats{};
 };

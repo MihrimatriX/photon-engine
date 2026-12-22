@@ -210,6 +210,24 @@ void EnvironmentLight::buildAliasTables(Distribution& d) const {
     }
 }
 
+bool EnvironmentLight::exportDistribution(std::vector<float>& pdfUv, std::vector<uint32_t>& alias) const {
+    pdfUv.clear();
+    alias.clear();
+    if (!m_mis.valid() || m_width <= 0 || m_width > 65536 || m_height > 65536) return false;
+    const float scale = static_cast<float>(m_width) * static_cast<float>(m_height) / m_mis.funcInt;
+    pdfUv.reserve(m_mis.func.size());
+    for (const float f : m_mis.func) pdfUv.push_back(f * scale);
+    alias.reserve(m_mis.condAlias.size() + m_mis.marginalAlias.size());
+    auto pack = [&](const AliasEntry& e) {
+        // Yukarı yuvarlanır: eşiği 0'dan büyük bir öğe hiç seçilemez duruma düşmesin.
+        const auto prob = static_cast<uint32_t>(std::ceil(std::clamp(e.prob, 0.0f, 1.0f) * 65535.0f));
+        alias.push_back((prob << 16u) | static_cast<uint32_t>(e.alias));
+    };
+    for (const AliasEntry& e : m_mis.condAlias) pack(e);
+    for (const AliasEntry& e : m_mis.marginalAlias) pack(e);
+    return true;
+}
+
 // Işık örnekleme: iki rastgele sayıyla önce satır, sonra sütun O(1) Vose alias ile seçilir.
 // Görüntü uzayındaki pdf (u,v başına) katı açıya çevrilirken Jakobiyen
 // dω = 2π·π·sin(θ) du dv kullanılır: pdf_ω = pdf_uv / (2π² sin θ).

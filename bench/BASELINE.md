@@ -69,3 +69,44 @@ Aşama 1 CPU hızlandırmaları (4×2 birincil ışın paketi `rtcIntersect8`, O
 - Stüdyo küre: `blue/sobol = 0.392` (**2.55×** daha düşük düşük-frekans hatası)
 - Cornell kutusu: `blue/sobol = 0.498` (**2.01×** daha düşük düşük-frekans hatası)
 
+## Windows, RTX 3070 (2026-12-16, ilk fiziksel GPU ölçümü; F9.8, F9.9)
+
+Makine: Ryzen 9 5900X (12 çekirdek / 24 iş parçacığı), 64 GB, GeForce RTX 3070 8 GB (sürücü 621.47), Windows 11,
+MSVC Release, Embree 4.4.1, OIDN 2.5.1. Sahne: `showcase.photon`, 8 sekme. Shader önbelleği sıcak (bir sürücü
+kurulumundan sonraki ilk açılışta wavefront ~5 sn, RT megakernel ~11 sn derlenir).
+
+**Hız** (960×540, `--no-denoise`, M örnek/sn; CPU 256 spp, "sonra" GPU satırları 1024 spp, "önce" 256 spp):
+
+| Cihaz / kip | Önce | Sonra |
+|---|---|---|
+| CPU | 6.7 | 6.3 |
+| GPU wavefront (artık `auto`) | 3.0 | **140** |
+| GPU RT megakernel (eski `auto`) | 35 | 33 |
+| GPU compute megakernel | 13 | 8 |
+| Hibrit | 25 | 140 (CPU payı %10'un altında: yalnız GPU) |
+
+Megakernel kiplerinde örnek başına iş arttı (önem örneklemeli ışıklar); gürültüleri de aşağıdaki oranda düştü.
+
+**Gürültü** (480×270, 256 spp, CPU 8192 spp referansına relMSE):
+
+| | relMSE |
+|---|---|
+| CPU | 0.0051 |
+| GPU wavefront, önce (HDRI kosinüsle, ışıklar eşit olasılıkla) | 0.0735 |
+| GPU wavefront, sonra (`pt_lights.glsl`) | **0.0048** |
+| GPU RT megakernel, önce / sonra | 0.0916 / 0.0071 |
+
+Ortalama parlaklık farkı her durumda %0.03'ün altında.
+
+**Baştan sona** (64 spp + OIDN):
+
+| Çözünürlük | CPU + OIDN CPU | GPU + OIDN CUDA | |
+|---|---|---|---|
+| 1920×1080 | 22.5 sn | **1.3 sn** | 17× |
+| 3840×2160 | 90.3 sn | **4.6 sn** | 20× |
+
+**Yalnız OIDN** (yüksek kalite, albedo + normal): 1080p 649 → 58 ms, 4K 2.5 sn → 177 ms; görüntüler aynı (relMSE < 1e-5).
+
+**CPU–GPU eşliği** (480×270, 512 spp, ortalama farkı): bokeh_imager %-0.09, features_misc %0.06, materials_metal
+%0.00, showcase %0.01. `spot_ies`, `sky_shadow_catcher` ve `materials_volume` GPU'nun henüz izlemediği özellikler
+içerir (sırasıyla +%147, -%73, +%9 sapıyordu); artık uyarıyla CPU'da render edilir (`Scene::cpuOnlyFeature`).

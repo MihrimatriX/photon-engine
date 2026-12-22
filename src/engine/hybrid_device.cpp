@@ -35,19 +35,22 @@ void HybridDevice::updateScene(std::shared_ptr<const Scene> scene, SceneUpdateKi
     if (m_cpu) m_cpu->updateScene(scene, kind);
 }
 
+int HybridDevice::cpuSamples(int count, double gpuShare) {
+    if (1.0 - gpuShare < 0.1) return 0;
+    return std::clamp(static_cast<int>(std::floor(static_cast<double>(count) * (1.0 - gpuShare))), 0, std::max(0, count - 1));
+}
+
 SampleBatchResult HybridDevice::render(const Camera& camera, const RenderSettings& settings, RenderTargets& targets,
                                        int firstSample, int count, const std::atomic<bool>* cancel) {
     if (!m_gpu || !m_cpu || !targets.beauty || count <= 0) return SampleBatchResult{false, 0};
-    if (count == 1) {
-        // Tek örneklik etkileşimli geçişte ikiye bölünemez: dönüşümlü veya GPU çalıştır.
-        return (firstSample & 1) == 0 ? m_gpu->render(camera, settings, targets, firstSample, 1, cancel)
-                                      : m_cpu->render(camera, settings, targets, firstSample, 1, cancel);
-    }
+    // Aşağı yuvarlanır: tek bir CPU örneği bile hızlı kartı bekletirse parti yalnız GPU'da izlenir.
+    // Hız oranı ölçülene dek CPU yalnız bir örnek alır: yavaş kalırsa GPU'yu en fazla o kadar bekletir.
+    const int cpuCount = std::min(cpuSamples(count, m_gpuShare), m_shareMeasured ? count : 1);
+    const int gpuCount = count - cpuCount;
+    if (cpuCount == 0) return m_gpu->render(camera, settings, targets, firstSample, count, cancel);
 
     const int w = targets.beauty->width();
     const int h = targets.beauty->height();
-    const int gpuCount = std::clamp(static_cast<int>(std::lround(static_cast<double>(count) * m_gpuShare)), 1, count - 1);
-    const int cpuCount = count - gpuCount;
 
     // CPU için geçici hedef tamponları (paralel yazım çakışmasız; bitince merge edilir).
     Film cpuBeauty(w, h);
@@ -94,7 +97,9 @@ SampleBatchResult HybridDevice::render(const Camera& camera, const RenderSetting
         const double gpuRate = static_cast<double>(gpuCount) / gpuMs;
         const double cpuRate = static_cast<double>(cpuCount) / cpuMs;
         const double measuredShare = gpuRate / std::max(gpuRate + cpuRate, 1e-9);
-        m_gpuShare = std::clamp(0.7 * m_gpuShare + 0.3 * measuredShare, 0.15, 0.95);
+        const double blend = m_shareMeasured ? 0.3 : 1.0; // ilk ölçüm başlangıç tahmininin yerini alır
+        m_gpuShare = std::clamp((1.0 - blend) * m_gpuShare + blend * measuredShare, 0.15, 0.995);
+        m_shareMeasured = true;
     }
 
     SampleBatchResult out;

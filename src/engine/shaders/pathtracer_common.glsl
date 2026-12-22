@@ -102,6 +102,14 @@ struct GpuLabel {
     vec4 surf_halfTex;
 };
 
+// Işık BVH düğümü (lights/light_sampler.h Node): ilk çocuk hemen sonraki düğümdür.
+struct GpuLightNode {
+    vec4 lo_phi;  // xyz=kutu alt köşesi, w=güç
+    vec4 hi_cosO; // xyz=kutu üst köşesi, w=normal konisinin kosinüsü
+    vec4 w_cosE;  // xyz=koni ekseni, w=yayılma kosinüsü
+    ivec4 link;   // x=ikinci çocuk, y=yaprakta ışık sırası (yoksa -1), z=iki yüzlü
+};
+
 struct GpuInstanceMotion {
     vec4 pos0;
     vec4 quat0;
@@ -131,6 +139,8 @@ layout(set = 0, binding = 0, std140) uniform UniformBlock {
     vec4 camEndHoriz_p;
     vec4 camEndVert_p;
     vec4 camEndFwd_p;
+    uvec4 lightSel;      // x=kip (pt_lights.glsl), y=lightSamp'ta ışık tablosu, z=sınırsız aday, w=BVH düğümü
+    vec4 envSamp;        // x=güneş konisinin payı, y=ortalama parlaklık, z=1: görüntü dağılımı var
 } u;
 
 layout(set = 0, binding = 1, std430) readonly buffer PrimBuf { GpuPrim prims[]; };
@@ -139,7 +149,7 @@ layout(set = 0, binding = 3, std430) readonly buffer MatBuf { GpuMaterial materi
 layout(set = 0, binding = 4, std430) readonly buffer LightBuf { GpuLight lights[]; };
 layout(set = 0, binding = 5, std430) readonly buffer TexInfoBuf { GpuTexInfo texInfos[]; };
 layout(set = 0, binding = 6, std430) readonly buffer TexPixBuf { uint texPixels[]; };
-layout(set = 0, binding = 7, std430) readonly buffer EnvPixBuf { vec4 envPixels[]; };
+layout(set = 0, binding = 7, std430) readonly buffer EnvPixBuf { vec4 envPixels[]; }; // rgb, w=seçim pdf'i (uv)
 layout(set = 0, binding = 8, std430) buffer OutBeautyBuf { vec4 outBeauty[]; };
 layout(set = 0, binding = 9, std430) buffer OutAovBuf { vec4 outAovs[]; };
 layout(set = 0, binding = 10, std430) readonly buffer LinkBuf { GpuLinkEntry linkTable[]; };
@@ -151,6 +161,8 @@ layout(set = 0, binding = 21, std430) readonly buffer PrimTanBuf { GpuPrimTangen
 layout(set = 0, binding = 22, std430) readonly buffer VolumeBuf { GpuVolume volumes[]; };
 layout(set = 0, binding = 23, std430) readonly buffer VolDataBuf { float volData[]; };
 layout(set = 0, binding = 24, std430) readonly buffer LabelBuf { GpuLabel labels[]; };
+layout(set = 0, binding = 25, std430) readonly buffer LightSampBuf { uint lightSamp[]; };
+layout(set = 0, binding = 26, std430) readonly buffer LightNodeBuf { GpuLightNode lightNodes[]; };
 
 #ifdef PHOTON_USE_RAY_QUERY
 layout(set = 0, binding = 13) uniform accelerationStructureEXT topLevelAS;
@@ -1962,6 +1974,8 @@ bool planarLightFacing(GpuLight l, vec3 refP) {
     return l.v_cosIn.w < 0.5 || dot(refP - l.pos_type.xyz, l.norm_power.xyz) > 0.0;
 }
 
+#include "pt_lights.glsl"
+
 float lightPdfHit(uint li, vec3 refP, vec3 hitP) {
     GpuLight l = lights[li];
     uint meta = floatBitsToUint(l.pos_type.w);
@@ -1987,6 +2001,10 @@ float lightPdfHit(uint li, vec3 refP, vec3 hitP) {
     }
     if (type != 0u && type != 4u && type != 5u) return 0.0;
     if (type != 4u && !planarLightFacing(l, refP)) return 0.0;
+    if (type == 0u && l.rad_cosOut.w > 0.5) {
+        float omega = setupSphRect(refP, l.pos_type.xyz, l.u_area.xyz, l.v_cosIn.xyz).omega;
+        if (omega >= MIN_RECT_OMEGA) return 1.0 / omega;
+    }
     vec3 d = hitP - refP;
     float d2 = dot(d, d);
     float dist = sqrt(max(d2, 1e-12));
@@ -2008,27 +2026,18 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
     uint total = nExplicit + (hasEnv ? 1u : 0u);
     if (total == 0u) return ls;
 
-    uint idx = min(uint(sample1D(rng) * float(total)), total - 1u);
-    float pmf = 1.0 / float(total);
+    float pmf;
+    int picked = pickLight(refP, refN, sample1D(rng), pmf);
     vec2 u2 = sample2D(rng);
+    if (picked < 0 || !(pmf > 0.0)) return ls;
+    uint idx = uint(picked);
 
     if (idx >= nExplicit) {
-        // Ortam ışığı: yüzeyde kosinüs yarıküre, hacimde (refN = 0) tam küre örneklemesi
-        if (dot(refN, refN) < 0.25) {
-            float z = 1.0 - 2.0 * u2.x;
-            float r = sqrt(max(0.0, 1.0 - z * z));
-            float phi = TWO_PI * u2.y;
-            ls.wi = vec3(r * cos(phi), r * sin(phi), z);
-            ls.Li = evalEnvironment(ls.wi);
-            ls.pdf = pmf * (1.0 / (4.0 * PI));
-        } else {
-            vec3 fs, ft;
-            makeFrame(refN, fs, ft);
-            vec3 wl = cosineSampleHemisphere(u2);
-            ls.wi = normalize(toWorld(wl, fs, ft, refN));
-            ls.Li = evalEnvironment(ls.wi);
-            ls.pdf = pmf * max(wl.z, 1e-6) * INV_PI;
-        }
+        float dirPdf;
+        ls.wi = sampleEnvDir(u2, refN, dirPdf);
+        if (!(dirPdf > 0.0)) return ls;
+        ls.Li = evalEnvironment(ls.wi);
+        ls.pdf = pmf * dirPdf;
         ls.dist = INF_T;
         ls.delta = false;
         ls.groupIdx = u.envInfo.w;
@@ -2048,6 +2057,20 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
     if (type == 0u || type == 5u) {
         // Dikdörtgen (0) ya da disk/elips (5) alan ışığı; v_cosIn.w = 1 ise tek yüzlü.
         if (!planarLightFacing(l, refP)) return ls;
+        if (type == 0u && l.rad_cosOut.w > 0.5) {
+            SphRect sr = setupSphRect(refP, l.pos_type.xyz, l.u_area.xyz, l.v_cosIn.xyz);
+            if (sr.omega >= MIN_RECT_OMEGA) {
+                vec3 toL = sampleSphRect(sr, u2);
+                float dl = length(toL);
+                if (!(dl > 0.0)) return ls;
+                ls.wi = toL / dl;
+                ls.Li = l.rad_cosOut.rgb;
+                ls.pdf = pmf / sr.omega;
+                ls.dist = dl * 0.9995;
+                ls.valid = true;
+                return ls;
+            }
+        }
         vec2 sp = type == 0u ? u2 : sampleDisk(u2);
         vec3 lp = l.pos_type.xyz + l.u_area.xyz * sp.x + l.v_cosIn.xyz * sp.y;
         vec3 d = lp - refP;
@@ -2199,13 +2222,11 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
     return ls;
 }
 
-float envNeePdf(vec3 wi, vec3 lastN) {
-    uint nExplicit = u.counts.z;
-    bool hasEnv = (u.flags.w & 2u) != 0u;
-    if (!hasEnv) return 0.0;
-    float pmf = 1.0 / float(nExplicit + 1u);
-    if (dot(lastN, lastN) < 0.25) return pmf * (1.0 / (4.0 * PI));
-    return pmf * max(dot(wi, lastN), 0.0) * INV_PI;
+// BSDF ışını ortama kaçtı: NEE'nin son köşeden (lastP, lastN) aynı yönü bulma pdf'i.
+float envNeePdf(vec3 wi, vec3 lastP, vec3 lastN) {
+    if ((u.flags.w & 2u) == 0u) return 0.0;
+    float dirPdf = envDirPdf(wi, lastN);
+    return dirPdf > 0.0 ? lightPmf(u.counts.z, lastP, lastN) * dirPdf : 0.0;
 }
 
 // ── Kamera ışını üretimi (hareket bulanıklığı + DOF + ortografik) ──

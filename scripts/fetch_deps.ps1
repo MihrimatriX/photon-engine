@@ -9,7 +9,9 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $version = '2.5.1'
 $dest = Join-Path $repo 'third_party\oidn'
 
-if (-not (Test-Path (Join-Path $dest 'lib\cmake'))) {
+# GPU modülü olmayan eski kurulumlar da yenilenir.
+if (-not (Test-Path (Join-Path $dest 'lib\cmake')) -or
+    -not (Test-Path (Join-Path $dest 'bin\OpenImageDenoise_device_cuda.dll'))) {
     $tmp = Join-Path $env:TEMP "oidn-$version.zip"
     $url = "https://github.com/RenderKit/oidn/releases/download/v$version/oidn-$version.x64.windows.zip"
     Write-Host "Downloading $url"
@@ -20,8 +22,10 @@ if (-not (Test-Path (Join-Path $dest 'lib\cmake'))) {
     New-Item -ItemType Directory -Force -Path (Join-Path $dest 'bin') | Out-Null
     Copy-Item -Recurse -Force (Join-Path $src 'include') $dest
     Copy-Item -Recurse -Force (Join-Path $src 'lib') $dest
-    # CPU device only: the GTX 1080 (Pascal) is not supported by OIDN's GPU backends.
-    foreach ($dll in 'OpenImageDenoise.dll', 'OpenImageDenoise_core.dll', 'OpenImageDenoise_device_cpu.dll', 'tbb12.dll') {
+    # CPU + CUDA modülü (NVIDIA Turing ve sonrası; CUDA Toolkit gerekmez, sürücü yeter). Modülü
+    # kullanamayan makinede OIDN onu atlar ve CPU'da çalışır.
+    foreach ($dll in 'OpenImageDenoise.dll', 'OpenImageDenoise_core.dll', 'OpenImageDenoise_device_cpu.dll',
+                     'OpenImageDenoise_device_cuda.dll', 'tbb12.dll') {
         Copy-Item -Force (Join-Path $src "bin\$dll") (Join-Path $dest 'bin')
     }
     Copy-Item -Force (Join-Path $src 'doc\LICENSE.txt') (Join-Path $dest 'LICENSE.txt')

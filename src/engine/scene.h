@@ -107,6 +107,9 @@ public:
     bool hasLabels() const { return m_hasLabels; }
     /// Saç / kürk eğrileri var mı? GPU yolu henüz eğri izlemez: deviceForScene CPU'ya yönlendirir.
     bool hasHair() const { return m_hasHair; }
+    /// Sahnede GPU çekirdeklerinin henüz izlemediği ilk özelliğin adı ("IES ışık profili" gibi); yoksa
+    /// nullptr. Bu sahneler GPU'da sessizce yanlış çıkardı: deviceForScene onları CPU'ya yönlendirir.
+    const char* cpuOnlyFeature() const;
 
     /// Gölge yakalayıcı yüzey (otomatik zemin). Kamera onu görmez; gölgesini görür.
     void setShadowCatcher(const void* shape) { m_shadowCatcher = shape; }
