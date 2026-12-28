@@ -3,6 +3,7 @@
 add_library(photon_ui STATIC
     orbit_camera.cpp
     theme.cpp
+    brand.cpp
     widgets.cpp
     file_dialog.cpp
 )

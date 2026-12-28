@@ -10,6 +10,7 @@
 #include "camera/perspective_camera.h"
 #include "core/image/cryptomatte.h"
 #include "core/image/image.h"
+#include "core/image/image_io.h"
 #include "core/math/transform.h"
 #include "engine/denoiser.h"
 #include "engine/hybrid_device.h"
@@ -38,8 +39,10 @@
 
 #include <algorithm>
 #include <functional>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -479,6 +482,167 @@ TEST(VulkanV2, IncrementalMaterialAndLightUpdate) {
     EXPECT_EQ(s3.transformUpdates, s2.transformUpdates + 1);
     EXPECT_EQ(s3.blasBuilds, s0.blasBuilds);
     if (vkDev->hasRayQuery()) EXPECT_EQ(s3.tlasBuilds, s0.tlasBuilds + 1);
+}
+
+// Kaydırılmış, döndürülmüş ve U/V'si ayrı tekrarlanan doku: taban rengi ve normal haritası GPU'da
+// CPU'dakiyle aynı yere düşmeli (iki kod aynı matrisi ayrı ayrı uygular). UV ve kutu eşleme.
+TEST(VulkanV2, TexturePlacementMatchesCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+    auto albedo = std::make_shared<Image>(8, 8);
+    auto normal = std::make_shared<Image>(1, 1);
+    normal->setPixel(0, 0, Color3f(0.8f, 0.5f, 0.9f)); // görüntüde sağa yatık: dönmezse yandan gelen ışıkta parlaklık değişir
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x)
+            albedo->setPixel(x, y, Color3f(0.1f + 0.1f * static_cast<float>(x), 0.1f + 0.1f * static_cast<float>(y),
+                                           (x < 3 && y < 2) ? 0.9f : 0.1f));
+    std::string err;
+    auto* gpu = sharedVulkanDevice(&err);
+    ASSERT_NE(gpu, nullptr) << err;
+    const std::unique_ptr<RenderDevice> cpu = createDevice("cpu", &err);
+    ASSERT_NE(cpu, nullptr) << err;
+    for (const auto mapping : {DisneyMaterial::TextureMapping::UV, DisneyMaterial::TextureMapping::Box}) {
+        auto mat = std::make_shared<DisneyMaterial>(Color3f(0.8f), 0.0f, 0.6f, 0.5f);
+        mat->setAlbedoImage(albedo);
+        mat->setNormalImage(normal);
+        mat->setTextureMapping(mapping);
+        mat->setTextureScale(1.3f);
+        TexturePlacement p;
+        p.offset = Vec2f(0.17f, -0.08f);
+        p.rotation = 70.0f;
+        p.stretch = 1.6f;
+        mat->setTexturePlacement(p);
+        auto scene = std::make_shared<Scene>();
+        scene->retainMaterial(mat);
+        scene->addShape(makeQuad(Vec3f(-1, -1, 0), Vec3f(1, -1, 0), Vec3f(1, 1, 0), Vec3f(-1, 1, 0), mat.get()));
+        // Sağdan, yüzeye yatık gelen ışık: normalin yönü parlaklığı doğrudan belirler.
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(4.0f, -0.5f, 1.0f), Vec3f(0.0f, 1.0f, 0.0f), Vec3f(0.0f, 0.0f, 1.0f),
+                                                    Color3f(40.0f)));
+        scene->buildAccelerator();
+        PerspectiveCamera cam(Vec3f(0, 0, 2.6f), Vec3f(0, 0, 0), Vec3f(0, 1, 0), 40.0f, 1.0f);
+        RenderSettings rs;
+        rs.width = rs.height = 48;
+        rs.samplesPerPixel = 32;
+        rs.maxBounces = 1;
+        rs.denoiseEnabled = false;
+        AovFilms a, b;
+        cpu->setScene(scene);
+        const Image cpuImg = renderOn(*cpu, cam, rs, &a);
+        gpu->setScene(scene);
+        const Image gpuImg = renderOn(*gpu, cam, rs, &b);
+        verifyParity(b.albedo.resolve(), a.albedo.resolve(), 0.01, 2e-3);
+        verifyParity(gpuImg, cpuImg, 0.02, 0.02);
+    }
+}
+
+// PBR iş akışlarının tamamı (kanal aralığı, ton, DirectX normali, kabartma, AO, vernik, geçirgenlik, yüzey altı,
+// kumaş rengi, anizotropi, Specular/Glossiness) GPU'da CPU'dakiyle aynı yüzeyi vermeli: iki kod ayrı yazılıdır.
+TEST(VulkanV2, PbrMapsMatchCpu) {
+    if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "photon_pbr_gpu";
+    fs::create_directories(dir);
+    auto file = [&](const char* name, auto&& pixel) {
+        std::vector<uint8_t> px(16 * 16 * 4);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x) pixel(static_cast<float>(x) / 15.0f, static_cast<float>(y) / 15.0f, &px[static_cast<size_t>(y * 16 + x) * 4]);
+        const std::string p = (dir / name).string();
+        EXPECT_TRUE(saveRGBA8PNG(px.data(), 16, 16, p, false));
+        return p;
+    };
+    auto b = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    const std::string packed = file("packed.png", [&](float x, float y, uint8_t* o) {
+        o[0] = b(0.3f + 0.7f * x), o[1] = b(0.2f + 0.6f * y), o[2] = b(x * y), o[3] = b(1.0f - 0.5f * x);
+    });
+    const std::string color = file("color.png", [&](float x, float y, uint8_t* o) { o[0] = b(0.2f + 0.7f * x), o[1] = b(0.8f - 0.6f * y), o[2] = b(0.4f), o[3] = 255; });
+    const std::string normal = file("normal.png", [&](float x, float, uint8_t* o) { o[0] = b(0.4f + 0.2f * x), o[1] = b(0.7f), o[2] = b(0.93f), o[3] = 255; });
+    const std::string height = file("height.png", [&](float x, float y, uint8_t* o) {
+        o[0] = o[1] = o[2] = b(0.5f + 0.5f * std::sin(x * 6.0f) * std::cos(y * 5.0f)), o[3] = 255;
+    });
+    std::string err;
+    auto* gpu = sharedVulkanDevice(&err);
+    ASSERT_NE(gpu, nullptr) << err;
+    const std::unique_ptr<RenderDevice> cpu = createDevice("cpu", &err);
+    ASSERT_NE(cpu, nullptr) << err;
+
+    auto metalRough = [&](DisneyMaterial& d, PbrMaps& m) {
+        d.setAlbedoMap(color);
+        d.setRoughnessMap(packed);
+        d.setMetalnessMap(packed);
+        d.setNormalMap(normal);
+        m.tint = Color3f(0.9f, 0.7f, 1.0f);
+        m.roughnessChannel = MapChannel::A;
+        m.roughnessMin = 0.9f;
+        m.roughnessMax = 0.3f;
+        m.metalnessMax = 0.6f;
+        m.normalDirectX = true;
+        m.normalStrength = 1.4f;
+        m.ao = {packed, MapChannel::Auto, false};
+        m.aoStrength = 0.7f;
+    };
+    struct Case {
+        const char* name;
+        std::function<void(DisneyMaterial&, PbrMaps&)> setup;
+    };
+    const Case cases[] = {
+        {"metal_puruzluluk", metalRough},
+        {"kutu_esleme", [&](DisneyMaterial& d, PbrMaps& m) { metalRough(d, m); d.setTextureMapping(DisneyMaterial::TextureMapping::Box); }},
+        {"specular_glossiness", [&](DisneyMaterial& d, PbrMaps& m) {
+             d.setAlbedoMap(color);
+             d.setRoughnessMap(packed);
+             m.specGloss = true;
+             m.specularFactor = Color3f(0.9f, 0.8f, 0.5f);
+             m.specularColorMap = packed;
+             m.roughnessMin = 1.0f;
+             m.roughnessMax = 0.2f;
+         }},
+        {"kabartma_ve_katmanlar", [&](DisneyMaterial& d, PbrMaps& m) {
+             d.setClearCoat(1.0f);
+             d.setClearCoatRoughness(0.6f);
+             d.setSheen(0.8f);
+             d.setAnisotropy(0.9f);
+             m.bump.path = height;
+             m.bumpStrength = 3.0f;
+             m.coat = {packed, MapChannel::R, true};
+             m.coatRoughness = {packed, MapChannel::G, false};
+             m.specular = {packed, MapChannel::B, false};
+             m.anisotropy = {packed, MapChannel::R, false};
+             m.sheenColorMap = color;
+         }},
+        {"gecirgenlik", [&](DisneyMaterial& d, PbrMaps& m) {
+             d.setSpecularTransmission(1.0f);
+             m.transmission = {packed, MapChannel::B, false};
+         }},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        auto mat = std::make_shared<DisneyMaterial>(Color3f(0.7f, 0.6f, 0.5f), 0.0f, 0.5f, 0.5f);
+        PbrMaps maps;
+        c.setup(*mat, maps);
+        mat->setPbrMaps(maps);
+        auto scene = std::make_shared<Scene>();
+        scene->retainMaterial(mat);
+        scene->addShape(makeQuad(Vec3f(-1, -1, 0), Vec3f(1, -1, 0), Vec3f(1, 1, 0), Vec3f(-1, 1, 0), mat.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.0f, 0.5f), 0.45f, mat.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(2.5f, 1.0f, 1.0f), Vec3f(0.0f, 1.5f, 0.0f), Vec3f(0.0f, 0.0f, 1.5f), Color3f(12.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.4f));
+        scene->buildAccelerator();
+        PerspectiveCamera cam(Vec3f(0, 0, 3.4f), Vec3f(0, 0, 0), Vec3f(0, 1, 0), 36.0f, 1.0f);
+        RenderSettings rs;
+        rs.width = rs.height = 40;
+        rs.samplesPerPixel = 128;
+        rs.maxBounces = 3;
+        rs.denoiseEnabled = false;
+        AovFilms a, g;
+        cpu->setScene(scene);
+        const Image cpuImg = renderOn(*cpu, cam, rs, &a);
+        gpu->setScene(scene);
+        const Image gpuImg = renderOn(*gpu, cam, rs, &g);
+        verifyParity(g.albedo.resolve(), a.albedo.resolve(), 0.01, 3e-3);
+        verifyParity(g.normal.resolve(), a.normal.resolve(), 0.02, 3e-3);
+        verifyParity(gpuImg, cpuImg, 0.03, 0.04);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 // Disk, küre ve tüp ışıkları ile tek yüzlü dikdörtgen: analitik şekillerin GPU kesişimi (ikincil
@@ -961,6 +1125,78 @@ TEST(VulkanV2, Stage1MaterialsMatchCpu) {
                                  Vec3f(0.9f, 1.1f, -0.2f), Vec3f(-0.9f, 1.1f, -0.2f), emitMat.get()));
         scene->buildAccelerator();
         runCase("textured_emission", scene, true);
+    }
+
+    // Opaklık haritası: kesik kartın arkasındaki renkli duvar, kartın gölgesi ve yarı saydam çarpan. Varsayılan
+    // GPU modu (wavefront) haritayı kamera ışınında atlıyordu, delikli yüzeyler dolu görünüyordu.
+    {
+        auto scene = std::make_shared<Scene>();
+        auto wall = std::make_shared<Lambertian>(Color3f(0.15f, 0.7f, 0.25f));
+        auto mask = std::make_shared<Image>(16, 16);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x) mask->setPixel(x, y, Color3f((x / 4 + y / 4) % 2 ? 1.0f : 0.0f));
+        auto card = std::make_shared<DisneyMaterial>(Color3f(0.8f, 0.05f, 0.05f), 0.0f, 0.6f, 0.5f);
+        card->setOpacityImage(mask);
+        card->setOpacity(0.8f);
+        scene->retainMaterial(wall);
+        scene->retainMaterial(card);
+        scene->addShape(makeQuad(Vec3f(-2.0f, -2.0f, -0.8f), Vec3f(2.0f, -2.0f, -0.8f), Vec3f(2.0f, 2.0f, -0.8f), Vec3f(-2.0f, 2.0f, -0.8f), wall.get()));
+        scene->addShape(makeQuad(Vec3f(-0.8f, -0.8f, 0.0f), Vec3f(0.8f, -0.8f, 0.0f), Vec3f(0.8f, 0.8f, 0.0f), Vec3f(-0.8f, 0.8f, 0.0f), card.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.5f, 2.0f, 1.8f), Vec3f(1.5f, 0.0f, 0.0f), Vec3f(0.0f, 0.0f, 1.2f), Color3f(12.0f)));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.3f));
+        scene->buildAccelerator();
+        runCase("opacity_cutout", scene, true, 0.03, 0.02);
+    }
+
+    // Küçük ürün: 3 cm'lik cam bloğun 0.05 mm önünde kısmen saydam etiket. Sabit ışın ofseti (0.1 mm) saydam
+    // noktadan geçen ışına camın ön yüzünü atlatıyor, etiketin arkası parlak bir dikdörtgen oluyordu.
+    {
+        auto scene = std::make_shared<Scene>();
+        auto wall = std::make_shared<Lambertian>(Color3f(0.75f, 0.35f, 0.15f));
+        auto glass = std::make_shared<Dielectric>(1.5f, Color3f(0.9f, 0.6f, 0.4f), 0.0f);
+        auto label = std::make_shared<DisneyMaterial>(Color3f(0.02f), 0.0f, 0.6f, 0.5f);
+        auto mask = std::make_shared<Image>(16, 16);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x) mask->setPixel(x, y, Color3f(y >= 6 && y < 9 ? 1.0f : 0.0f));
+        label->setOpacityImage(mask);
+        scene->retainMaterial(wall);
+        scene->retainMaterial(glass);
+        scene->retainMaterial(label);
+        const float r = 0.015f, d = 0.008f;
+        const auto V = [](float x, float y, float z) { return Vec3f(x, y, z); };
+        const std::vector<std::array<Vec3f, 4>> faces = {
+            {V(-r, -r, d), V(r, -r, d), V(r, r, d), V(-r, r, d)},     {V(r, -r, -d), V(-r, -r, -d), V(-r, r, -d), V(r, r, -d)},
+            {V(r, -r, d), V(r, -r, -d), V(r, r, -d), V(r, r, d)},     {V(-r, -r, -d), V(-r, -r, d), V(-r, r, d), V(-r, r, -d)},
+            {V(-r, r, d), V(r, r, d), V(r, r, -d), V(-r, r, -d)},     {V(-r, -r, -d), V(r, -r, -d), V(r, -r, d), V(-r, -r, d)}};
+        for (const auto& f : faces) scene->addShape(makeQuad(f[0], f[1], f[2], f[3], glass.get()));
+        const float l = 0.011f, z = d + 5e-5f;
+        scene->addShape(makeQuad(V(-l, -l, z), V(l, -l, z), V(l, l, z), V(-l, l, z), label.get()));
+        scene->addShape(makeQuad(V(-0.1f, -0.1f, -0.03f), V(0.1f, -0.1f, -0.03f), V(0.1f, 0.1f, -0.03f), V(-0.1f, 0.1f, -0.03f), wall.get()));
+        // Yalnız gök: camın topladığı ışık odakları az örnekte gürültü yapıp farkı gizlerdi.
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.8f));
+        scene->buildAccelerator();
+        const PerspectiveCamera saved = cam;
+        rs.samplesPerPixel = 256;
+        cam = PerspectiveCamera(V(0.01f, 0.012f, 0.09f), V(0, 0, 0), V(0, 1, 0), 28.0f, 1.0f);
+        runCase("thin_label_on_glass", scene, true, 0.02, 0.01);
+        cam = saved;
+        rs.samplesPerPixel = 64;
+    }
+
+    // Renkli dolu cam: yansıma da boyanır ve Fresnel tamdır; pürüzlü camda çoklu saçılma lobu da olmalı.
+    for (const float roughness : {0.0f, 0.2f, 0.6f}) {
+        auto scene = std::make_shared<Scene>();
+        auto wall = std::make_shared<Lambertian>(Color3f(0.7f, 0.7f, 0.7f));
+        auto glass = std::make_shared<Dielectric>(1.6f, Color3f(0.9f, 0.5f, 0.3f), roughness);
+        scene->retainMaterial(wall);
+        scene->retainMaterial(glass);
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f), 0.9f, glass.get()));
+        scene->addShape(makeQuad(Vec3f(-3.0f, -3.0f, -1.2f), Vec3f(3.0f, -3.0f, -1.2f), Vec3f(3.0f, 3.0f, -1.2f), Vec3f(-3.0f, 3.0f, -1.2f), wall.get()));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.8f));
+        scene->buildAccelerator();
+        rs.samplesPerPixel = 256;
+        runCase(roughness == 0.0f ? "tinted_glass" : roughness < 0.5f ? "tinted_glass_r02" : "tinted_glass_r06", scene, true, 0.02, 0.01);
+        rs.samplesPerPixel = 64;
     }
 
     // 5) Rastgele yürüyüşlü yüzey altı saçılma (SSS, F9.11)

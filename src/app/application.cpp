@@ -1,11 +1,15 @@
 // application.cpp — Pencere/ImGui kurulumu, ana döngü, kısayollar, sürükle-bırak,
 // kütüphane taraması ve otomatik ekran görüntüsü modu.
 #include "app/application.h"
+#include <imgui_internal.h>
+#include "app/viewport_math.h"
+#include "scene/arrange.h"
 #include "ui/theme.h"
 #include "ui/icons.h"
 #include "ui/file_dialog.h"
 #include "ui/widgets.h"
 #include "scene/model_import.h"
+#include "scene/material_package.h"
 #include "scene/placement.h"
 #include "materials/disney.h"
 #include "core/image/image_io.h"
@@ -89,11 +93,26 @@ bool hasExt(const fs::path& p, std::initializer_list<const char*> exts) {
 
 } // namespace
 
+std::string friendlyAssetName(const std::string& stem) {
+    static const std::unordered_map<std::string, const char*> kNames = {
+        {"brown_photostudio_02", "Loft stüdyo"}, {"kloppenheim_06", "Kapalı gök, kır"}, {"photo_studio_01", "Beyaz fotoğraf stüdyosu"},
+        {"studio_small_09", "Softbox stüdyo"}, {"sunflowers_puresky", "Güneşli gökyüzü"},
+        {"perfume_bottle", "Parfüm şişesi"}, {"serum_bottle", "Serum şişesi"}, {"cream_jar", "Krem kavanozu"}, {"display_set", "Vitrin dekoru"},
+        {"product_stand", "Yuvarlak kaide"}, {"cube", "Küp"}, {"sphere", "Küre"}, {"floor", "Zemin"}, {"sample_box", "Dokulu kutu"}};
+    if (const auto it = kNames.find(stem); it != kNames.end()) return it->second;
+    std::string name = stem;
+    std::replace(name.begin(), name.end(), '_', ' ');
+    if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    return name;
+}
+
 Application::Application(LaunchOptions options) : m_opts(std::move(options)) {
     gApp = this;
     m_s.assetsRoot = findAssetsRoot();
     m_s.userDir = findUserDir();
     loadPrefs();
+    if (m_opts.theme == "light") ui::setTheme(ui::Theme::Light);
+    else if (m_opts.theme == "dark") ui::setTheme(ui::Theme::Dark);
 }
 
 // Kullanıcı tercihleri (prefs.json): içe aktarma penceresinin seçimleri ve son kullanılanlar.
@@ -122,6 +141,11 @@ void Application::loadPrefs() {
             if (f.is_string()) m_s.favoriteMaterials.push_back(f.get<std::string>());
         m_s.output.device = j.value("renderDevice", m_s.output.device);
         m_s.liveLinkEnabled = j.value("liveLink", m_s.liveLinkEnabled);
+        m_s.cardSize = std::clamp(j.value("cardSize", m_s.cardSize), 0, 2);
+        m_s.homeAtStart = j.value("homeAtStart", m_s.homeAtStart);
+        if (auto w = j.find("window"); w != j.end() && w->is_object())
+            m_windowPlacement = {w->value("x", 0), w->value("y", 0), w->value("w", 0), w->value("h", 0), w->value("maximized", true)};
+        if (j.value("theme", std::string("dark")) == "light") ui::setTheme(ui::Theme::Light);
     } catch (const nlohmann::json::exception&) {
         // yanlış türde alan: o ana kadar okunanlar kalır
     }
@@ -137,6 +161,12 @@ void Application::savePrefs() {
     j["favoriteMaterials"] = m_s.favoriteMaterials;
     j["renderDevice"] = m_s.output.device; // makineye özgü: projeye değil tercihlere
     j["liveLink"] = m_s.liveLinkEnabled;
+    j["cardSize"] = m_s.cardSize;
+    j["homeAtStart"] = m_s.homeAtStart;
+    if (m_windowPlacement.w > 0)
+        j["window"] = {{"x", m_windowPlacement.x}, {"y", m_windowPlacement.y}, {"w", m_windowPlacement.w}, {"h", m_windowPlacement.h},
+                       {"maximized", m_windowPlacement.maximized}};
+    j["theme"] = (m_themePending ? *m_themePending : ui::theme()) == ui::Theme::Light ? "light" : "dark";
     const fs::path file = pathFromUtf8(m_s.userDir) / "prefs.json";
     const fs::path tmp = fs::path(file).concat(".tmp");
     {
@@ -163,16 +193,24 @@ Application::~Application() {
     cancelFinalRender();
     joinFinalRender();
     m_s.viewport.stop();
+    m_studio.preview.stop();
     m_s.thumbs.stop();
     if (m_window) {
         m_s.thumbs.clearTextures();
+        m_studio.preview.clearTexture();
         if (m_viewTex) { glDeleteTextures(1, &m_viewTex); m_viewTex = 0; }
         if (m_checkerTex) { glDeleteTextures(1, &m_checkerTex); m_checkerTex = 0; }
         if (m_logoTex) { glDeleteTextures(1, &m_logoTex); m_logoTex = 0; }
-        m_raster.release(); // GL bağlamı hâlâ geçerliyken
+        m_s.savedCameras.clear(); // dokular: GL bağlamı hâlâ geçerliyken
+        m_s.snapshots.clear();
+        m_styleThumbs.clear();
+        m_raster.release();
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
+        m_splashArt.reset();
+        for (TexturePtr& t : m_demoArt) t.reset();
+        m_frame.detach();
         glfwDestroyWindow(m_window);
         m_window = nullptr;
     }
@@ -186,16 +224,33 @@ void Application::initWindow() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    if (!m_opts.screenshotPath.empty()) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE); // çerçeve ve içerik hazır olunca gösterilir
+    if (!m_opts.screenshotPath.empty()) {
+        glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+    }
     m_window = glfwCreateWindow(m_opts.windowW, m_opts.windowH, "PhotonEngine", nullptr, nullptr);
     if (!m_window) throw std::runtime_error("OpenGL 3.3 penceresi açılamadı");
-    if (m_opts.screenshotPath.empty()) glfwMaximizeWindow(m_window);
     glfwMakeContextCurrent(m_window);
     glfwSwapInterval(1);
     glfwSetDropCallback(m_window, dropCallback);
     float sx = 1.0f, sy = 1.0f;
     glfwGetWindowContentScale(m_window, &sx, &sy);
     m_s.dpiScale = std::max(1.0f, sx);
+    m_frame.attach(m_window, [this] { paint(); });
+    glfwSetWindowRefreshCallback(m_window, [](GLFWwindow*) { // boyutlandırılırken görüntü donmasın
+        if (gApp) gApp->paint();
+    });
+    m_frame.setColors(ui::palette().bg0, ui::palette().light);
+}
+
+void Application::paint() {
+    if (m_inFrame || m_splashOn || !m_running || !m_opts.screenshotPath.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::chrono::duration<float>(now - m_lastFrame).count();
+    m_lastFrame = now;
+    frame(dt);
+    glfwSwapBuffers(m_window);
 }
 
 void Application::initImGui() {
@@ -207,12 +262,17 @@ void Application::initImGui() {
     io.ConfigDockingWithShift = false;
     // Panel yerleşimi kullanıcı klasöründe saklanır (çalışma dizinine dosya yazılmaz).
     static std::string iniPath;
-    iniPath = pathToUtf8(pathFromUtf8(m_s.userDir) / "layout_v3.ini");
+    iniPath = pathToUtf8(pathFromUtf8(m_s.userDir) / "layout_v4.ini");
     io.IniFilename = m_opts.screenshotPath.empty() ? iniPath.c_str() : nullptr;
     ui::loadFonts(m_s.assetsRoot);
     ui::applyTheme(m_s.dpiScale);
-    ImGui_ImplGlfw_InitForOpenGL(m_window, true);
+    // Ekran görüntüsü modu gerçek girdi almaz (duman testleri fareyi ve tuşları kendisi verir): o sırada
+    // bilgisayarı kullanan kişinin tıklaması ya da imleci sonucu değiştirmesin.
+    ImGui_ImplGlfw_InitForOpenGL(m_window, m_opts.screenshotPath.empty());
     ImGui_ImplOpenGL3_Init("#version 330");
+}
+
+void Application::initGraphics() {
     m_checkerTex = makeCheckerTexture();
     m_rasterOk = m_raster.init();
     m_s.viewport.setGpuTonemap(m_rasterOk && m_raster.canTonemap());
@@ -247,10 +307,7 @@ void Application::scanEnvironments() {
         }
         EnvAsset a;
         a.id = base;
-        std::string name = base;
-        std::replace(name.begin(), name.end(), '_', ' ');
-        if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-        a.name = name;
+        a.name = friendlyAssetName(base);
         a.path = pathToUtf8(p);
         m_s.environments.push_back(a);
     }
@@ -263,9 +320,9 @@ void Application::scanEnvironments() {
         a.horizon = horizon;
         m_s.environments.push_back(a);
     };
-    addProcedural("proc_studio", "Stüdyo Gri (prosedürel)", Color3f(0.75f, 0.78f, 0.85f), Color3f(0.55f, 0.55f, 0.57f));
-    addProcedural("proc_warm", "Sıcak Gün Batımı (prosedürel)", Color3f(0.35f, 0.42f, 0.65f), Color3f(1.0f, 0.62f, 0.38f));
-    addProcedural("proc_dark", "Karanlık Stüdyo (prosedürel)", Color3f(0.05f, 0.05f, 0.06f), Color3f(0.12f, 0.12f, 0.13f));
+    addProcedural("proc_studio", "Gri stüdyo", Color3f(0.75f, 0.78f, 0.85f), Color3f(0.55f, 0.55f, 0.57f));
+    addProcedural("proc_warm", "Sıcak stüdyo", Color3f(0.35f, 0.42f, 0.65f), Color3f(1.0f, 0.62f, 0.38f));
+    addProcedural("proc_dark", "Karanlık stüdyo", Color3f(0.05f, 0.05f, 0.06f), Color3f(0.12f, 0.12f, 0.13f));
     // Fiziksel gök hazırları (Nishita): güneş yüksekliği, yönü ve pus.
     auto addSky = [&](const char* id, const char* name, float el, float az, float turbidity) {
         EnvAsset a;
@@ -278,11 +335,11 @@ void Application::scanEnvironments() {
         a.horizon = Color3f(0.6f, 0.7f, 0.9f);
         m_s.environments.push_back(a);
     };
-    addSky("sky_noon", "Öğle güneşi (fiziksel gök)", 62.0f, 60.0f, 2.2f);
-    addSky("sky_morning", "Sabah (fiziksel gök)", 18.0f, -30.0f, 2.5f);
-    addSky("sky_golden", "Altın saat (fiziksel gök)", 6.0f, 140.0f, 3.0f);
-    addSky("sky_sunset", "Gün batımı (fiziksel gök)", 1.0f, 150.0f, 3.5f);
-    addSky("sky_hazy", "Puslu gün (fiziksel gök)", 40.0f, 80.0f, 7.0f);
+    addSky("sky_noon", "Öğle güneşi", 62.0f, 60.0f, 2.2f);
+    addSky("sky_morning", "Sabah", 18.0f, -30.0f, 2.5f);
+    addSky("sky_golden", "Altın saat", 6.0f, 140.0f, 3.0f);
+    addSky("sky_sunset", "Gün batımı", 1.0f, 150.0f, 3.5f);
+    addSky("sky_hazy", "Puslu gün", 40.0f, 80.0f, 7.0f);
 }
 
 void Application::scanFolderAssets() {
@@ -298,24 +355,26 @@ void Application::scanFolderAssets() {
 
 void Application::loadAssets() {
     m_s.materials.loadFromDirectory(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "materials"));
-    // Kullanıcının kaydettiği malzemeler ("Benim" kategorisi).
+    // Kullanıcının kaydettiği malzemeler ("Benim malzemelerim").
     MaterialLibrary user;
     if (user.loadFromDirectory(pathToUtf8(pathFromUtf8(m_s.userDir) / "materials"))) {
         for (const auto& p : user.presets()) {
             MaterialPreset copy = p;
-            copy.category = "Benim";
+            copy.user = true;
             m_s.materials.add(copy);
         }
     }
     m_s.studios = loadStudioPresets(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "studios"));
     loadMaterialTemplates();
+    loadImageStyles();
     scanEnvironments();
     scanFolderAssets();
 
     std::string studioHdr;
     for (const auto& e : m_s.environments)
         if (e.id == "studio_small_09") studioHdr = e.path;
-    m_s.thumbs.start(pathToUtf8(pathFromUtf8(m_s.userDir) / "thumbs"), studioHdr, &m_s.envCache);
+    m_s.thumbs.start(pathToUtf8(pathFromUtf8(m_s.userDir) / "thumbs"), pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "thumbs"), studioHdr,
+                     &m_s.envCache);
     for (const auto& e : m_s.environments) {
         if (e.sky) m_s.thumbs.requestSky("env:" + e.id, e.skyParams);
         else m_s.thumbs.requestEnvironment("env:" + e.id, e.path, e.zenith, e.horizon);
@@ -339,6 +398,19 @@ void Application::processDrops() {
     std::vector<std::string> models;
     for (const auto& p : drops)
         if (isSupportedModelFile(p)) models.push_back(p);
+    // Birlikte bırakılan resimler (ya da bir klasör) doku setidir: hangi dosya ne işe yarıyor, adından bulunur.
+    std::vector<std::string> images;
+    for (const auto& p : drops) {
+        const fs::path fp = pathFromUtf8(p);
+        if (fs::is_directory(fp)) {
+            const std::vector<std::string> inside = imagesInFolder(p);
+            images.insert(images.end(), inside.begin(), inside.end());
+        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}) || (hasExt(fp, {".exr"}) && drops.size() > 1 && textureRoleFromName(p) != TextureRole::Unknown)) {
+            images.push_back(p);
+        }
+    }
+    const bool asSets = images.size() > 1;
+    if (asSets) openTextureSets(images);
     if (!models.empty()) {
         const ImVec2 mp = ImGui::GetIO().MousePos;
         Vec3f hit;
@@ -352,6 +424,10 @@ void Application::processDrops() {
         const fs::path fp = pathFromUtf8(p);
         if (isSupportedModelFile(p)) {
             continue;
+        } else if (asSets && std::find(images.begin(), images.end(), p) != images.end()) {
+            continue;
+        } else if (isMaterialPackage(p)) {
+            importMaterialPackageFile(p);
         } else if (isSupportedMaterialFile(p)) {
             importMaterialXFile(p);
         } else if (hasExt(fp, {".hdr", ".exr"})) {
@@ -368,8 +444,21 @@ void Application::processDrops() {
             confirmDiscard([this, p] { openProject(p); });
         } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})) {
             if (std::find(m_s.textures.begin(), m_s.textures.end(), p) == m_s.textures.end()) m_s.textures.push_back(p);
-            // Viewport'ta bir parçanın üstüne bırakıldıysa sorulur: etiket mi, taban rengi dokusu mu?
             const ImVec2 mp = ImGui::GetIO().MousePos;
+            const ImVec4& sr = m_studio.rect;
+            if (m_studio.open && m_studio.mat && !m_studio.starting && mp.x >= sr.x && mp.y >= sr.y && mp.x < sr.z && mp.y < sr.w) {
+                // Atölyenin üstüne bırakılan doku taslağa: yuvası adından, belli değilse taban rengi.
+                const TextureRole role = textureRoleFromName(p);
+                TextureSlot slot = TextureSlot::Albedo;
+                for (int i = 0; role != TextureRole::Unknown && i < static_cast<int>(TextureSlot::Count); ++i)
+                    if (textureSlotSuits(static_cast<TextureSlot>(i), role)) {
+                        slot = static_cast<TextureSlot>(i);
+                        break;
+                    }
+                setMaterialMap(MaterialEdit{m_studio.mat, 0}, slot, p);
+                continue;
+            }
+            // Viewport'ta bir parçanın üstüne bırakıldıysa sorulur: etiket mi, taban rengi dokusu mu?
             if (drops.size() == 1 && m_vpSize.x > 0 && m_vpSize.y > 0 && mp.x >= m_vpOrigin.x && mp.y >= m_vpOrigin.y &&
                 mp.x < m_vpOrigin.x + m_vpSize.x && mp.y < m_vpOrigin.y + m_vpSize.y &&
                 openLabelDrop(p, (mp.x - m_vpOrigin.x) / m_vpSize.x, (mp.y - m_vpOrigin.y) / m_vpSize.y))
@@ -382,7 +471,7 @@ void Application::processDrops() {
                 setStatus("Doku kütüphaneye eklendi. Bir parçaya uygulamak için önce parçayı seçin.");
             }
         } else if (fs::is_directory(fp)) {
-            setStatus("Klasör bırakılamaz; dosyaları seçip bırakın", true);
+            if (!asSets) setStatus("Klasörde doku seti bulunamadı", true);
         } else {
             setStatus("Desteklenmeyen dosya: " + ui::fileName(p), true);
         }
@@ -400,6 +489,14 @@ void Application::handleShortcuts() {
         return;
     }
     if (m_s.showCommandPalette || io.WantTextInput) return;
+    if (m_studio.focused || m_texSets.focused) {
+        // Atölyede ve doku seti penceresinde kısayollar sahneye gitmez (Del parçayı silmesin); Ctrl+Z taslağı geri alır.
+        if (!m_studio.focused) return;
+        if (ctrl && pressed(ImGuiKey_Z)) studioUndo(shift);
+        if (ctrl && pressed(ImGuiKey_Y)) studioUndo(true);
+        if (ctrl && pressed(ImGuiKey_S) && m_studio.mat && !m_studio.starting) saveStudioMaterial();
+        return;
+    }
 
     if (ctrl && pressed(ImGuiKey_Z)) { shift ? redo() : undo(); }
     if (ctrl && pressed(ImGuiKey_Y)) redo();
@@ -413,6 +510,9 @@ void Application::handleShortcuts() {
     if (ctrl && pressed(ImGuiKey_V)) pasteMaterial();
     if (ctrl && pressed(ImGuiKey_A)) selectAllNodes();
     if (ctrl && pressed(ImGuiKey_G)) { shift ? ungroupSelection() : groupSelection(); }
+    // Çekimler: Ctrl + rakam o sıraya yazar, Shift + rakam oraya geçer (Lumion ve Twinmotion'daki gibi).
+    for (int i = 0; i < 9; ++i)
+        if ((ctrl || shift) && pressed(static_cast<ImGuiKey>(ImGuiKey_1 + i))) ctrl ? storeShot(i) : recallShot(i);
     if (ctrl) return;
     if (pressed(ImGuiKey_H)) { io.KeyAlt ? showAllNodes() : toggleSelectionVisibility(); }
     if (io.KeyAlt && pressed(ImGuiKey_T)) m_s.showTimeline = !m_s.showTimeline;
@@ -443,18 +543,41 @@ void Application::handleShortcuts() {
         if (m_s.pickHighlight || m_s.pickFocus || m_s.pickPivot || m_s.placingLabel >= 0) {
             m_s.pickHighlight = m_s.pickFocus = m_s.pickPivot = false;
             m_s.placingLabel = -1;
+        } else if (m_s.materialPick || m_s.textureTool || m_s.showArray) {
+            m_s.textureTool = m_s.showArray = false;
+            m_s.materialPick = 0;
+        } else if (m_s.compare.on) {
+            m_s.compare.on = false;
         } else {
             clearSelection();
         }
     }
-    if (pressed(ImGuiKey_Q)) m_s.gizmoOp = 0;
-    if (pressed(ImGuiKey_W)) m_s.gizmoOp = 1;
-    if (pressed(ImGuiKey_E)) m_s.gizmoOp = 2;
-    if (pressed(ImGuiKey_R)) m_s.gizmoOp = 3;
+    if (pressed(ImGuiKey_Tab)) togglePanels();
+    if (pressed(ImGuiKey_Q)) setTool(0);
+    if (pressed(ImGuiKey_W)) setTool(1);
+    if (pressed(ImGuiKey_E)) setTool(2);
+    if (pressed(ImGuiKey_R)) setTool(3);
     if (pressed(ImGuiKey_T)) m_s.camera.turntable = !m_s.camera.turntable;
     if (pressed(ImGuiKey_G)) placeSelectionOnGround();
+    if (pressed(ImGuiKey_S)) {
+        m_s.surfaceSnap = !m_s.surfaceSnap;
+        if (m_s.surfaceSnap && m_s.gizmoOp > 1) m_s.gizmoOp = 1;
+        setStatus(m_s.surfaceSnap ? "Yüzeye oturarak taşıma açık: seçili nesneyi sürükleyin" : "Yüzeye oturarak taşıma kapalı");
+    }
+    if (pressed(ImGuiKey_M)) m_s.showDimensions = !m_s.showDimensions;
+    if (pressed(ImGuiKey_P)) toggleMaterialPicker();
+    handleNudgeKeys();
+    if (pressed(ImGuiKey_U)) m_s.showUvEditor = !m_s.showUvEditor;
+    if (pressed(ImGuiKey_D)) {
+        m_s.textureTool = !m_s.textureTool;
+        setStatus(m_s.textureTool ? "Doku sürükleme açık: dokuyu parçanın üstünde tutup kaydırın (D ile kapanır)" : "Doku sürükleme kapalı");
+    }
     if (pressed(ImGuiKey_F1)) m_s.showShortcuts = !m_s.showShortcuts;
     if (pressed(ImGuiKey_F5)) m_s.viewport.restart(false);
+    if (pressed(ImGuiKey_C)) m_s.showShots = !m_s.showShots;
+    if (pressed(ImGuiKey_K)) takeSnapshot();
+    if (pressed(ImGuiKey_X)) toggleCompare();
+    if (shift) return; // Shift + rakam: çekimler
     if (pressed(ImGuiKey_1)) applyCameraPreset("front");
     if (pressed(ImGuiKey_2)) applyCameraPreset("side");
     if (pressed(ImGuiKey_3)) applyCameraPreset("top");
@@ -525,160 +648,31 @@ bool Application::takeScreenshot(const std::string& path) {
     return saveRGBA8PNG(px.data(), w, h, path, true);
 }
 
-// Duman testleri (--screenshot ... --ui surfacedrag | reimport | pivot): etkileşimi kullanıcının
-// yaptığı yoldan dener ve sonucu stdout'a "SMOKE ..." satırıyla yazar; ekran görüntüsü adımlar
-// bitince alınır. Fare olayları ImGui'ye GLFW arka ucundan SONRA verilir (aynı karede sonuncu geçerli).
-void Application::smokeInput() {
-    const std::string& ui = m_opts.uiState;
-    if ((ui != "surfacedrag" && ui != "reimport" && ui != "pivot") || m_smokeStep >= 100) return;
-    ++m_smokeFrames;
-    ImGuiIO& io = ImGui::GetIO();
-    auto ownUids = [](const SceneNode& root) {
-        std::unordered_set<uint64_t> s;
-        std::function<void(const SceneNode&)> walk = [&](const SceneNode& n) {
-            s.insert(n.uid);
-            for (const auto& c : n.children) walk(*c);
-        };
-        walk(root);
-        return s;
-    };
-    auto eachMesh = [](SceneNode& root, const std::function<void(SceneNode&)>& fn) {
-        std::function<void(SceneNode&)> walk = [&](SceneNode& n) {
-            if (n.mesh) fn(n);
-            for (auto& c : n.children) walk(*c);
-        };
-        walk(root);
-    };
-    auto findTop = [this](const char* name) -> SceneNode* {
-        for (auto& c : m_s.graph.root()->children)
-            if (c->name == name) return c.get();
-        return nullptr;
-    };
-    // Bir düğümün ekrandaki piksellerinin ortası (viewport [0,1] koordinatı); @p topOnly: yalnız yukarı bakan yüzler.
-    auto screenCentroid = [this](const std::unordered_set<uint64_t>& ids, bool topOnly, float& cu, float& cv) {
-        float su = 0, sv = 0, n = 0;
-        for (int y = 0; y < 90; ++y)
-            for (int x = 0; x < 120; ++x) {
-                const float u = (x + 0.5f) / 120.0f, v = (y + 0.5f) / 90.0f;
-                Vec3f p, nn;
-                if (!ids.count(pickAt(u, v, &p, &nn)) || (topOnly && nn.y < 0.9f)) continue;
-                su += u, sv += v, n += 1;
-            }
-        if (n <= 0) return false;
-        cu = su / n, cv = sv / n;
-        return true;
-    };
-    auto toScreen = [this](float u, float v) { return ImVec2(m_vpOrigin.x + u * m_vpSize.x, m_vpOrigin.y + v * m_vpSize.y); };
+void Application::switchTheme(ui::Theme theme) {
+    m_themePending = theme; // çizim sürerken değişmez: yarım kalan karede renkler karışmasın
+    savePrefs();
+}
 
-    if (ui == "surfacedrag") {
-        SceneNode* ball = findTop("Altın Küre");
-        SceneNode* cube = findTop("Küp");
-        if (!ball || !cube) { m_smokeStep = 100; return; }
-        if (m_smokeStep == 0) {
-            if (m_smokeFrames < 10 || !m_s.compiled || !m_jobs.empty() || m_vpSize.x <= 0) return;
-            float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
-            if (!screenCentroid(ownUids(*ball), false, u0, v0) || !screenCentroid(ownUids(*cube), true, u1, v1)) {
-                std::printf("SMOKE surfacedrag FAIL: küre ya da küpün üst yüzü ekranda bulunamadı\n");
-                m_smokeStep = 100;
-                return;
-            }
-            m_smokeFrom = toScreen(u0, v0);
-            m_smokeTo = toScreen(u1, v1);
-            io.AddMousePosEvent(m_smokeFrom.x, m_smokeFrom.y);
-            m_smokeStep = 1;
-        } else if (m_smokeStep == 1) {
-            io.AddMouseButtonEvent(0, true);
-            m_smokeStep = 2;
-        } else if (m_smokeStep <= 21) {
-            // Sürüklemenin başındaki tutma farkı korunur (nesne tutulduğu yerden kayar): kürenin
-            // tabanı hedefe gelsin diye imleç hedefin tutma farkı kadar yanına götürülür.
-            const float t = static_cast<float>(m_smokeStep - 1) / 20.0f;
-            const ImVec2 to(m_smokeTo.x + m_surfaceDrag.grabOffset.x, m_smokeTo.y + m_surfaceDrag.grabOffset.y);
-            io.AddMousePosEvent(m_smokeFrom.x + (to.x - m_smokeFrom.x) * t, m_smokeFrom.y + (to.y - m_smokeFrom.y) * t);
-            ++m_smokeStep;
-        } else if (m_smokeStep == 22) {
-            io.AddMouseButtonEvent(0, false);
-            m_smokeStep = 23;
-        } else if (m_smokeStep == 23) {
-            const AABB b = SceneGraph::nodeWorldBounds(*ball), c = SceneGraph::nodeWorldBounds(*cube);
-            const Vec3f bc = b.centroid();
-            const bool onTop = std::abs(b.pMin.y - c.pMax.y) < 1e-3f * std::max(1.0f, c.pMax.y);
-            const bool inside = bc.x > c.pMin.x && bc.x < c.pMax.x && bc.z > c.pMin.z && bc.z < c.pMax.z;
-            std::printf("SMOKE surfacedrag %s: küre tabanı y=%.4f, küp üstü y=%.4f, küre merkezi (%.3f, %.3f), küp x[%.3f, %.3f] z[%.3f, %.3f], geri al %s\n",
-                        onTop && inside ? "OK" : "FAIL", b.pMin.y, c.pMax.y, bc.x, bc.z, c.pMin.x, c.pMax.x, c.pMin.z, c.pMax.z,
-                        m_s.undo.canUndo() ? "var" : "YOK");
-            m_smokeStep = 100;
-        }
-        return;
-    }
-    if (ui == "pivot") {
-        // Küpün üst yüzüne "Modelde seç" ile pivot konur (tıklama gerçek yoldan).
-        SceneNode* cube = findTop("Küp");
-        if (!cube) { m_smokeStep = 100; return; }
-        if (m_smokeStep == 0) {
-            if (m_smokeFrames < 10 || !m_s.compiled || !m_jobs.empty() || m_vpSize.x <= 0) return;
-            float u = 0.0f, v = 0.0f;
-            if (!screenCentroid(ownUids(*cube), true, u, v)) { std::printf("SMOKE pivot FAIL: küp bulunamadı\n"); m_smokeStep = 100; return; }
-            selectNode(cube->uid);
-            m_s.gizmoOp = 2;
-            m_s.pickPivot = true;
-            m_smokeTo = toScreen(u, v);
-            io.AddMousePosEvent(m_smokeTo.x, m_smokeTo.y);
-            m_smokeStep = 1;
-        } else if (m_smokeStep == 1) {
-            io.AddMouseButtonEvent(0, true);
-            m_smokeStep = 2;
-        } else if (m_smokeStep == 2) {
-            io.AddMouseButtonEvent(0, false);
-            m_smokeStep = 3;
-        } else if (m_smokeStep < 6) {
-            ++m_smokeStep;
-        } else {
-            const AABB c = SceneGraph::nodeWorldBounds(*cube);
-            const Vec3f p = nodePivotWorld(*cube, PivotMode::Center);
-            const bool ok = cube->hasPivot && std::abs(p.y - c.pMax.y) < 1e-3f * std::max(1.0f, c.pMax.y) && !m_s.pickPivot;
-            std::printf("SMOKE pivot %s: özel pivot %s, dünya (%.3f, %.3f, %.3f), küp üstü y=%.3f\n", ok ? "OK" : "FAIL",
-                        cube->hasPivot ? "var" : "yok", p.x, p.y, p.z, c.pMax.y);
-            m_smokeStep = 100;
-        }
-        return;
-    }
-    // reimport: komut satırındaki model içe aktarılır, parçaya malzeme ve dönüşüm verilir,
-    // kaynaktan yenilenir; malzeme ve dönüşüm korunmalı.
-    SceneNode* src = nullptr;
-    for (auto& c : m_s.graph.root()->children)
-        if (!c->sourcePath.empty()) src = c.get();
-    if (m_smokeStep == 0) {
-        if (m_smokeFrames < 10 || !m_jobs.empty() || !src) {
-            if (m_smokeFrames > 600) { std::printf("SMOKE reimport FAIL: kaynaklı model yok\n"); m_smokeStep = 100; }
-            return;
-        }
-        m_smokeMaterial = std::make_shared<DisneyMaterial>(Color3f(0.1f, 0.8f, 0.2f), 0.0f, 0.4f, 0.5f);
-        eachMesh(*src, [&](SceneNode& n) { n.material = m_smokeMaterial; });
-        src->localTransform = Transform::translate(Vec3f(0.3f, 0.0f, -0.2f)) * Transform::scale(Vec3f(0.002f));
-        m_smokeMatrix = src->localTransform.matrix();
-        m_smokeUid = src->uid;
-        reimportSource(src->uid);
-        m_smokeStep = 1;
-    } else if (m_smokeStep == 1) {
-        if (!m_jobs.empty() || !src || src->uid == m_smokeUid) {
-            if (m_smokeFrames > 900) { std::printf("SMOKE reimport FAIL: yenileme tamamlanmadı\n"); m_smokeStep = 100; }
-            return;
-        }
-        size_t parts = 0, kept = 0;
-        eachMesh(*src, [&](SceneNode& n) { ++parts; kept += n.material == m_smokeMaterial ? 1 : 0; });
-        bool sameXf = true;
-        const Mat4f m = src->localTransform.matrix();
-        for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 4; ++c) sameXf = sameXf && std::abs(m(r, c) - m_smokeMatrix(r, c)) < 1e-6f;
-        const bool ok = parts > 0 && kept == parts && sameXf && m_s.selUid == src->uid;
-        std::printf("SMOKE reimport %s: %zu parça, %zu malzeme korundu, dönüşüm %s, seçim %s\n", ok ? "OK" : "FAIL", parts, kept,
-                    sameXf ? "aynı" : "FARKLI", m_s.selUid == src->uid ? "yeni düğümde" : "KAYIP");
-        m_smokeStep = 100;
-    }
+void Application::togglePanels() {
+    const bool show = !m_s.showLibrary && !m_s.showInspector;
+    m_s.showLibrary = m_s.showInspector = show;
+}
+
+// Taşı, döndür, ölçekle ya da seç'e geçince doku ve malzeme kipleri kapanır: aynı anda tek araç etkindir.
+void Application::setTool(int gizmoOp) {
+    m_s.gizmoOp = gizmoOp;
+    m_s.textureTool = false;
+    m_s.materialPick = 0;
 }
 
 void Application::frame(float dt) {
+    m_inFrame = true;
+    if (m_themePending) {
+        ui::setTheme(*m_themePending);
+        ui::applyTheme(m_s.dpiScale);
+        m_frame.setColors(ui::palette().bg0, ui::palette().light);
+        m_themePending.reset();
+    }
     m_s.fps = m_s.fps * 0.92f + 0.08f * (dt > 0.0f ? 1.0f / dt : 0.0f);
     if (m_s.statusTimer > 0.0f) {
         m_s.statusTimer -= dt;
@@ -698,7 +692,8 @@ void Application::frame(float dt) {
             for (const auto& entry : m_fileWatcher.poll(m_s.graph)) reimportSource(entry.nodeUid);
         }
     }
-    tickLookBatch();
+    tickFinalSnapshot(); // tickBatch sıradakini başlatmadan önce
+    tickBatch();
     tickAutosave(dt);
     compileIfDirty();
 
@@ -707,18 +702,27 @@ void Application::frame(float dt) {
     if (m_s.settings.tmo == ToneMapOperator::Ocio) setOcioView(m_s.settings.ocio); // değişmediyse etkisiz
     m_s.viewport.setDisplay(m_s.settings.tmo, m_s.settings.displayEV());
     m_s.viewport.setImager(m_s.imager);
+    if (m_s.lightMixSolo >= static_cast<int>(m_mixChannels.size())) m_s.lightMixSolo = -1;
+    m_s.viewport.setLightMix(m_s.lightMix, m_s.lightMix ? lightMixGains(m_mixChannels, m_s.lights, m_s.environment, m_s.lightMixSolo)
+                                                        : std::vector<Color3f>{});
     m_s.viewport.setSettings(m_s.settings);
     m_s.viewport.setDenoise(m_s.denoise);
     m_s.viewport.setTargetSpp(m_s.previewSpp);
     m_s.viewport.setDevice(m_s.output.device);
     m_s.viewport.setTransparentPreview(m_s.environment.background.mode == Background::Mode::Transparent);
     // GPU modlarında ışın izleyici durur (CPU boşa yanmasın); sahne yine derlenir (seçim ışınları için).
-    m_s.viewport.setPaused(m_s.finalJob.active.load() || isRasterMode(m_s.viewMode));
+    m_s.viewport.setPaused(m_s.finalJob.active.load() || isRasterMode(m_s.viewMode) || studioHoldsViewport());
     uploadViewportFrame();
 
     ImGui_ImplOpenGL3_NewFrame();
+    const int queued = ImGui::GetCurrentContext()->InputEventsQueue.Size;
     ImGui_ImplGlfw_NewFrame();
-    if (!m_opts.screenshotPath.empty()) smokeInput(); // duman testleri: gerçek fare olayları (arka uçtan sonra)
+    if (!m_opts.screenshotPath.empty()) {
+        // Pencere odağı alırsa arka uç geri çağırmalar kapalıyken bile her karede gerçek imlecin yerini ekler;
+        // o olaylar atılır, yoksa duman testinin sürüklemesi yarıda başka yere sıçrar.
+        ImGui::GetCurrentContext()->InputEventsQueue.resize(queued);
+        smokeInput();
+    }
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
     handleShortcuts();
@@ -730,9 +734,21 @@ void Application::frame(float dt) {
     drawRenderDialog();
     drawImportDialog();
     drawMaterialTemplatesWindow();
+    drawMaterialStudio();
+    drawTextureSetsWindow();
+    drawDeleteMaterialPrompt();
+    drawUvEditor();
+    drawShots();
     drawAboutWindows();
+    drawHome();
     drawDocumentDialogs();
     drawCommandPalette();
+    ui::DrawFloatingShadows();
+    if (m_splashFade > 0.0f) {
+        const float k = m_splashFade * m_splashFade;
+        drawSplashArt(ImGui::GetForegroundDrawList(), ImVec2(0, 0), ImGui::GetIO().DisplaySize, k);
+        m_splashFade = std::max(0.0f, m_splashFade - std::min(dt, 0.05f) * 3.0f);
+    }
     ImGui::Render();
     renderRasterView();
 
@@ -743,16 +759,23 @@ void Application::frame(float dt) {
     glClearColor(bg.x, bg.y, bg.z, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    m_inFrame = false;
 }
 
 int Application::run() {
     initWindow();
     initImGui();
+    beginSplash();
+    m_splashShown = glfwGetTime();
+    initGraphics();
+    splashStep(0.25f, "Malzemeler, ortamlar ve stüdyolar yükleniyor");
     loadAssets();
+    splashStep(0.5f, "Işın izleyici hazırlanıyor");
     m_s.viewport.start();
     // Ekran görüntüsü modunda kapalı (testler port açmasın); --ui livelink bunu dener.
     setLiveLink(m_s.liveLinkEnabled && (m_opts.screenshotPath.empty() || m_opts.uiState == "livelink"));
 
+    splashStep(0.7f, m_opts.openPath.empty() ? "Sahne kuruluyor" : ("Açılıyor: " + ui::fileName(m_opts.openPath)).c_str());
     if (!m_opts.openPath.empty()) {
         if (isSupportedModelFile(m_opts.openPath)) importModel(m_opts.openPath, false);
         else openProject(m_opts.openPath);
@@ -760,8 +783,10 @@ int Application::run() {
         loadCornellScene();
     } else if (m_opts.scene == "empty") {
         newScene();
-    } else {
+    } else if (m_opts.scene == "sample") {
         loadSampleScene();
+    } else {
+        loadShowcaseScene();
     }
     // Ekran görüntüsü / tanıtım için hazır arayüz durumları (--ui ...).
     const std::string& ui = m_opts.uiState;
@@ -784,6 +809,50 @@ int Application::run() {
         m_s.output.path = pathToUtf8(fs::temp_directory_path() / "photon_final_smoke.png");
         startFinalRender();
     }
+    else if (ui == "uvedit" || ui == "uvview" || ui == "texdrag" || ui == "uvtile" || ui == "uvhandles") {
+        // Doku yerleşimi: küp ahşap (kutu UV), küreler dokulu; UV penceresi / kontrol deseni / sürükleme.
+        auto assign = [&](const char* node, const char* preset, float repeat) {
+            const MaterialPreset* p = m_s.materials.findById(preset);
+            auto set = [&](auto&& self, SceneNode& n) -> void {
+                if (n.mesh && p) {
+                    n.material = MaterialLibrary::createMaterial(*p);
+                    if (auto* d = dynamic_cast<DisneyMaterial*>(n.material.get())) {
+                        d->setTextureMapping(DisneyMaterial::TextureMapping::UV);
+                        d->setTextureScale(repeat);
+                    }
+                    if (n.uvProjection.mode == UvProjection::Mode::Original && std::string(node) == "Küp") {
+                        UvProjection box;
+                        box.mode = UvProjection::Mode::Box;
+                        n.setUvProjection(box);
+                    }
+                }
+                for (auto& c : n.children) self(self, *c);
+            };
+            for (auto& c : m_s.graph.root()->children)
+                if (c->name == node) {
+                    set(set, *c);
+                    if (std::string(node) == "Küp") selectNode(c->uid);
+                }
+        };
+        assign("Altın Küre", "metal_plate", 2.0f);
+        assign("Küp", "wood_table", 1.0f);
+        m_smokeRepeat = 1.0f;
+        rebuildScene();
+        m_s.rightTab = 1;
+        m_s.showUvEditor = ui == "uvedit" || ui == "uvhandles";
+        m_s.textureTool = ui == "texdrag";
+        if (ui == "uvview") setViewMode(ViewMode::Uv);
+    }
+    else if (ui == "array" || ui == "dims") {
+        // Dizi penceresi ve önizleme kutuları / ölçü çizgileri.
+        for (auto& c : m_s.graph.root()->children)
+            if (c->name == (ui == "dims" ? "Küp" : "Altın Küre")) selectNode(c->uid);
+        m_s.showArray = ui == "array";
+        m_s.showDimensions = ui == "dims";
+        m_arraySpec.mode = ArraySpec::Mode::Circle;
+        m_arraySpec.count = 9;
+        m_s.rightTab = 0;
+    }
     else if (ui == "surfacedrag") {
         // Yüzeye oturarak taşıma duman testi: altın küre seçili, kip açık; sürükleme smokeInput'ta.
         for (auto& c : m_s.graph.root()->children)
@@ -795,6 +864,7 @@ int Application::run() {
     else if (ui == "reimport" || ui == "pivot") m_s.rightTab = 0; // adımlar smokeInput'ta
     else if (ui == "shortcuts") m_s.showShortcuts = true;
     else if (ui == "about") m_s.showAbout = true;
+    else if (ui == "home") m_s.showHome = true;
     else if (ui == "multi" || ui == "group") {
         // Krom + cam küre birlikte seçili; "group" ayrıca gruplar (sahne paneli görsel kontrolü).
         for (auto& c : m_s.graph.root()->children)
@@ -863,6 +933,44 @@ int Application::run() {
         frameSelection();
     }
     else if (ui == "material") { selectFirst(); m_s.rightTab = 1; }
+    else if (ui == "studio" || ui == "studiomake") openMaterialStudio();
+    else if (ui == "studioglass") {
+        for (const MaterialStarter& m : materialStarters(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "textures")))
+            if (m.preset.id == "start_glass") openMaterialStudio(MaterialPreset(m.preset), true);
+        m_studio.shape = PreviewShape::Ring;
+    }
+    else if (ui == "minelist") {
+        // Kütüphanede "Benim malzemelerim" boşken.
+        m_s.materialCategory = "\x01" "mine";
+    }
+    else if (ui == "studioedit" || ui == "mappick" || ui == "studiosave" || ui == "studiospec") {
+        // Atölye dokulu bir malzemeyle açık; "studiospec" aynı malzeme Specular/Parlaklık iş akışında.
+        if (const MaterialPreset* p = m_s.materials.findById(ui == "studiosave" ? "metal_plate" : ui == "studioedit" || ui == "mappick" ? "red_leather" : "wood_table")) openMaterialStudio(MaterialPreset(*p), true);
+        if (auto d = std::dynamic_pointer_cast<DisneyMaterial>(m_studio.mat); d && ui == "studiospec") setSpecGlossWorkflow(*d, true);
+    }
+    else if (ui == "texsets" || ui == "texsetmake") {
+        openTextureSets(imagesInFolder(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "textures")));
+        for (size_t i = 0; i < m_texSets.sets.size(); ++i) m_texSets.pick[i] = m_texSets.sets[i].files.size() > 1 ? 1 : 0;
+    }
+    else if (ui == "matedit") {
+        // Malzeme sekmesi dokulu bir parçayla.
+        for (auto& c : m_s.graph.root()->children)
+            if (c->name == "Altın Küre")
+                if (const MaterialPreset* p = m_s.materials.findById("metal_plate")) {
+                    std::function<SceneNode*(SceneNode&)> first = [&](SceneNode& n) -> SceneNode* {
+                        if (n.material) return &n;
+                        for (auto& k : n.children)
+                            if (SceneNode* f = first(*k)) return f;
+                        return nullptr;
+                    };
+                    if (SceneNode* n = first(*c)) {
+                        n->material = MaterialLibrary::createMaterial(*p);
+                        selectNode(n->uid);
+                    }
+                }
+        rebuildScene();
+        m_s.rightTab = 1;
+    }
     else if (ui == "object") { selectFirst(); m_s.rightTab = 0; m_s.gizmoOp = 1; }
     else if (ui == "env") { m_s.rightTab = 2; m_s.leftTab = 1; }
     else if (ui == "light") { selectLight(0); m_s.leftTab = 2; }
@@ -905,6 +1013,13 @@ int Application::run() {
         m_s.documentDirty = true;
         confirmDiscard([] {});
     }
+    else if (ui == "timeline") {
+        storeShot(-1);
+        m_s.camera.phi += 0.7f;
+        storeShot(-1);
+        buildTrackFromSavedCameras();
+    }
+    else if (ui == "import") requestImport({"perfume_bottle.obj"});
     else if (ui == "looks" || ui == "lookbatch") {
         // Üç renk seçeneği: kırmızı (örnek sahne), mavi metalik, krom yerine bakır ve cam küre gizli.
         // "looks" ilkini uygulanmış gösterir; "lookbatch" üçünü küçük çözünürlükte sırayla render eder.
@@ -941,7 +1056,7 @@ int Application::run() {
             m_s.output.spp = 8;
             m_s.output.format = 0;
             m_s.output.path = pathToUtf8(fs::temp_directory_path() / "photon_looks_smoke.png");
-            startLookBatch({0, 1, 2});
+            startBatch({0, 1, 2}, {});
         }
     }
     else if (ui == "labels" || ui == "labeldrop") {
@@ -1011,6 +1126,7 @@ int Application::run() {
     m_ownsRecovery = m_opts.screenshotPath.empty() || ui == "autosave" || ui == "recovery" || ui == "recovered";
     std::error_code recoveryError;
     m_recoveryPending = m_ownsRecovery && fs::exists(recoveryFile(), recoveryError);
+    if (m_opts.screenshotPath.empty() && m_opts.openPath.empty() && !m_recoveryPending) m_s.showHome = m_s.homeAtStart;
     if (ui == "recovered" && m_recoveryPending) {
         m_recoveryPending = false;
         openProject(pathToUtf8(recoveryFile()), true);
@@ -1020,8 +1136,11 @@ int Application::run() {
         saveProject();
     }
 
-    auto last = std::chrono::steady_clock::now();
-    const auto started = last;
+    endSplash();
+    if (m_opts.uiState == "splash") return 0; // görüntü splashStep'te alındı
+    m_running = true;
+    m_lastFrame = std::chrono::steady_clock::now();
+    const auto started = m_lastFrame;
     int frames = 0;
     while (!glfwWindowShouldClose(m_window)) {
         glfwPollEvents();
@@ -1039,8 +1158,8 @@ int Application::run() {
             continue;
         }
         const auto now = std::chrono::steady_clock::now();
-        const float dt = std::chrono::duration<float>(now - last).count();
-        last = now;
+        const float dt = std::chrono::duration<float>(now - m_lastFrame).count();
+        m_lastFrame = now;
         frame(dt);
         ++frames;
 
@@ -1098,13 +1217,17 @@ int Application::run() {
                                   (m_opts.uiState == "labeldrop" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "animrender" && !m_animSmokeStarted) ||
                                   (m_opts.uiState == "protools" && !m_animSmokeStarted) ||
-                                  ((m_opts.uiState == "surfacedrag" || m_opts.uiState == "reimport" ||
-                                    m_opts.uiState == "pivot") && m_smokeStep < 100) ||
+                                  (isSmokeUi(m_opts.uiState) && m_smokeStep < 100) ||
                                   (m_opts.uiState == "livelink" && m_liveUpdates < 1); // bir yerinde güncelleme bekle
-            const bool ready = frames > 30 && !st.interactive && (gpuView || st.converged || st.spp >= m_opts.screenshotSpp) &&
+            const bool studio = studioHoldsViewport(); // viewport durur, beklenen atölyenin önizlemesidir
+            const bool ready = frames > 30 && (studio ? m_studio.preview.progress() >= 1.0f && m_studio.shown == m_studio.rev : !st.interactive && (gpuView || st.converged || st.spp >= m_opts.screenshotSpp)) &&
                                m_jobs.empty() && !m_s.thumbs.busy() && !m_s.finalJob.active.load() &&
-                               !lookBatchActive() && !waitAnim;
+                               !batchActive() && !waitAnim;
             if (ready || elapsed > m_opts.screenshotTimeout) {
+                if (!ready)
+                    std::printf("Zaman aşımı: %d kare, etkileşim %d, %d örnek, %zu iş, küçük resim %d, son render %d, bekleyen adım %d\n", frames,
+                                st.interactive ? 1 : 0, st.spp, m_jobs.size(), m_s.thumbs.busy() ? 1 : 0, m_s.finalJob.active.load() ? 1 : 0,
+                                waitAnim ? 1 : 0);
                 takeScreenshot(m_opts.screenshotPath);
                 glfwSwapBuffers(m_window);
                 break;
@@ -1120,7 +1243,12 @@ int Application::run() {
             lastTitle = title;
         }
     }
+    m_running = false;
     m_cleanExit = true;
+    if (m_opts.screenshotPath.empty() && m_frame.active()) {
+        m_windowPlacement = m_frame.placement();
+        savePrefs();
+    }
     return 0;
 }
 

@@ -190,17 +190,13 @@ json materialJsonBody(const Material& mat, const PathMap& paths) {
         j["diffuseTransmission"] = d->diffuseTransmission();
         j["emission"] = col3(d->emission());
         json maps = json::object();
-        if (!d->albedoMap().empty()) maps["albedo"] = paths(d->albedoMap());
-        if (!d->normalMap().empty()) maps["normal"] = paths(d->normalMap());
-        if (!d->roughnessMap().empty()) maps["roughness"] = paths(d->roughnessMap());
-        if (!d->metalnessMap().empty()) maps["metalness"] = paths(d->metalnessMap());
-        if (!d->opacityMap().empty()) maps["opacity"] = paths(d->opacityMap());
-        if (!d->emissionMap().empty()) maps["emission"] = paths(d->emissionMap());
-        if (!d->displacementMap().empty()) maps["displacement"] = paths(d->displacementMap());
+        const MaterialPreset preset = MaterialLibrary::presetFromMaterial(mat, "");
+        for (const auto& [key, map] : presetMapSlots(preset))
+            if (!map.empty()) maps[key] = paths(map);
         if (!maps.empty()) j["maps"] = maps;
         j["mapping"] = d->textureMapping() == DisneyMaterial::TextureMapping::Box ? "box" : "uv";
         j["texScale"] = d->textureScale();
-        presetAdvancedToJson(MaterialLibrary::presetFromMaterial(mat, ""), j);
+        presetAdvancedToJson(preset, j);
     } else if (const auto* g = dynamic_cast<const Dielectric*>(&mat)) {
         j["type"] = "glass";
         j["ior"] = g->ior();
@@ -274,16 +270,19 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
     d->setTextureMapping(j.value("mapping", std::string("uv")) == "box" ? DisneyMaterial::TextureMapping::Box
                                                                          : DisneyMaterial::TextureMapping::UV);
     d->setTextureScale(j.value("texScale", 1.0f));
-    if (auto maps = j.find("maps"); maps != j.end() && maps->is_object()) {
-        if (maps->contains("albedo")) d->setAlbedoMap(resolvePath((*maps)["albedo"].get<std::string>(), base));
-        if (maps->contains("normal")) d->setNormalMap(resolvePath((*maps)["normal"].get<std::string>(), base));
-        if (maps->contains("roughness")) d->setRoughnessMap(resolvePath((*maps)["roughness"].get<std::string>(), base));
-        if (maps->contains("metalness")) d->setMetalnessMap(resolvePath((*maps)["metalness"].get<std::string>(), base));
-        if (maps->contains("opacity")) d->setOpacityMap(resolvePath((*maps)["opacity"].get<std::string>(), base));
-        if (maps->contains("emission")) d->setEmissionMap(resolvePath((*maps)["emission"].get<std::string>(), base));
-        if (maps->contains("displacement"))
-            d->setDisplacementMap(resolvePath((*maps)["displacement"].get<std::string>(), base));
-    }
+    MaterialPreset files;
+    if (auto maps = j.find("maps"); maps != j.end() && maps->is_object())
+        for (auto& [key, map] : presetMapSlots(files))
+            if (auto it = maps->find(key); it != maps->end() && it->is_string()) *map = resolvePath(it->get<std::string>(), base);
+    presetAdvancedFromJson(j, files);
+    d->setPbrMaps(files.pbr); // haritalardan önce: kanal seçimi yüklemede uygulanır
+    if (!files.albedoMap.empty()) d->setAlbedoMap(files.albedoMap);
+    if (!files.normalMap.empty()) d->setNormalMap(files.normalMap);
+    if (!files.roughnessMap.empty()) d->setRoughnessMap(files.roughnessMap);
+    if (!files.metalnessMap.empty()) d->setMetalnessMap(files.metalnessMap);
+    if (!files.opacityMap.empty()) d->setOpacityMap(files.opacityMap);
+    if (!files.emissionMap.empty()) d->setEmissionMap(files.emissionMap);
+    if (!files.displacementMap.empty()) d->setDisplacementMap(files.displacementMap);
     applyAdvanced(*d);
     return d;
 }
@@ -341,6 +340,8 @@ VolumeParams volumeParamsFromJson(const json& j) {
     return p;
 }
 
+constexpr const char* kUvModes[] = {"original", "box", "planar", "cylindrical", "spherical"};
+
 json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
     json j;
     j["name"] = n.name;
@@ -380,6 +381,9 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
         j["explodeOffset"] = vec3(n.explodeOffset);
     if (n.explodeStep > 0) j["explodeStep"] = n.explodeStep;
     if (n.hasPivot) j["pivot"] = vec3(n.pivot); // özel pivot, düğümün yerel uzayında
+    // Üretilmiş UV: geometri asıl UV'leriyle yazılır, açılışta yeniden üretilir.
+    if (const UvProjection& u = n.uvProjection; u.active())
+        j["uvProjection"] = {{"mode", kUvModes[static_cast<int>(u.mode)]}, {"axis", u.axis}, {"tile", u.tile}, {"scale", vec3(u.scale)}};
     if (const ExplodeSettings& e = n.explode; e.amount > 0.0f) {
         static const char* kDir[] = {"radial", "x", "y", "z"};
         static const char* kLevel[] = {"children", "parts", "tree"};
@@ -417,15 +421,16 @@ json nodeJson(const SceneNode& n, SaveCtx& ctx, bool insideSource) {
         j["volume"] = volumeParamsJson(n.volumeParams);
     }
     if (packaging && n.type == SceneNodeType::Mesh && n.mesh) {
-        j["geometry"] = {{"bin", ctx.paths.hooks->storeMesh(*n.mesh)}};
+        j["geometry"] = {{"bin", ctx.paths.hooks->storeMesh(*n.sourceMesh())}};
     } else if (n.type == SceneNodeType::Mesh && n.mesh && !(insideSource && n.sourceIndex >= 0)) {
         // Kaynak dosyadan gelmeyen mesh'lerin geometrisi projeye gömülür (ör. Cornell kutusu).
         json g;
         json p = json::array(), nn = json::array(), uv = json::array(), idx = json::array();
-        for (const auto& v : n.mesh->positions()) { p.push_back(v.x); p.push_back(v.y); p.push_back(v.z); }
-        for (const auto& v : n.mesh->normals()) { nn.push_back(v.x); nn.push_back(v.y); nn.push_back(v.z); }
-        for (const auto& v : n.mesh->uvs()) { uv.push_back(v.x); uv.push_back(v.y); }
-        for (uint32_t i : n.mesh->indices()) idx.push_back(i);
+        const TriangleMesh& mesh = *n.sourceMesh();
+        for (const auto& v : mesh.positions()) { p.push_back(v.x); p.push_back(v.y); p.push_back(v.z); }
+        for (const auto& v : mesh.normals()) { nn.push_back(v.x); nn.push_back(v.y); nn.push_back(v.z); }
+        for (const auto& v : mesh.uvs()) { uv.push_back(v.x); uv.push_back(v.y); }
+        for (uint32_t i : mesh.indices()) idx.push_back(i);
         g["p"] = std::move(p);
         g["n"] = std::move(nn);
         g["uv"] = std::move(uv);
@@ -459,6 +464,16 @@ void applyCommon(SceneNode& n, const json& j, LoadCtx& ctx) {
     n.explodeStep = std::max(0, j.value("explodeStep", 0));
     n.hasPivot = j.contains("pivot");
     n.pivot = readVec3(j, "pivot", Vec3f(0.0f));
+    if (auto uj = j.find("uvProjection"); uj != j.end() && uj->is_object()) {
+        UvProjection u;
+        const std::string mode = uj->value("mode", std::string("original"));
+        for (int i = 0; i < 5; ++i)
+            if (mode == kUvModes[i]) u.mode = static_cast<UvProjection::Mode>(i);
+        u.axis = std::clamp(uj->value("axis", 1), 0, 2);
+        u.tile = std::max(0.0f, uj->value("tile", 0.0f));
+        u.scale = readVec3(*uj, "scale", Vec3f(1.0f));
+        n.setUvProjection(u); // gömülü geometri henüz okunmadıysa yalnız ayar saklanır
+    }
     n.explode = ExplodeSettings{};
     if (auto ej = j.find("explode"); ej != j.end() && ej->is_object()) {
         ExplodeSettings& e = n.explode;
@@ -606,6 +621,7 @@ std::unique_ptr<SceneNode> nodeFromJson(const json& j, LoadCtx& ctx) {
         applyCommon(*n, j, ctx);
         if (j.contains("geometry")) n->mesh = meshFromJson(j["geometry"], n->material.get(), ctx);
         if (!n->mesh) return nullptr;
+        if (n->uvProjection.active()) n->setUvProjection(n->uvProjection);
     } else if (type == "sphere") {
         n = std::make_unique<SceneNode>("Küre", SceneNodeType::Sphere);
         applyCommon(*n, j, ctx);
@@ -706,6 +722,8 @@ json lightJson(const LightDesc& d, const PathMap& paths) {
         if (!d.iesPath.empty()) j["ies"] = paths(d.iesPath);
     }
     if (!d.lightGroup.empty()) j["lightGroup"] = d.lightGroup;
+    if (d.mixGain != 1.0f) j["mixGain"] = d.mixGain;
+    if (d.mixTint.r != 1.0f || d.mixTint.g != 1.0f || d.mixTint.b != 1.0f) j["mixTint"] = col3(d.mixTint);
     if (!d.lightLink.isDefault()) {
         json ll;
         if (d.lightLink.mode != LightLinkSet::Mode::All) {
@@ -752,6 +770,8 @@ LightDesc lightFromJson(const json& j, const fs::path& base, const std::unordere
     d.coneBlend = j.value("coneBlend", d.coneBlend);
     d.iesPath = resolvePath(j.value("ies", std::string()), base);
     d.lightGroup = j.value("lightGroup", std::string());
+    d.mixGain = std::max(0.0f, j.value("mixGain", 1.0f));
+    d.mixTint = readCol3(j, "mixTint", d.mixTint);
     if (auto ll = j.find("lightLink"); ll != j.end() && ll->is_object()) {
         auto remapList = [&](const char* key) {
             std::vector<uint64_t> out;
@@ -780,6 +800,7 @@ json environmentJson(const EnvironmentDesc& e, const PathMap& paths) {
     j["horizon"] = col3(e.horizon);
     j["rotation"] = e.rotationDeg;
     j["intensity"] = e.intensity;
+    if (e.mixGain != 1.0f) j["mixGain"] = e.mixGain;
     const char* mode = e.background.mode == Background::Mode::Color ? "color"
                      : e.background.mode == Background::Mode::Transparent ? "transparent" : "environment";
     j["background"] = {{"mode", mode}, {"color", col3(e.background.color)}};
@@ -804,6 +825,7 @@ EnvironmentDesc environmentFromJson(const json& j, const fs::path& base) {
     e.horizon = readCol3(j, "horizon", e.horizon);
     e.rotationDeg = j.value("rotation", 0.0f);
     e.intensity = j.value("intensity", 1.0f);
+    e.mixGain = std::max(0.0f, j.value("mixGain", 1.0f));
     if (auto b = j.find("background"); b != j.end() && b->is_object()) {
         const std::string m = b->value("mode", std::string("environment"));
         e.background.mode = m == "color" ? Background::Mode::Color

@@ -13,6 +13,8 @@
 #pragma once
 
 #include "core/math/mat.h"
+#include "core/math/texture_placement.h"
+#include "materials/pbr_maps.h"
 #include "core/math/vec.h"
 #include "core/color/spectrum.h"
 #include "core/image/image.h"
@@ -29,13 +31,15 @@ namespace photon {
 
 /// Viewport görüntü modu. Render ve Kil ışın izleyiciyle, diğerleri GPU ile çizilir.
 /// Sayısal değerler kalıcıdır (yeni mod sona eklenir); menüde ve Z döngüsünde kViewModeOrder sırası.
-enum class ViewMode { Render = 0, Clay, Solid, Wire, Normals, Realtime };
-constexpr int kViewModeCount = 6;
+enum class ViewMode { Render = 0, Clay, Solid, Wire, Normals, Realtime, Uv };
+constexpr int kViewModeCount = 7;
 constexpr ViewMode kViewModeOrder[kViewModeCount] = {ViewMode::Render, ViewMode::Realtime, ViewMode::Clay,
-                                                     ViewMode::Solid, ViewMode::Wire, ViewMode::Normals};
+                                                     ViewMode::Solid, ViewMode::Wire, ViewMode::Normals,
+                                                     ViewMode::Uv};
 const char* viewModeName(ViewMode m);
 inline bool isRasterMode(ViewMode m) {
-    return m == ViewMode::Solid || m == ViewMode::Wire || m == ViewMode::Normals || m == ViewMode::Realtime;
+    return m == ViewMode::Solid || m == ViewMode::Wire || m == ViewMode::Normals || m == ViewMode::Realtime ||
+           m == ViewMode::Uv;
 }
 
 class RasterView {
@@ -53,9 +57,11 @@ public:
         float ior = 1.5f;
         Color3f tint{1.0f};            ///< camın geçirgenlik rengi
         std::shared_ptr<const Image> albedo, roughnessMap, metalnessMap, normalMap, opacityMap;
+        PbrMaps maps;                  ///< kanal aralıkları, ton, normal biçimi, Specular/Glossiness
+        PbrImages extra;               ///< bu görünüm AO, kabartma, yansıma rengi ve vernik haritasını çizer
         float opacity = 1.0f;          ///< Kesik yüzey: alpha hashing (bkz. PBR fragment shader)
         bool boxMapping = false;
-        float texScale = 1.0f;
+        TextureMatrix tex;             ///< Yüzey UV'si → doku (DisneyMaterial::textureTransform)
     };
     /// Gerçek zamanlı modda etiket izdüşümü (LabeledMaterial ile aynı 3 izdüşüm: düzlem, silindir, küre).
     struct Label {
@@ -136,6 +142,12 @@ public:
     /// ImGui'de uv (0,1)-(1,0) ile çevrilerek gösterilir.
     unsigned int render(const Frame& f, const std::vector<Item>& items, ViewMode mode, bool overlay);
 
+    /// Son UV görünümünde dokusu düzgün görünmeyecek (UV'siz) parça sayısı.
+    int partsWithoutUv() const { return m_noUvParts; }
+    /// Görüntünün ekran kopyası (ImGui'de göstermek için; tekrar sarmalı, en çok 2048 piksel).
+    /// @p srgb: renk dokusu; false: veri dokusu (normal, pürüzlülük) olduğu gibi.
+    unsigned int previewTexture(const std::shared_ptr<const Image>& image, bool srgb);
+
     /// GPU viewport HDR ton eşleme gölgelendiricisi kullanılabilir mi (F3.5).
     bool canTonemap() const { return m_ready && m_progTonemap != 0 && m_emptyVao != 0; }
     /// Doğrusal HDR RGBA32F tamponunu GPU'ya yükler, seçili ton eğrisi + sRGB + TPDF titreşim uygular
@@ -148,6 +160,7 @@ private:
     struct GpuMesh {
         unsigned int vao = 0, vbo = 0, ibo = 0;
         int indexCount = 0;
+        bool uvOk = false;
         std::weak_ptr<const TriangleMesh> source; ///< Mesh silinince GPU kopyası da bırakılır
     };
     struct GpuTexture {
@@ -160,7 +173,7 @@ private:
         std::weak_ptr<const Image> alphaSource;
     };
     GpuMesh* upload(const std::shared_ptr<const TriangleMesh>& mesh);
-    unsigned int texture(const std::shared_ptr<const Image>& image, bool srgb);
+    unsigned int texture(const std::shared_ptr<const Image>& image, int slot);
     unsigned int labelTexture(const std::shared_ptr<const Image>& color, const std::shared_ptr<const Image>& alpha);
     void purge();
     bool ensureTargets(int w, int h);
@@ -173,6 +186,7 @@ private:
     bool m_ready = false;
     unsigned int m_progShade = 0;      ///< Katı + normal (uMode ile)
     unsigned int m_progFlat = 0;       ///< Tek renk (tel kafes, ızgara, derinlik ön geçişi)
+    bool m_extraMaps = false;          ///< 20 doku birimi var: AO, kabartma, yansıma rengi, vernik haritaları
     unsigned int m_progPbr = 0;        ///< Gerçek zamanlı yüzeyler (v2: HDR MRT + LTC + IES)
     unsigned int m_progDepth = 0;      ///< Gölge haritası
     unsigned int m_progBg = 0;         ///< Arka plan (ortam ya da renk), doğrusal HDR
@@ -203,7 +217,9 @@ private:
     static constexpr int kShadowAtlas = 2 * kShadowSize;  ///< 2×2 atlas: en çok 4 gölgeli ışık
     static constexpr int kBloomLevels = 5;
     static constexpr int kHiZLevels = 5;
-    std::unordered_map<const Image*, GpuTexture> m_textures[2]; ///< [0] doğrusal, [1] sRGB
+    std::unordered_map<const Image*, GpuTexture> m_textures[3]; ///< [0] doğrusal, [1] sRGB, [2] ekran kopyası (sRGB baytlar)
+    std::shared_ptr<const Image> m_uvChecker;  ///< UV görünümünün deseni
+    int m_noUvParts = 0;
     std::unordered_map<const Image*, LabelGpuTexture> m_labelTextures; ///< RGBA (sRGB + alfa) etiket dokuları
     unsigned int m_gridVao = 0, m_gridVbo = 0;
     int m_gridVerts = 0;

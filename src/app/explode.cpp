@@ -230,7 +230,7 @@ void Application::drawExplodeSection(SceneNode& node) {
         ui::EndProps();
     }
     const int frames = explodeFrameCount();
-    ImGui::BeginDisabled(m_s.finalJob.active.load() || lookBatchActive());
+    ImGui::BeginDisabled(m_s.finalJob.active.load() || batchActive());
     if (ui::PrimaryButton(ICON_CLAPPERBOARD "  Animasyonu render et", ImVec2(-FLT_MIN, 0)))
         startExplodeAnimationRender(target->uid);
     ImGui::EndDisabled();
@@ -247,7 +247,7 @@ int Application::explodeFrameCount() const {
 // Final modlu oturumla render edilip PNG yazılır (kamera animasyonuyla aynı yol).
 void Application::startExplodeAnimationRender(uint64_t rootUid) {
     FinalRenderJob& job = m_s.finalJob;
-    if (job.active || lookBatchActive()) return;
+    if (job.active || batchActive()) return;
     const SceneNode* target = m_s.graph.findByUid(rootUid);
     if (!target) return;
     joinFinalRender();

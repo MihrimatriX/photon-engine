@@ -229,6 +229,7 @@ std::string computeLookThumbnailKey(const Look& look) {
             mixU64(static_cast<uint64_t>(std::lround(p.metallic * 1000.0f)));
             mixU64(static_cast<uint64_t>(std::lround(p.roughness * 1000.0f)));
             mixStr(p.albedoMap);
+            if (p.pbr != PbrMaps{}) mixStr(presetSignature(p));
         }
     }
     for (const auto& [uid, vis] : look.visibility) {
@@ -238,7 +239,7 @@ std::string computeLookThumbnailKey(const Look& look) {
     if (look.has(Look::Camera) && !look.camera.empty()) mixStr(look.camera.dump());
     if (look.has(Look::Environment)) {
         mixStr(look.environment.hdrPath);
-        mixU64(static_cast<uint64_t>(std::lround(look.environment.intensity * 1000.0f)));
+        mixU64(static_cast<uint64_t>(std::lround(look.environment.intensity * look.environment.mixGain * 1000.0f)));
         mixU64(look.lights.size());
     }
     char buf[20];

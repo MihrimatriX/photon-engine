@@ -568,6 +568,7 @@ TemplateApplyResult applyMaterialTemplate(const MaterialTemplate& t, SceneNode& 
                     p.albedoMap = src.albedoMap;
                     p.boxMapping = src.boxMapping;
                     p.texScale = src.texScale;
+                    p.texPlacement = src.texPlacement;
                 }
                 key = colorKey(c, p.albedoMap);
             }

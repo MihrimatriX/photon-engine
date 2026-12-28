@@ -1,5 +1,6 @@
 // render_session.cpp — Mod politikası: parti boyu, durma koşulları, çıktıların çözülmesi.
 #include "engine/render_session.h"
+#include "core/threading/parallel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,10 @@ void RenderSession::begin(std::shared_ptr<const Camera> camera, const RenderSett
         m_config.passes = false;
         m_warnings.push_back(m_device.info().name + ": render geçişleri desteklenmiyor; yalnız beauty yazılacak");
     }
+    if (m_config.lightGroups && !f.lightPasses) {
+        m_config.lightGroups = false;
+        m_warnings.push_back(m_device.info().name + ": ışık grupları desteklenmiyor; ışık karışımı kapalı");
+    }
     if (m_settings.adaptiveSampling && !f.adaptiveSampling) {
         m_settings.adaptiveSampling = false;
         m_warnings.push_back(m_device.info().name + ": uyarlamalı örnekleme desteklenmiyor; tüm pikseller hedefe kadar");
@@ -53,8 +58,9 @@ void RenderSession::begin(std::shared_ptr<const Camera> camera, const RenderSett
     m_film.resize(w, h);
     if (m_config.aovs) m_aovs.resize(w, h);
     else m_aovs = AovFilms{};
-    if (m_config.passes) {
+    if (m_config.passes || m_config.lightGroups) {
         m_passes = std::make_unique<RenderPassFilms>();
+        m_passes->groupsOnly = !m_config.passes;
         m_passes->resize(w, h);
     } else {
         m_passes.reset();
@@ -116,8 +122,30 @@ bool RenderSession::advance(const std::atomic<bool>* cancel) {
     return true;
 }
 
-Image RenderSession::resolveDenoised(Denoiser& denoiser, Denoiser::Quality quality) const {
+Image RenderSession::resolve() const {
     Image out = m_film.resolve();
+    if (!m_passes) return out;
+    std::vector<std::pair<const Film*, Color3f>> mix;
+    for (size_t g = 0; g < m_passes->lightGroups.size() && g < m_groupGains.size(); ++g) {
+        const Color3f d = m_groupGains[g] - Color3f(1.0f);
+        const Film& f = m_passes->lightGroups[g].second;
+        if ((d.r != 0.0f || d.g != 0.0f || d.b != 0.0f) && f.width() == out.width() && f.height() == out.height()) mix.emplace_back(&f, d);
+    }
+    if (mix.empty()) return out;
+    parallelFor2D(out.width(), out.height(), [&](int x0, int x1, int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                Color3f c = out.getPixel(x, y);
+                for (const auto& [film, d] : mix) c += film->resolvedPixel(x, y) * d;
+                // Kapatılan tek ışıkta beauty − grup yuvarlama hatasıyla sıfırın altına inebilir.
+                out.setPixel(x, y, Color3f(std::max(c.r, 0.0f), std::max(c.g, 0.0f), std::max(c.b, 0.0f)));
+            }
+    }, 64);
+    return out;
+}
+
+Image RenderSession::resolveDenoised(Denoiser& denoiser, Denoiser::Quality quality) const {
+    Image out = resolve();
     if (m_config.aovs) {
         const Image albedo = m_aovs.albedo.resolve();
         const Image normal = m_aovs.normal.resolve();

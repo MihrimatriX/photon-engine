@@ -27,6 +27,8 @@
 //      Kırılma yok. Camlar ayrı bir derinlik atlasına da yazılır: gölgeleri kısmidir (ışın
 //      izleyicide ışığın bir kısmı geçer, kostik olur; opak gölge fazla, hiç gölge az olurdu).
 #include "app/raster_view.h"
+#include "core/image/uv_checker.h"
+#include "geometry/uv_projection.h"
 #include "core/color/transfer.h"
 #include "core/math/transform.h"
 #include "scene/ltc_lut.h"
@@ -141,25 +143,34 @@ bool loadGl() {
 const char* kVertexSrc = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNrm;
+layout(location = 2) in vec2 aUV;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform mat4 uNormal;   // modelin tersi; devrik okunarak ters-devrik olur
 out vec3 vW;
 out vec3 vN;
+out vec2 vUV;
 void main() {
     vec4 w = uModel * vec4(aPos, 1.0);
     vW = w.xyz;
     vN = mat3(uNormal) * aNrm;
+    vUV = aUV;
     gl_Position = uViewProj * w;
 }
 )";
 
 // Katı: yarımküre ortam (üst gök mavisi, alt sıcak gri) + kameranın biraz üstünden
 // gelen ana ışık + yumuşak parlama + kenar ışığı. Malzemenin taban rengi doğrusaldır;
-// çıktı yaklaşık sRGB (1/2.2) kodlanır. Normaller modu: dünya normali → renk.
+// çıktı yaklaşık sRGB (1/2.2) kodlanır. Normaller modu: dünya normali → renk. UV modu: kontrol
+// deseni malzemenin doku yerleşimiyle; UV'si olmayan parça çapraz kırmızı çizgili.
 const char* kShadeSrc = R"(#version 330 core
 in vec3 vW;
 in vec3 vN;
+in vec2 vUV;
+uniform sampler2D tChecker;
+uniform vec4 uTexM;
+uniform vec2 uTexT;
+uniform int uUvKind;   // 0 UV, 1 kutu (dünya), 2 UV yok
 uniform vec3 uEye;
 uniform vec3 uColor;
 uniform vec3 uAccent;
@@ -175,6 +186,23 @@ void main() {
     float diff = max(dot(n, L), 0.0);
     vec3 amb = mix(vec3(0.20, 0.19, 0.18), vec3(0.40, 0.43, 0.48), 0.5 + 0.5 * n.y);
     vec3 base = mix(uColor, uAccent, uSelected * 0.35);
+    if (uMode == 2) {
+        vec2 uv = vUV;
+        if (uUvKind == 1) {
+            vec3 g = normalize(cross(dFdx(vW), dFdy(vW)));
+            if (dot(g, uEye - vW) < 0.0) g = -g;
+            vec3 a = abs(g);
+                // core/math/texture_placement.h boxMapCoord
+            if (a.x >= a.y && a.x >= a.z) uv = vec2(g.x < 0.0 ? vW.z : -vW.z, -vW.y);
+            else if (a.y >= a.z) uv = vec2(vW.x, g.y < 0.0 ? -vW.z : vW.z);
+            else uv = vec2(g.z < 0.0 ? -vW.x : vW.x, -vW.y);
+        }
+        base = texture(tChecker, vec2(dot(uTexM.xy, uv), dot(uTexM.zw, uv)) + uTexT).rgb;
+        if (uUvKind == 2) base = fract((gl_FragCoord.x + gl_FragCoord.y) / 18.0) < 0.5 ? vec3(0.42, 0.06, 0.05) : vec3(0.16, 0.15, 0.15);
+        base = mix(base, uAccent, uSelected * 0.12);
+        oColor = vec4(pow(max(base * (amb * 0.9 + 0.75 * diff), vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
+        return;
+    }
     float spec = pow(max(dot(n, normalize(L + v)), 0.0), 48.0) * 0.22;
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12;
     vec3 c = base * (amb + 0.85 * diff) + vec3(spec) + rim * vec3(0.6, 0.7, 0.8);
@@ -267,10 +295,22 @@ uniform vec3 uEmit;
 uniform int uGlass;        // 0 opak, 1 cam geçirgenlik geçişi, 2 cam yansıma geçişi
 uniform float uIor;
 uniform vec3 uTint;
-uniform int uMaps;         // bit 0 albedo, 1 pürüzlülük, 2 metallik, 3 normal, 4 kutu eşleme, 5 opaklık
+uniform int uMaps;         // bit 0 albedo, 1 pürüzlülük, 2 metallik, 3 normal, 4 kutu eşleme, 5 opaklık,
+                           // 6 Specular/Glossiness, 7 yansıma rengi, 8 AO, 9 kabartma, 10 vernik
+uniform vec4 uMapRange;    // pürüzlülük (alt, fark), metalik (alt, fark)
+uniform vec4 uMapNormal;   // normal gücü x, y (DirectX'te eksi), kabartma gücü, AO gücü
+uniform vec3 uMapTint;
+uniform vec3 uSpecF;
+#ifdef EXTRA_MAPS
+uniform sampler2D tSpecColor;
+uniform sampler2D tAo;
+uniform sampler2D tBump;
+uniform sampler2D tCoat;
+#endif
 uniform float uOpacity;
 uniform sampler2D tOpacity;
-uniform float uTexScale;
+uniform vec4 uTexM;
+uniform vec2 uTexT;
 uniform sampler2D tAlbedo;
 uniform sampler2D tRough;
 uniform sampler2D tMetal;
@@ -555,7 +595,23 @@ mat3 cotangentFrame(vec3 n, vec3 p, vec2 uv) {
     float m = max(dot(t, t), dot(b, b));
     if (m < 1e-30) return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), n);
     float inv = inversesqrt(m);
-    return mat3(t * inv, b * inv, n);
+    return mat3(t * inv, -b * inv, n); // v görüntüde aşağı artar, normal haritasının yeşili yukarı bakar
+}
+// materials/pbr_maps.h specGlossToMetalRough
+void specGlossToMetalRough(vec3 diffuse, vec3 specular, out vec3 base, out float metallic) {
+    const float kD = 0.04;
+    const vec3 w = vec3(0.299, 0.587, 0.114);
+    float oneMinusSpec = 1.0 - max(specular.r, max(specular.g, specular.b));
+    float d = sqrt(dot(w, diffuse * diffuse)), s = sqrt(dot(w, specular * specular));
+    metallic = 0.0;
+    if (s >= kD) {
+        float b = d * oneMinusSpec / (1.0 - kD) + s - 2.0 * kD;
+        float disc = max(b * b - 4.0 * kD * (kD - s), 0.0);
+        metallic = clamp((-b + sqrt(disc)) / (2.0 * kD), 0.0, 1.0);
+    }
+    vec3 fromDiffuse = diffuse * (oneMinusSpec / (1.0 - kD) / max(1.0 - metallic, 1e-4));
+    vec3 fromSpec = (specular - vec3(kD * (1.0 - metallic))) / max(metallic, 1e-4);
+    base = clamp(mix(fromDiffuse, fromSpec, metallic * metallic), 0.0, 1.0);
 }
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -569,29 +625,55 @@ void main() {
     vec3 base = uBase;
     float rough = uRough;
     float metal = uMetal;
-    vec2 uv = vUV * uTexScale;
+    vec2 uv = vUV;
     if ((uMaps & 16) != 0) {
         vec3 a = abs(ng);
-        uv = ((a.x >= a.y && a.x >= a.z) ? vW.zy : (a.y >= a.z ? vW.xz : vW.xy)) * uTexScale;
+        // core/math/texture_placement.h boxMapCoord
+        if (a.x >= a.y && a.x >= a.z) uv = vec2(ng.x < 0.0 ? vW.z : -vW.z, -vW.y);
+        else if (a.y >= a.z) uv = vec2(vW.x, ng.y < 0.0 ? -vW.z : vW.z);
+        else uv = vec2(ng.z < 0.0 ? -vW.x : vW.x, -vW.y);
     }
+    uv = vec2(dot(uTexM.xy, uv), dot(uTexM.zw, uv)) + uTexT;
     float alpha = uOpacity;
     if ((uMaps & 32) != 0) alpha *= texture(tOpacity, uv).r;
     if (alpha <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
-    if ((uMaps & 1) != 0) base = texture(tAlbedo, uv).rgb;
-    if ((uMaps & 2) != 0) rough = max(0.001, texture(tRough, uv).g);
-    if ((uMaps & 4) != 0) metal = clamp(texture(tMetal, uv).b, 0.0, 1.0);
-    if ((uMaps & 8) != 0) {
-        vec3 t = texture(tNormal, uv).rgb * 2.0 - 1.0;
+    if ((uMaps & 1) != 0) base = texture(tAlbedo, uv).rgb * uMapTint;
+    if ((uMaps & 2) != 0) rough = max(0.001, uMapRange.x + uMapRange.y * texture(tRough, uv).g);
+    if ((uMaps & 4) != 0) metal = clamp(uMapRange.z + uMapRange.w * texture(tMetal, uv).b, 0.0, 1.0);
+    float specVal = uSpec;
+    float coat = uCoat;
+    if ((uMaps & 64) != 0) {
+        vec3 spec = uSpecF;
+#ifdef EXTRA_MAPS
+        if ((uMaps & 128) != 0) spec *= texture(tSpecColor, uv).rgb;
+#endif
+        specGlossToMetalRough(base, spec, base, metal);
+        specVal = 0.5;
+    }
+#ifdef EXTRA_MAPS
+    if ((uMaps & 256) != 0) base *= 1.0 - uMapNormal.w * (1.0 - texture(tAo, uv).r);
+    if ((uMaps & 1024) != 0) coat *= texture(tCoat, uv).r;
+#endif
+    if ((uMaps & (8 | 512)) != 0) {
+        vec3 t = vec3(0.0, 0.0, 1.0);
+        if ((uMaps & 8) != 0) {
+            t = texture(tNormal, uv).rgb * 2.0 - 1.0;
+            t.xy *= uMapNormal.xy;
+        }
+#ifdef EXTRA_MAPS
+        if ((uMaps & 512) != 0) {
+            vec3 b = texture(tBump, uv).rgb * 2.0 - 1.0;
+            t.xy += b.xy * (uMapNormal.z * t.z / max(b.z, 0.05));
+        }
+#endif
         vec3 pn = normalize(cotangentFrame(N, vW, uv) * t);
         N = dot(pn, N) < 0.0 ? -pn : pn;
     }
-    float specVal = uSpec;
     if (uLabelCount > 0 && uGlass == 0) applyLabels(vW, ng, base, rough, metal, specVal);
 
     float NoV = max(dot(N, V), 1e-4);
     float a = max(rough * rough, 0.002);
     vec3 f0, diffC;
-    float coat = uCoat;
     if (uGlass != 0) {
         float r0 = (uIor - 1.0) / (uIor + 1.0);
         f0 = vec3(r0 * r0);
@@ -762,10 +844,11 @@ layout(location = 0) in vec3 aPos;
 layout(location = 2) in vec2 aUV;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
-uniform float uTexScale;
+uniform vec4 uTexM;
+uniform vec2 uTexT;
 out vec2 vUV;
 void main() {
-    vUV = aUV * uTexScale;
+    vUV = vec2(dot(uTexM.xy, aUV), dot(uTexM.zw, aUV)) + uTexT;
     gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
 }
 )";
@@ -1340,6 +1423,10 @@ void set1i(GLuint p, const char* n, int v) { gl_glUniform1i(loc(p, n), v); }
 void set1f(GLuint p, const char* n, float v) { gl_glUniform1f(loc(p, n), v); }
 void set3f(GLuint p, const char* n, const Vec3f& v) { gl_glUniform3f(loc(p, n), v.x, v.y, v.z); }
 void set3c(GLuint p, const char* n, const Color3f& c) { gl_glUniform3f(loc(p, n), c.r, c.g, c.b); }
+void setTexMatrix(GLuint p, const TextureMatrix& m) {
+    gl_glUniform4f(loc(p, "uTexM"), m.m00, m.m01, m.m10, m.m11);
+    gl_glUniform2f(loc(p, "uTexT"), m.tx, m.ty);
+}
 
 /// Görüntü → RGBA8 (en uzun kenar ≤ maxSize, kutu süzgeçli küçültme). sRGB: doğrusal değerler
 /// sRGB kodlanır (GPU'da GL_SRGB8_ALPHA8 okurken geri çözer).
@@ -1378,6 +1465,7 @@ const char* viewModeName(ViewMode m) {
         case ViewMode::Wire: return "Tel kafes";
         case ViewMode::Normals: return "Normaller";
         case ViewMode::Realtime: return "Gerçek zamanlı";
+        case ViewMode::Uv: return "UV kontrol";
     }
     return "";
 }
@@ -1390,7 +1478,10 @@ bool RasterView::init() {
     if (!m_progShade || !m_progFlat) return false;
     // Gerçek zamanlı mod: derlenemezse (eski sürücü) yalnız o mod kapanır.
     const std::string head = "#version 330 core\n";
-    m_progPbr = linkSources(kPbrVertexSrc, head + kRealtimeCommonSrc + kPbrFragmentSrc);
+    GLint units = 0;
+    glGetIntegerv(0x8872 /* GL_MAX_TEXTURE_IMAGE_UNITS */, &units);
+    m_extraMaps = units >= 20; // GL 3.3 yalnız 16'yı güvence eder; o kartlarda AO, kabartma ve vernik haritası bu görünümde çizilmez
+    m_progPbr = linkSources(kPbrVertexSrc, head + (m_extraMaps ? "#define EXTRA_MAPS\n" : "") + kRealtimeCommonSrc + kPbrFragmentSrc);
     m_progDepth = link(kDepthVertexSrc, kDepthFragmentSrc);
     m_progBg = linkSources(kBgVertexSrc, head + kRealtimeCommonSrc + kBgFragmentSrc);
     m_progGtao = link(kBgVertexSrc, kGtaoFragmentSrc);
@@ -1597,6 +1688,7 @@ RasterView::GpuMesh* RasterView::upload(const std::shared_ptr<const TriangleMesh
     GpuMesh g;
     g.source = mesh;
     g.indexCount = static_cast<int>(mesh->indices().size());
+    g.uvOk = hasUsableUvs(*mesh);
     gl_glGenVertexArrays(1, &g.vao);
     gl_glGenBuffers(1, &g.vbo);
     gl_glGenBuffers(1, &g.ibo);
@@ -1616,9 +1708,16 @@ RasterView::GpuMesh* RasterView::upload(const std::shared_ptr<const TriangleMesh
     return &(m_meshes[mesh.get()] = g);
 }
 
-unsigned int RasterView::texture(const std::shared_ptr<const Image>& image, bool srgb) {
+unsigned int RasterView::previewTexture(const std::shared_ptr<const Image>& image, bool srgb) {
+    if (!m_ready) return 0;
+    purge(); // Render görünümünde render() çağrılmaz: silinen görüntülerin kopyaları burada bırakılır
+    return texture(image, srgb ? 2 : 0);
+}
+
+unsigned int RasterView::texture(const std::shared_ptr<const Image>& image, int slot) {
     if (!image || image->width() <= 0 || image->height() <= 0) return 0;
-    auto& map = m_textures[srgb ? 1 : 0];
+    const bool srgb = slot != 0;
+    auto& map = m_textures[slot];
     auto it = map.find(image.get());
     if (it != map.end() && it->second.source.lock() == image) return it->second.tex;
     if (it != map.end()) {
@@ -1632,7 +1731,7 @@ unsigned int RasterView::texture(const std::shared_ptr<const Image>& image, bool
     glGenTextures(1, &t.tex);
     glBindTexture(GL_TEXTURE_2D, t.tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, srgb ? kSrgb8Alpha8 : kRgba8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
+    glTexImage2D(GL_TEXTURE_2D, 0, slot == 1 ? kSrgb8Alpha8 : kRgba8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl_glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -1932,8 +2031,17 @@ unsigned int RasterView::render(const Frame& f, const std::vector<Item>& items, 
     } else {
         gl_glUniform3f(gl_glGetUniformLocation(surfProg, "uEye"), f.eye.x, f.eye.y, f.eye.z);
         gl_glUniform3f(gl_glGetUniformLocation(surfProg, "uAccent"), 1.0f, 0.54f, 0.24f);
-        gl_glUniform1i(gl_glGetUniformLocation(surfProg, "uMode"), mode == ViewMode::Normals ? 1 : 0);
+        gl_glUniform1i(gl_glGetUniformLocation(surfProg, "uMode"),
+                       mode == ViewMode::Normals ? 1 : (mode == ViewMode::Uv ? 2 : 0));
+        if (mode == ViewMode::Uv) {
+            if (!m_uvChecker) m_uvChecker = makeUvChecker();
+            const unsigned int checker = texture(m_uvChecker, 1);
+            gl_glActiveTexture(kTexture0);
+            glBindTexture(GL_TEXTURE_2D, checker);
+            gl_glUniform1i(gl_glGetUniformLocation(surfProg, "tChecker"), 0);
+        }
     }
+    m_noUvParts = 0;
     for (const Item& it : items) {
         GpuMesh* g = upload(it.mesh);
         if (!g) continue;
@@ -1942,6 +2050,12 @@ unsigned int RasterView::render(const Frame& f, const std::vector<Item>& items, 
         if (!wire) {
             gl_glUniform3f(gl_glGetUniformLocation(surfProg, "uColor"), it.color.r, it.color.g, it.color.b);
             gl_glUniform1f(gl_glGetUniformLocation(surfProg, "uSelected"), it.selected ? 1.0f : 0.0f);
+            if (mode == ViewMode::Uv) {
+                const bool box = it.material && it.material->boxMapping;
+                if (!box && !g->uvOk) ++m_noUvParts;
+                set1i(surfProg, "uUvKind", box ? 1 : (g->uvOk ? 0 : 2));
+                setTexMatrix(surfProg, it.material ? it.material->tex : TextureMatrix{});
+            }
         }
         gl_glBindVertexArray(g->vao);
         glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
@@ -2098,9 +2212,9 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
             const bool cut = it.material && it.material->opacityMap && !it.material->boxMapping;
             set1i(m_progDepth, "uCutout", cut ? 1 : 0);
             if (cut) {
-                set1f(m_progDepth, "uTexScale", it.material->texScale);
+                setTexMatrix(m_progDepth, it.material->tex);
                 gl_glActiveTexture(kTexture0 + 9);
-                glBindTexture(GL_TEXTURE_2D, texture(it.material->opacityMap, false));
+                glBindTexture(GL_TEXTURE_2D, texture(it.material->opacityMap, 0));
             }
             setMat(m_progDepth, "uModel", it.model);
             drawMesh(*g);
@@ -2200,6 +2314,12 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
     set1i(p, "tLabel0", 13);
     set1i(p, "tLabel1", 14);
     set1i(p, "tLabel2", 15);
+    if (m_extraMaps) {
+        set1i(p, "tSpecColor", 16);
+        set1i(p, "tAo", 17);
+        set1i(p, "tBump", 18);
+        set1i(p, "tCoat", 19);
+    }
     set1i(p, "uIesSlices", m_iesSlices);
     float sh[27] = {};
     if (rt.env)
@@ -2292,10 +2412,23 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
         if (bindMap(5, m.metalnessMap, false)) maps |= 4;
         if (bindMap(6, m.normalMap, false)) maps |= 8;
         if (bindMap(9, m.opacityMap, false)) maps |= 32;
-        if (maps && m.boxMapping) maps |= 16;
+        if (m.maps.specGloss) maps |= 64;
+        if (m_extraMaps) {
+            if (m.maps.specGloss && bindMap(16, m.extra.specularColor, true)) maps |= 128;
+            if (bindMap(17, m.extra.ao, false)) maps |= 256;
+            if (bindMap(18, m.extra.bumpNormal, false)) maps |= 512;
+            if (bindMap(19, m.extra.coat, false)) maps |= 1024;
+        }
+        if ((maps & ~64) && m.boxMapping) maps |= 16;
+        gl_glUniform4f(loc(p, "uMapRange"), m.maps.roughnessMin, m.maps.roughnessMax - m.maps.roughnessMin, m.maps.metalnessMin,
+                       m.maps.metalnessMax - m.maps.metalnessMin);
+        gl_glUniform4f(loc(p, "uMapNormal"), m.maps.normalStrength, m.maps.normalDirectX ? -m.maps.normalStrength : m.maps.normalStrength,
+                       m.maps.bumpStrength, m.maps.aoStrength);
+        set3c(p, "uMapTint", m.maps.tint);
+        set3c(p, "uSpecF", m.maps.specularFactor);
         set1i(p, "uMaps", maps);
         set1f(p, "uOpacity", m.opacity);
-        set1f(p, "uTexScale", m.texScale);
+        setTexMatrix(p, m.tex);
         set1f(p, "uSelected", selected ? 1.0f : 0.0f);
     };
     auto setLabels = [&](const std::vector<Label>& labels) {

@@ -9,6 +9,7 @@ add_library(photon_geometry STATIC
     mesh.cpp
     mesh_instance.cpp
     displacement.cpp
+    uv_projection.cpp
     hair_curves.cpp
     bvh.cpp
 )

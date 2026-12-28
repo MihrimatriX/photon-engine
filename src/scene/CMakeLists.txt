@@ -3,11 +3,18 @@
 add_library(photon_scene STATIC
     scene_graph.cpp
     material_library.cpp
+    texture_set.cpp
+    texture_slots.cpp
+    material_starters.cpp
+    material_package.cpp
     document.cpp
     model_import.cpp
     project_io.cpp
     look.cpp
     placement.cpp
+    arrange.cpp
+    light_mix.cpp
+    image_styles.cpp
     material_template.cpp
     explode.cpp
     camera_animation.cpp

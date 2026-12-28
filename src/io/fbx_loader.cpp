@@ -136,8 +136,20 @@ std::shared_ptr<Material> convertMaterial(const ufbx_material* fm, Context& ctx)
         }
         if (const std::string p = resolveTexture(mapTexture(pbr.base_color), ctx); !p.empty()) d->setAlbedoMap(p);
         if (const std::string p = resolveTexture(mapTexture(pbr.normal_map), ctx); !p.empty()) d->setNormalMap(p);
-        if (!feat.roughness_as_glossiness.enabled)
-            if (const std::string p = resolveTexture(mapTexture(pbr.roughness), ctx); !p.empty()) d->setRoughnessMap(p);
+        {
+            PbrMaps maps;
+            if (feat.roughness_as_glossiness.enabled) std::swap(maps.roughnessMin, maps.roughnessMax); // parlaklık haritası
+            maps.ao.path = resolveTexture(mapTexture(pbr.ambient_occlusion), ctx);
+            if (d->normalMap().empty()) maps.bump.path = resolveTexture(mapTexture(fm->fbx.bump), ctx);
+            if (feat.coat.enabled) maps.coat.path = resolveTexture(mapTexture(pbr.coat_factor), ctx);
+            d->setPbrMaps(maps);
+        }
+        if (const std::string p = resolveTexture(mapTexture(pbr.roughness), ctx); !p.empty()) d->setRoughnessMap(p);
+        if (feat.emission.enabled)
+            if (const std::string p = resolveTexture(mapTexture(pbr.emission_color), ctx); !p.empty()) {
+                d->setEmissionMap(p);
+                if (d->emission().isBlack()) d->setEmission(Color3f(1.0f));
+            }
         if (const std::string p = resolveTexture(mapTexture(pbr.metalness), ctx); !p.empty()) d->setMetalnessMap(p);
         if (feat.opacity.enabled) d->setOpacity(real(pbr.opacity, 1.0f));
         if (const std::string p = resolveTexture(cutout, ctx); !p.empty()) d->setOpacityMap(p);

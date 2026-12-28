@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace photon {
@@ -52,6 +53,7 @@ struct MaterialPreset {
     float opacity = 1.0f;    ///< Doku varsa onunla çarpılır
     bool boxMapping = false; ///< UV yerine kutu (triplanar) eşleme
     float texScale = 1.0f;
+    TexturePlacement texPlacement; ///< kaydırma, döndürme, U/V tekrar oranı
 
     // ── Gelişmiş: cam hacmi ve dispersiyon (yalnız cam) ──
     Color3f absorbColor{1.0f};     ///< absorbDistance kadar yol alınca ulaşılan renk
@@ -85,13 +87,25 @@ struct MaterialPreset {
     int displacementSubdivLevel = 2;
     bool displacementVector = false;
     float roundEdges = 0.0f;       ///< yuvarlatılmış kenar yarıçapı (her tür)
+    PbrMaps pbr;                   ///< kanal ve aralık ayarları, Specular/Glossiness, AO, kabartma ve katman haritaları
     bool thinWalled = false;       ///< cam: ince duvar (pencere, köpük); film kalınlığı thinFilmThickness
+    bool user = false;             ///< kullanıcının kendi malzemesi (düzenlenebilir, silinebilir); dosyaya yazılmaz
 };
 
 /// Gelişmiş alanları JSON'a yaz / JSON'dan oku (yalnız varsayılandan farklı olanlar yazılır).
 /// Preset dosyaları ve proje dosyası aynı anahtarları kullanır.
 void presetAdvancedToJson(const MaterialPreset& p, nlohmann::json& j);
 void presetAdvancedFromJson(const nlohmann::json& j, MaterialPreset& p);
+
+/// Preset'in tamamı (preset dosyası ve malzeme paketi). Doku yolları olduğu gibi yazılır; okurken göreli yol
+/// @p textureDir altında aranır.
+nlohmann::json presetToJson(const MaterialPreset& p);
+MaterialPreset presetFromJson(const nlohmann::json& j, const std::string& textureDir);
+
+/// Preset'in bütün doku yuvaları: (JSON "maps" anahtarı, yol). Kaydetme, proje, küçük resim özeti ve
+/// dokuları kütüphaneye kopyalama aynı listeyi gezer; yeni yuva yalnız buraya eklenir.
+std::vector<std::pair<const char*, std::string*>> presetMapSlots(MaterialPreset& p);
+std::vector<std::pair<const char*, std::string>> presetMapSlots(const MaterialPreset& p);
 
 /// Kütüphane araması: sorgunun her sözcüğü adda, kategoride, kimlikte ya da etiketlerde geçmeli.
 /// Büyük/küçük harf ve Türkçe aksanlar yok sayılır ("celik" → "Çelik", "STEEL" → steel etiketi).
@@ -129,8 +143,13 @@ public:
     /// Var olan bir malzemenin parametrelerini preset'e çevir (kütüphaneye kaydetmek için).
     static MaterialPreset presetFromMaterial(const Material& m, const std::string& name);
 
-    /// Preset'i @p dir içine JSON olarak yaz ve listeye ekle. Dosya adı id'den türetilir.
-    bool savePreset(MaterialPreset p, const std::string& dir);
+    /// Kullanıcının malzemesini kendi kütüphanesine yazar: yeni malzeme boş bir kimlik alır (hazır malzemenin
+    /// yerine geçmez), var olanın üstüne yazılır. Dokular <dir>/../textures/<kimlik>/ içine kopyalanır; asıl
+    /// dosyalar taşınsa ya da silinse de malzeme bozulmaz. @p p yeni kimlik ve yollarla güncellenir.
+    bool saveUserPreset(MaterialPreset& p, const std::string& dir, std::string* error = nullptr);
+    /// Kullanıcının malzemesini kütüphaneden kaldırır ve dosyasını siler. Kopyalanmış dokular durur: onları
+    /// kullanan projeler açılmaya devam eder.
+    bool removeUserPreset(const std::string& id);
 
 private:
     std::vector<MaterialPreset> m_presets;

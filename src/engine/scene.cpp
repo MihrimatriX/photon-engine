@@ -243,7 +243,7 @@ void Scene::refreshLightsAndMaterials() {
     m_lightGroupNames.clear();
     m_lightToGroup.assign(m_lightPtrs.size(), -1);
     m_envLightGroupIndex = -1;
-    bool anyExplicitGroup = (m_environment && !m_environment->lightGroup().empty());
+    bool anyExplicitGroup = !m_reservedLightGroups.empty() || (m_environment && !m_environment->lightGroup().empty());
     for (const Light* l : m_lightPtrs) {
         if (!l->lightGroup().empty()) {
             anyExplicitGroup = true;
@@ -261,6 +261,7 @@ void Scene::refreshLightsAndMaterials() {
             groupIdx[name] = id;
             return id;
         };
+        for (const std::string& name : m_reservedLightGroups) getGroup(name);
         for (size_t i = 0; i < m_lightPtrs.size(); ++i) {
             const std::string& g = m_lightPtrs[i]->lightGroup();
             m_lightToGroup[i] = getGroup(g.empty() ? std::string("Default") : g);
@@ -358,6 +359,7 @@ void Scene::reset() {
     m_lightLinks.clear();
     m_hasLightLinks = false;
     m_hasShadowLinks = false;
+    m_reservedLightGroups.clear();
     m_lightGroupNames.clear();
     m_lightToGroup.clear();
     m_envLightGroupIndex = -1;

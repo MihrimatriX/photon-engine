@@ -170,7 +170,13 @@ std::shared_ptr<Material> materialFromMtl(const tinyobj::material_t& m, const st
     std::string normalFile = resolveMtlTexture(m.normal_texname, baseDir);
     if (normalFile.empty()) {
         const std::string bump = resolveMtlTexture(m.bump_texname, baseDir);
-        if (!bump.empty() && looksLikeNormalMap(bump)) normalFile = bump;
+        if (!bump.empty() && looksLikeNormalMap(bump)) {
+            normalFile = bump;
+        } else if (!bump.empty()) {
+            PbrMaps maps = d->pbrMaps(); // gri kabartma
+            maps.bump.path = bump;
+            d->setPbrMaps(maps);
+        }
     }
     if (!normalFile.empty()) d->setNormalMap(normalFile);
     if (const std::string f = resolveMtlTexture(m.roughness_texname, baseDir); !f.empty()) d->setRoughnessMap(f);

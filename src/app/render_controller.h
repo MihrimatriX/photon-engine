@@ -115,6 +115,9 @@ public:
     void setDisplay(ToneMapOperator tmo, float exposureEV);
     /// Görüntüleyici (bloom, glare, renk) ekran görüntüsüne ton eşlemeden önce uygulanır.
     void setImager(const ImagerSettings& imager);
+    /// Canlı ışık karışımı (scene/light_mix.h): açıkken ışık grupları ayrı biriktirilir ve @p gains (grup
+    /// sırasıyla) ekrandaki görüntüye uygulanır. Kazanç değişince birikim korunur; açıp kapamak sıfırlar.
+    void setLightMix(bool enabled, const std::vector<Color3f>& gains);
     void setViewport(int width, int height, float resolutionScale);
     void setDenoise(bool enabled);
     void setTargetSpp(int spp);  ///< 0 = sınırsız; artırmak birikimi sıfırlamaz
@@ -177,6 +180,11 @@ private:
     float m_exposure = 0.0f;
     uint64_t m_ocioGeneration = 0;
     ImagerSettings m_imager;
+    bool m_lightMix = false;
+    std::vector<Color3f> m_mixGains;
+    bool m_remix = false;             ///< kazanç değişti: eldeki birikim yeniden karıştırılacak
+    bool m_remixFinal = false;        ///< sürükleme bitince bir kez tam kalite gürültü giderme
+    Clock::time_point m_lastRemix{};
     Clock::time_point m_lastInteraction{};
 
     // ── iptal / sahne kilidi ──

@@ -75,15 +75,28 @@ int assignKeepingLabels(SceneNode& node, const std::shared_ptr<Material>& mat) {
 void Application::rebuildScene(bool interactive) {
     m_s.sceneDirty = true;
     m_s.sceneDirtyInteractive = m_s.sceneDirtyInteractive || interactive;
+    touchDocument();
 }
 
 void Application::updateEnvironmentFast(bool interactive) {
     m_s.documentDirty = true;
+    touchDocument();
     if (!m_s.compiled || m_s.sceneDirty) {
         rebuildScene(interactive);
         return;
     }
-    auto newEnv = buildEnvironment(m_s.environment, m_s.envCache);
+    EnvironmentDesc env = m_s.environment;
+    if (m_s.lightMix) {
+        // Karışımda ortam ayrı bir kanaldır: sahne kazançsız kurulur; kanal yeni doğduysa ya da kalktıysa
+        // grupların sırası değişir.
+        const bool hasChannel = !m_mixChannels.empty() && m_mixChannels.front().environment;
+        if (hasChannel != (env.intensity > 0.0f)) {
+            rebuildScene(interactive);
+            return;
+        }
+        env.mixGain = 1.0f;
+    }
+    auto newEnv = buildEnvironment(env, m_s.envCache);
     const Background bg = m_s.environment.background;
     m_s.viewport.edit([&] {
         m_s.compiled->updateEnvironment(newEnv);
@@ -95,8 +108,23 @@ void Application::updateEnvironmentFast(bool interactive) {
 // sahne render thread'i işini bitirene kadar shared_ptr ile yaşamaya devam eder.
 // Kil yalnız viewport içindir: son render (isolate) her zaman gerçek malzemelerle.
 std::shared_ptr<Scene> Application::buildScene(bool isolate) {
-    return buildRenderScene(m_s.graph, m_s.lights, m_s.environment, m_s.envCache, isolate,
-                            !isolate && m_s.viewMode == ViewMode::Clay);
+    const bool clay = !isolate && m_s.viewMode == ViewMode::Clay;
+    if (!isolate && m_s.lightMix) {
+        const LightMixScene mix = lightMixScene(m_s.lights, m_s.environment);
+        m_mixChannels = lightMixChannels(m_s.lights, m_s.environment);
+        return buildRenderScene(m_s.graph, mix.lights, mix.environment, m_s.envCache, false, clay, false, 0.0f, 0.0f,
+                                mix.groups);
+    }
+    return buildRenderScene(m_s.graph, m_s.lights, m_s.environment, m_s.envCache, isolate, clay);
+}
+
+void Application::setLightMix(bool on) {
+    if (on == m_s.lightMix) return;
+    m_s.lightMix = on;
+    m_s.lightMixSolo = -1;
+    m_mixChannels.clear();
+    m_s.documentDirty = true;
+    rebuildScene();
 }
 
 void Application::setViewMode(ViewMode mode) {
@@ -183,6 +211,7 @@ void Application::pushUndo() {
 }
 
 void Application::undo() {
+    clearMaterialPreview();
     DocSnapshot cur;
     cur.root = SceneGraph::cloneTree(*m_s.graph.root(), false);
     cur.lights = m_s.lights;
@@ -200,6 +229,7 @@ void Application::undo() {
 }
 
 void Application::redo() {
+    clearMaterialPreview();
     DocSnapshot cur;
     cur.root = SceneGraph::cloneTree(*m_s.graph.root(), false);
     cur.lights = m_s.lights;
@@ -334,12 +364,15 @@ void Application::pruneSelection() {
 void Application::newScene() {
     m_s.graph.clear();
     m_s.lights.clear();
+    m_s.lightMix = false;
+    m_s.lightMixSolo = -1;
     m_s.environment = EnvironmentDesc{};
     for (const auto& e : m_s.environments)
         if (e.id == "studio_small_09") m_s.environment.hdrPath = e.path;
     m_s.undo.clear();
     m_s.projectPath.clear();
     m_s.savedCameras.clear();
+    m_s.activeShot = -1;
     resetLooks({});
     m_s.cameraTracks.clear();
     m_s.activeTrack = -1;
@@ -557,7 +590,7 @@ void Application::replaceLive(const std::string& liveKey, uint64_t oldUid, std::
                 auto it = std::find_if(m_s.savedCameras.begin(), m_s.savedCameras.end(),
                                        [&](const AppState::SavedCamera& s) { return s.name == t.name; });
                 if (it != m_s.savedCameras.end()) it->cam = cam;
-                else m_s.savedCameras.push_back({t.name, cam});
+                else m_s.savedCameras.push_back({t.name, cam, nullptr, 0});
             } else {
                 auto it = std::find_if(m_s.cameraTracks.begin(), m_s.cameraTracks.end(),
                                        [&](const CameraTrack& c) { return c.name == t.name; });
@@ -648,7 +681,7 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
             for (CameraTrack& t : extras->cameras) {
                 if (!firstDccView) firstDccView = orbitFromKey(t.keys.front(), m_s.camera);
                 if (t.keys.size() == 1) {
-                    m_s.savedCameras.push_back({t.name, orbitFromKey(t.keys.front(), m_s.camera)});
+                    m_s.savedCameras.push_back({t.name, orbitFromKey(t.keys.front(), m_s.camera), nullptr, 0});
                     ++dccCams;
                 } else {
                     m_s.cameraTracks.push_back(std::move(t));
@@ -701,6 +734,35 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
 
 // ── Malzeme / ortam / stüdyo ─────────────────────────────────────────────
 
+// Sürüklenen malzeme parçada hemen görünür (KeyShot gibi). Belge değişmiş sayılmaz, geri al
+// noktası konmaz; imleç ayrılınca ya da bırakılınca eski malzemeler yerine döner.
+void Application::previewMaterial(uint64_t uid, const MaterialPreset& preset) {
+    MaterialPreview& pv = m_matPreview;
+    if (pv.uid == uid && pv.preset == preset.id) {
+        pv.touched = true;
+        return;
+    }
+    const uint64_t pendingUid = pv.pendingUid;
+    clearMaterialPreview();
+    SceneNode* node = m_s.graph.findByUid(uid);
+    if (!node) return;
+    forEachMesh(*node, [&](SceneNode& n) { pv.saved.emplace_back(n.uid, n.material); });
+    assignKeepingLabels(*node, MaterialLibrary::createMaterial(preset));
+    pv.uid = uid;
+    pv.preset = preset.id;
+    pv.touched = true;
+    pv.pendingUid = pendingUid;
+    rebuildScene(true);
+}
+
+void Application::clearMaterialPreview() {
+    if (!m_matPreview.uid) return;
+    for (const auto& [uid, mat] : m_matPreview.saved)
+        if (SceneNode* n = m_s.graph.findByUid(uid)) n->material = mat;
+    m_matPreview = MaterialPreview{};
+    rebuildScene(true);
+}
+
 void Application::applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& preset) {
     SceneNode* node = m_s.graph.findByUid(nodeUid);
     if (!node) {
@@ -713,92 +775,6 @@ void Application::applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& pr
     m_s.rightTab = 1;
     markDocumentChanged();
     setStatus(preset.name + " → " + node->name + (count > 1 ? " (" + std::to_string(count) + " parça)" : ""));
-}
-
-void Application::applyTextureSlotAsync(uint64_t nodeUid, TextureSlot slot, const std::string& path) {
-    SceneNode* node = m_s.graph.findByUid(nodeUid);
-    if (!node) return;
-    std::shared_ptr<Material> origMat = node->material;
-    if (!origMat) {
-        forEachMesh(*node, [&](SceneNode& m) {
-            if (!origMat && m.material) origMat = m.material;
-        });
-    }
-    if (!std::dynamic_pointer_cast<DisneyMaterial>(origMat)) {
-        setStatus("Bu malzeme türü doku yuvalarını desteklemiyor", true);
-        return;
-    }
-    auto clonedBase = cloneMaterial(*origMat);
-    auto cloned = std::dynamic_pointer_cast<DisneyMaterial>(clonedBase);
-    if (!cloned) return;
-
-    auto applySlot = [](DisneyMaterial& d, TextureSlot s, const std::string& p) -> bool {
-        switch (s) {
-            case TextureSlot::Albedo:
-                d.setAlbedoMap(p);
-                return p.empty() || d.albedoImage() != nullptr;
-            case TextureSlot::Normal:
-                d.setNormalMap(p);
-                return p.empty() || d.normalImage() != nullptr;
-            case TextureSlot::Roughness:
-                d.setRoughnessMap(p);
-                return p.empty() || d.roughnessImage() != nullptr;
-            case TextureSlot::Metalness:
-                d.setMetalnessMap(p);
-                return p.empty() || d.metalnessImage() != nullptr;
-            case TextureSlot::Opacity:
-                d.setOpacityMap(p);
-                return p.empty() || d.opacityImage() != nullptr;
-            case TextureSlot::Emission:
-                d.setEmissionMap(p);
-                if (!p.empty() && d.emissionImage() && d.emission().isBlack()) d.setEmission(Color3f(1.0f));
-                return p.empty() || d.emissionImage() != nullptr;
-            case TextureSlot::Displacement:
-                d.setDisplacementMap(p);
-                if (!p.empty() && d.displacementImage() && d.displacementScale() == 0.0f) d.setDisplacementScale(0.05f);
-                return p.empty() || d.displacementImage() != nullptr;
-        }
-        return false;
-    };
-
-    auto commit = [this, nodeUid, origMat, cloned, path]() {
-        if (!m_s.graph.findByUid(nodeUid) || !m_s.graph.root()) return;
-        bool found = false;
-        std::function<void(const SceneNode&)> hasMat = [&](const SceneNode& n) {
-            if (n.material == origMat) found = true;
-            for (const auto& c : n.children)
-                if (c && !found) hasMat(*c);
-        };
-        hasMat(*m_s.graph.root());
-        if (!found) return;
-        pushUndo();
-        std::function<void(SceneNode&)> swapMat = [&](SceneNode& n) {
-            if (n.material == origMat) n.material = cloned;
-            for (auto& c : n.children)
-                if (c) swapMat(*c);
-        };
-        swapMat(*m_s.graph.root());
-        markDocumentChanged(true);
-        setStatus(path.empty() ? "Doku kaldırıldı" : "Doku uygulandı: " + ui::fileName(path));
-    };
-
-    if (path.empty()) {
-        applySlot(*cloned, slot, path);
-        commit();
-        return;
-    }
-
-    runAsync("Doku yükleniyor: " + ui::fileName(path),
-             [this, applySlot, commit, cloned, slot, path]() -> std::function<void()> {
-                 const bool ok = applySlot(*cloned, slot, path);
-                 return [this, ok, commit, path]() {
-                     if (!ok) {
-                         setStatus("Doku okunamadı: " + ui::fileName(path), true);
-                         return;
-                     }
-                     commit();
-                 };
-             });
 }
 
 // MaterialX: düğüm grafikleri pişirilir (gürültü, büyük dokular), arka planda okunur.
@@ -838,12 +814,6 @@ void Application::importMaterialXFile(const std::string& path) {
     });
 }
 
-void Application::openMaterialXDialog() {
-    std::string path;
-    FileDialogFilter f[] = {{"MaterialX malzemesi", "*.mtlx"}, {"Tüm dosyalar", "*.*"}};
-    if (showFileDialog(path, FileDialogMode::Open, "MaterialX malzemesi aç", f, 2)) importMaterialXFile(path);
-}
-
 // HDRI dosyası önce arka planda önbelleğe yüklenir; sahne ancak sonra derlenir
 // (aksi hâlde büyük bir HDR'nin okunması UI'yi bir saniye dondururdu).
 void Application::applyEnvironment(const EnvAsset& env) {
@@ -867,6 +837,7 @@ void Application::applyEnvironment(const EnvAsset& env) {
 
 void Application::applyEnvironmentNow(const EnvAsset& env) {
     pushUndo();
+    if (m_s.environment.mixGain <= 0.0f) m_s.environment.mixGain = 1.0f; // karışımda kapatılmış ortam: seçilen görünsün
     if (env.sky) {
         m_s.environment.kind = EnvironmentDesc::Kind::Sky;
         m_s.environment.sky = env.skyParams;
@@ -897,6 +868,8 @@ void Application::applyStudio(const StudioPreset& studio) {
     }
     m_s.environment.rotationDeg = studio.rotationDeg;
     m_s.environment.intensity = studio.intensity;
+    m_s.environment.mixGain = 1.0f;
+    m_s.lightMixSolo = -1;
     if (studio.hasExposure) m_s.settings.exposure = studio.exposure;
     m_s.lights = placeStudioLights(studio, m_s.graph.worldBounds(), m_s.camera.phi * RAD_TO_DEG);
     clearSelection();
@@ -998,6 +971,34 @@ void Application::duplicateSelection() {
     m_s.selAnchor = copies.front();
     markDocumentChanged();
     setStatus(copies.size() == 1 ? "Çoğaltıldı" : std::to_string(copies.size()) + " nesne çoğaltıldı");
+}
+
+// Kopyalar "<ad> dizisi" grubunda toplanır: hepsi birden taşınır, gizlenir ya da silinir.
+void Application::applyArray(const std::vector<Mat4f>& deltas) {
+    const std::vector<SceneNode*> nodes = selectedNodes();
+    if (nodes.empty() || deltas.empty()) return;
+    pushUndo();
+    auto group = std::make_unique<SceneNode>(nodes.front()->name + " dizisi", SceneNodeType::Group);
+    int index = 2;
+    for (const Mat4f& d : deltas) {
+        for (const SceneNode* n : nodes) {
+            auto copy = SceneGraph::cloneTree(*n, false);
+            reassignUids(*copy);
+            SceneGraph::detachFromSource(*copy);
+            copy->name = n->name + " " + std::to_string(index);
+            copy->localTransform = Transform(d * n->worldTransform().matrix());
+            group->addChild(std::move(copy));
+        }
+        ++index;
+    }
+    const size_t count = group->children.size();
+    const std::string name = group->name;
+    const uint64_t uid = group->uid;
+    m_s.graph.root()->addChild(std::move(group));
+    selectNode(uid);
+    m_s.showArray = false;
+    markDocumentChanged();
+    setStatus(std::to_string(count) + " kopya oluşturuldu: " + name);
 }
 
 void Application::frameSelection() {
@@ -1340,7 +1341,7 @@ ProjectData Application::currentProjectData() const {
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
                 {"pixelFilter", pixelFilterName(m_s.settings.filter.type)}, {"filterWidth", m_s.settings.filter.width},
-                {"sampler", samplingPatternName(m_s.settings.samplingPattern)},
+                {"sampler", samplingPatternName(m_s.settings.samplingPattern)}, {"lightMix", m_s.lightMix},
                 {"output", {{"width", m_s.output.width}, {"height", m_s.output.height},
                             {"spp", m_s.output.spp}, {"format", m_s.output.format}, {"passes", m_s.output.passes}}}};
     {
@@ -1372,6 +1373,10 @@ void Application::tickAutosave(float dt) {
     if (m_autosaveTimer < kAutosaveSeconds || m_autosaveBusy) return;
     m_autosaveTimer = 0.0f;
     if (!m_ownsRecovery || m_recoveryPending || !m_s.documentDirty) return;
+    if (m_matPreview.uid) { // sürüklenen malzemenin önizlemesi belgeye yazılmasın: birazdan yeniden
+        m_autosaveTimer = kAutosaveSeconds - 2.0f;
+        return;
+    }
     m_autosaveBusy = true;
     // Geri al yığınıyla aynı anlık görüntü: geometri paylaşılır, kopya ucuz. Yazım arka planda;
     // büyük gömülü geometride JSON saniyeler sürebilir, arayüz takılmaz.
@@ -1501,6 +1506,8 @@ bool Application::openProject(const std::string& path, bool recovery) {
         m_s.settings.samplingPattern = sp;
     }
     m_s.denoise = d.render.value("denoise", m_s.denoise);
+    m_s.lightMix = d.render.value("lightMix", false);
+    m_s.lightMixSolo = -1;
     if (auto o = d.render.find("output"); o != d.render.end() && o->is_object()) {
         m_s.output.width = o->value("width", m_s.output.width);
         m_s.output.height = o->value("height", m_s.output.height);
@@ -1509,6 +1516,7 @@ bool Application::openProject(const std::string& path, bool recovery) {
         m_s.output.passes = o->value("passes", m_s.output.passes);
     }
     m_s.savedCameras.clear();
+    m_s.activeShot = -1;
     for (const auto& cj : d.render.value("cameras", json::array())) {
         AppState::SavedCamera sc;
         sc.name = cj.value("name", std::string("Kamera"));
@@ -1710,14 +1718,16 @@ void Application::exportViewport() {
 
 void Application::saveMaterialToLibrary(const std::string& name) {
     SceneNode* n = selectedNode();
-    if (!n || !n->material) return;
-    MaterialPreset p = MaterialLibrary::presetFromMaterial(*n->material, name);
-    p.category = "Benim";
-    if (m_s.materials.savePreset(p, pathToUtf8(pathFromUtf8(m_s.userDir) / "materials"))) {
-        m_s.thumbs.requestMaterial("mat:" + p.id, libraryThumbnailPreset(p), true);
+    std::shared_ptr<Material> mat = n ? n->material : nullptr;
+    if (n && !mat) forEachMesh(*n, [&](SceneNode& m) { if (!mat) mat = m.material; });
+    if (!mat) return;
+    MaterialPreset p = MaterialLibrary::presetFromMaterial(*mat, name);
+    std::string error;
+    if (m_s.materials.saveUserPreset(p, userMaterialDir(), &error)) {
+        refreshMaterialThumb(p);
         setStatus("Kütüphaneye eklendi: " + name);
     } else {
-        setStatus("Malzeme kaydedilemedi", true);
+        setStatus("Malzeme kaydedilemedi: " + error, true);
     }
 }
 

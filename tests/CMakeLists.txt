@@ -74,6 +74,11 @@ add_executable(photon_tests
     test_spectral.cpp
     test_stage4_interop.cpp
     test_stage5_6.cpp
+    test_texture_placement.cpp
+    test_pbr_workflow.cpp
+    test_arrange.cpp
+    test_light_mix.cpp
+    test_image_styles.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
     ${CMAKE_SOURCE_DIR}/src/app/file_watcher.cpp
 )

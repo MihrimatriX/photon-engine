@@ -2,7 +2,8 @@
 //
 // Tüm renkler tek yerde (Palette) tanımlıdır; paneller sabit renk yazmak yerine
 // buradaki adlandırılmış renkleri kullanır. Tek vurgu rengi (turuncu, "foton")
-// yalnız ana eylemlerde ve seçimde görünür; geri kalan her şey nötr gri tonlar.
+// yalnız ana eylemde ve seçili olanda görünür; başlık ve süs için kullanılmaz.
+// Yüzeyler dört basamaktır: çerçeve (bg0) < panel (bg1) < girdi ve kart (bg2) < üzerine gelme (bg3).
 #pragma once
 
 #include <imgui.h>
@@ -10,15 +11,17 @@
 
 namespace photon::ui {
 
+enum class Theme { Dark, Light };
+
 struct Palette {
-    ImVec4 bg0;        ///< En koyu: uygulama zemini, viewport çevresi
+    ImVec4 bg0;        ///< Çerçeve: üst çubuk, yan şeritler, durum çubuğu
     ImVec4 bg1;        ///< Panel arka planı
     ImVec4 bg2;        ///< Girdi kutuları, kartlar
     ImVec4 bg3;        ///< Üzerine gelme (hover)
     ImVec4 border;
     ImVec4 text;
-    ImVec4 textDim;
-    ImVec4 textFaint;
+    ImVec4 textDim;    ///< Etiketler, ikincil bilgi
+    ImVec4 textFaint;  ///< İpuçları; panel zemininde yine de rahat okunur (en az 4,5:1)
     ImVec4 accent;
     ImVec4 accentHover;
     ImVec4 accentActive;
@@ -26,9 +29,16 @@ struct Palette {
     ImVec4 success;
     ImVec4 warning;
     ImVec4 danger;
+    ImVec4 track;       ///< Kaydırıcının dolu kısmı
+    ImVec4 onAccent;    ///< Vurgu renginin üstündeki yazı
+    bool light = false;
 };
 
 const Palette& palette();
+
+/// Etkin paleti değiştirir. Stil için ardından applyTheme çağrılmalıdır (kare arasında).
+void setTheme(Theme theme);
+Theme theme();
 
 /// ImU32 kısayolu: col(palette().accent, 0.5f)
 ImU32 col(const ImVec4& c, float alphaMul = 1.0f);

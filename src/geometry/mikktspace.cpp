@@ -151,7 +151,8 @@ std::vector<Vec4f> computeMikkTSpaceTangents(const std::vector<Vec3f>& positions
             continue;
         }
         T = T / std::sqrt(len2);
-        const float w = (N.cross(T).dot(rawB) < 0.0f) ? -1.0f : 1.0f;
+        // rawB = ∂P/∂v; motorda v görüntüde aşağı artar, bitangent ise yukarı bakar (OpenGL yeşili).
+        const float w = (N.cross(T).dot(rawB) < 0.0f) ? 1.0f : -1.0f;
         out[i] = Vec4f(T.x, T.y, T.z, w);
     }
     return out;

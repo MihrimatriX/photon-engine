@@ -1,0 +1,32 @@
+// photon_app.rc — Uygulama simgesi ve sürüm bilgisi. Simge scripts/gen_brand.ps1 ile üretilir.
+#include <winver.h>
+
+#define STR2(x) #x
+#define STR(x) STR2(x)
+#define PHOTON_VER_TEXT STR(PHOTON_VER_MAJOR) "." STR(PHOTON_VER_MINOR) "." STR(PHOTON_VER_PATCH)
+
+GLFW_ICON ICON "../../assets/branding/photon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION PHOTON_VER_MAJOR,PHOTON_VER_MINOR,PHOTON_VER_PATCH,0
+PRODUCTVERSION PHOTON_VER_MAJOR,PHOTON_VER_MINOR,PHOTON_VER_PATCH,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041f04b0"
+        BEGIN
+            VALUE "FileDescription", "PhotonEngine"
+            VALUE "ProductName", "PhotonEngine"
+            VALUE "FileVersion", PHOTON_VER_TEXT
+            VALUE "ProductVersion", PHOTON_VER_TEXT
+            VALUE "OriginalFilename", "photon_app.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x041f, 1200
+    END
+END

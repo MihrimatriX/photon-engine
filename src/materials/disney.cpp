@@ -658,17 +658,38 @@ std::shared_ptr<Image> readMapFile(const std::string& path, TextureEncoding enco
 // Aynı dosyayı kullanan malzemeler görüntüyü paylaşır (yükleme bir kez, bellek bir kez). Görüntü
 // yüklendikten sonra değişmez; önbellek zayıf işaretçi tutar, son malzeme gidince bellek boşalır.
 // Anahtarda değişiklik zamanı ve boyut var: dosya değişince yeniden okunur.
-std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureEncoding encoding) {
+std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe) {
     if (path.empty()) return nullptr;
+    // Türetilmiş görüntü (kanal, ters, kabartma) kaynağından kurulur ve onun gibi önbelleklenir.
+    auto read = [&]() -> std::shared_ptr<Image> {
+        if (recipe.plain()) return readMapFile(path, encoding);
+        std::shared_ptr<Image> src;
+        if (recipe.channel == MapChannel::A) {
+            std::vector<uint8_t> px;
+            int w = 0, h = 0;
+            if (!loadRGBA8(path, px, w, h)) return nullptr;
+            std::vector<uint8_t> gray(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+            for (size_t i = 0; i < gray.size() / 3; ++i) gray[i * 3] = gray[i * 3 + 1] = gray[i * 3 + 2] = px[i * 4 + 3];
+            src = std::make_shared<Image>(Image::createCompact8(w, h, gray.data(), Image::StorageFormat::U8Linear));
+        } else {
+            src = loadMap(path, encoding);
+        }
+        if (!src) return nullptr;
+        Image out = extractChannel(*src, recipe.channel == MapChannel::A ? MapChannel::R : recipe.channel, recipe.invert);
+        if (recipe.toNormal) out = heightToNormal(out);
+        out.buildMipmaps();
+        return std::make_shared<Image>(std::move(out));
+    };
     static std::mutex mutex;
     static std::unordered_map<std::string, std::weak_ptr<Image>> cache;
     std::error_code ec;
     const std::filesystem::path file = pathFromUtf8(path);
     const auto mtime = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
     const auto size = std::filesystem::file_size(file, ec);
-    if (ec) return readMapFile(path, encoding); // dosya değil (ya da okunamıyor): önbelleksiz
+    if (ec) return read(); // dosya değil (ya da okunamıyor): önbelleksiz
     const std::string key = path + "|" + std::to_string(static_cast<int>(encoding)) + "|" +
-                            std::to_string(static_cast<long long>(mtime)) + "|" + std::to_string(size);
+                            std::to_string(static_cast<long long>(mtime)) + "|" + std::to_string(size) + "|" +
+                            mapChannelKey(recipe.channel) + (recipe.invert ? "-" : "+") + (recipe.toNormal ? "n" : "");
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (auto it = cache.find(key); it != cache.end()) {
@@ -676,7 +697,7 @@ std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureE
             cache.erase(it);
         }
     }
-    std::shared_ptr<Image> img = readMapFile(path, encoding);
+    std::shared_ptr<Image> img = read();
     if (!img) return nullptr;
     std::lock_guard<std::mutex> lock(mutex);
     std::weak_ptr<Image>& slot = cache[key];
@@ -685,6 +706,34 @@ std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureE
     if (cache.size() > 4096) // süresi dolmuş girişleri ara sıra temizle
         for (auto it = cache.begin(); it != cache.end();) it = it->second.expired() ? cache.erase(it) : std::next(it);
     return img;
+}
+
+std::shared_ptr<Image> DisneyMaterial::loadScalar(const std::string& path, MapChannel channel, bool invert, MapChannel natural) {
+    if (!invert && (channel == MapChannel::Auto || channel == natural)) return loadMap(path, TextureEncoding::Linear);
+    return loadMap(path, TextureEncoding::Linear, MapRecipe{channel == MapChannel::Auto ? natural : channel, invert, false});
+}
+
+void DisneyMaterial::setPbrMaps(const PbrMaps& maps) {
+    const PbrMaps old = std::exchange(m_pbr, maps);
+    if (old.roughnessChannel != maps.roughnessChannel && !m_roughnessMap.empty()) setRoughnessMap(m_roughnessMap);
+    if (old.metalnessChannel != maps.metalnessChannel && !m_metalnessMap.empty()) setMetalnessMap(m_metalnessMap);
+    if (old.opacityChannel != maps.opacityChannel && !m_opacityMap.empty()) setOpacityMap(m_opacityMap);
+    if (old.specularColorMap != maps.specularColorMap) m_pbrImg.specularColor = loadMap(maps.specularColorMap, TextureEncoding::SRGB);
+    if (old.sheenColorMap != maps.sheenColorMap) m_pbrImg.sheenColor = loadMap(maps.sheenColorMap, TextureEncoding::SRGB);
+    if (old.bump != maps.bump)
+        m_pbrImg.bumpNormal = loadMap(maps.bump.path, TextureEncoding::Linear,
+                                      MapRecipe{maps.bump.channel == MapChannel::Auto ? MapChannel::R : maps.bump.channel, maps.bump.invert, true});
+    auto scalar = [&](ScalarMap PbrMaps::*slot, std::shared_ptr<const Image>& img) {
+        const ScalarMap& m = maps.*slot;
+        if (old.*slot != m) img = loadScalar(m.path, m.channel, m.invert, MapChannel::R);
+    };
+    scalar(&PbrMaps::ao, m_pbrImg.ao);
+    scalar(&PbrMaps::coat, m_pbrImg.coat);
+    scalar(&PbrMaps::coatRoughness, m_pbrImg.coatRoughness);
+    scalar(&PbrMaps::transmission, m_pbrImg.transmission);
+    scalar(&PbrMaps::specular, m_pbrImg.specular);
+    scalar(&PbrMaps::subsurface, m_pbrImg.subsurface);
+    scalar(&PbrMaps::anisotropy, m_pbrImg.anisotropy);
 }
 
 void DisneyMaterial::setAlbedoMap(const std::string& p) {
@@ -699,12 +748,12 @@ void DisneyMaterial::setNormalMap(const std::string& p) {
 
 void DisneyMaterial::setRoughnessMap(const std::string& p) {
     m_roughnessMap = p;
-    m_roughnessTex = loadMap(p, TextureEncoding::Linear);
+    m_roughnessTex = loadScalar(p, m_pbr.roughnessChannel, false, MapChannel::G);
 }
 
 void DisneyMaterial::setMetalnessMap(const std::string& p) {
     m_metalnessMap = p;
-    m_metalnessTex = loadMap(p, TextureEncoding::Linear);
+    m_metalnessTex = loadScalar(p, m_pbr.metalnessChannel, false, MapChannel::B);
 }
 
 void DisneyMaterial::setDisplacementMap(const std::string& p) {
@@ -716,6 +765,10 @@ void DisneyMaterial::setOpacityMap(const std::string& p) {
     m_opacityMap = p;
     m_opacityTex.reset();
     if (p.empty()) return;
+    if (m_pbr.opacityChannel != MapChannel::Auto) {
+        m_opacityTex = loadScalar(p, m_pbr.opacityChannel, false, MapChannel::R);
+        return;
+    }
     if (auto mask = loadOpacityImage(p)) m_opacityTex = std::make_shared<Image>(std::move(*mask));
 }
 
@@ -762,15 +815,11 @@ Color3f DisneyMaterial::shadowTransmittance(const SurfaceInteraction& si, const 
 
 // Doku koordinatı. Kutu eşleme (triplanar'ın en basit hali): geometrik normalin
 // mutlak değerce en büyük bileşeni hangi eksense, nokta o eksene dik düzleme
-// izdüşürülür (ör. yukarı bakan yüzeyde (x, z)). ponytail: dünya uzayında; nesne
-// taşınınca doku kayar. Nesne uzayı için bake sırasında yerel konum saklanmalı.
+// izdüşürülür (ör. yukarı bakan yüzeyde (x, z)). Dünya uzayında: nesne taşınınca doku kayar.
+// Nesneye yapışan kutu için geometri/uv_projection.h köşelere gerçek UV yazar.
 Vec2f DisneyMaterial::textureCoord(const SurfaceInteraction& si) const {
-    if (m_mapping == TextureMapping::UV) return si.uv * m_texScale;
-    const Vec3f n = si.ng.lengthSquared() > 0.0f ? si.ng : si.normal;
-    const float ax = std::abs(n.x), ay = std::abs(n.y), az = std::abs(n.z);
-    const Vec3f& p = si.point;
-    Vec2f uv = (ax >= ay && ax >= az) ? Vec2f(p.z, p.y) : (ay >= az ? Vec2f(p.x, p.z) : Vec2f(p.x, p.y));
-    return uv * m_texScale;
+    if (m_mapping == TextureMapping::UV) return m_texMatrix.apply(si.uv);
+    return m_texMatrix.apply(boxMapCoord(si.point, si.ng.lengthSquared() > 0.0f ? si.ng : si.normal));
 }
 
 namespace {
@@ -792,7 +841,7 @@ Color3f DisneyMaterial::emitted(const SurfaceInteraction& si) const {
     if (m_emission.isBlack()) return Color3f::black();
     if (!m_emissionTex) return m_emission;
     const Vec2f uv = textureCoord(si);
-    return m_emission * sampleTex(*m_emissionTex, uv, si, m_texScale);
+    return m_emission * sampleTex(*m_emissionTex, uv, si, m_texMatrix.meanScale());
 }
 
 DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& si, const Vec3f* wo) const {
@@ -819,45 +868,78 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     p.tangent = si.tangent;
     p.tangentSign = si.tangentSign < 0.0f ? -1.0f : 1.0f;
     p.frontFace = si.frontFace;
-    const Vec2f uv = (m_albedoTex || m_roughnessTex || m_metalnessTex || m_normalTex) ? textureCoord(si) : si.uv;
-
-    if (m_albedoTex) {
-        p.baseColor = sampleTex(*m_albedoTex, uv, si, m_texScale);
-    }
-    if (m_roughnessTex) {
-        p.roughness = std::max(0.001f, sampleTex(*m_roughnessTex, uv, si, m_texScale).g);
-    }
-    if (m_metalnessTex) {
-        p.metallic = std::clamp(sampleTex(*m_metalnessTex, uv, si, m_texScale).b, 0.0f, 1.0f);
-    }
-    if (m_normalTex) {
-        Color3f c = sampleTex(*m_normalTex, uv, si, m_texScale);
-        Vec3f nTs(c.r * 2.0f - 1.0f, c.g * 2.0f - 1.0f, c.b * 2.0f - 1.0f);
-        Vec3f T = si.tangent - si.normal * si.tangent.dot(si.normal);
-        Vec3f B;
-        if (T.lengthSquared() < 1e-8f) {
-            Frame f(si.normal);
-            T = f.s;
-            B = f.t * p.tangentSign;
-        } else {
-            T = T.normalized();
-            B = si.normal.cross(T);
-            if (B.lengthSquared() < 1e-8f) {
+    const bool bent = m_normalTex || m_pbrImg.bumpNormal;
+    if (m_albedoTex || m_roughnessTex || m_metalnessTex || bent || m_pbr.specGloss || m_pbrImg.any()) {
+        const Vec2f uv = textureCoord(si);
+        const float texScale = m_texMatrix.meanScale();
+        auto tex = [&](const std::shared_ptr<const Image>& img) { return sampleTex(*img, uv, si, texScale); };
+        if (m_albedoTex) p.baseColor = tex(m_albedoTex) * m_pbr.tint;
+        if (m_roughnessTex)
+            p.roughness = std::max(0.001f, m_pbr.roughnessMin + (m_pbr.roughnessMax - m_pbr.roughnessMin) * tex(m_roughnessTex).g);
+        if (m_metalnessTex)
+            p.metallic = std::clamp(m_pbr.metalnessMin + (m_pbr.metalnessMax - m_pbr.metalnessMin) * tex(m_metalnessTex).b, 0.0f, 1.0f);
+        if (m_pbr.specGloss) {
+            const Color3f spec = m_pbrImg.specularColor ? tex(m_pbrImg.specularColor) * m_pbr.specularFactor : m_pbr.specularFactor;
+            specGlossToMetalRough(p.baseColor, spec, p.baseColor, p.metallic);
+            p.specular = 0.5f; // yalıtkan payın F0'ı dönüşümde 0.04 sayıldı
+        }
+        // Tek değerli ek haritalar kaydırıcıyla çarpılır (glTF kuralı).
+        if (m_pbrImg.ao && m_pbr.aoStrength > 0.0f) p.baseColor = p.baseColor * (1.0f - m_pbr.aoStrength * (1.0f - tex(m_pbrImg.ao).r));
+        if (m_pbrImg.coat) p.clearCoat *= tex(m_pbrImg.coat).r;
+        if (m_pbrImg.coatRoughness) p.clearCoatRoughness = std::max(0.001f, p.clearCoatRoughness * tex(m_pbrImg.coatRoughness).r);
+        if (m_pbrImg.transmission) p.specularTransmission *= tex(m_pbrImg.transmission).r;
+        if (m_pbrImg.specular) p.specular *= tex(m_pbrImg.specular).r;
+        if (m_pbrImg.subsurface) p.subsurface *= tex(m_pbrImg.subsurface).r;
+        if (m_pbrImg.anisotropy) p.anisotropy *= tex(m_pbrImg.anisotropy).r;
+        if (m_pbrImg.sheenColor) {
+            p.sheenColor = (p.hasCustomSheenColor ? p.sheenColor : Color3f(1.0f)) * tex(m_pbrImg.sheenColor);
+            p.hasCustomSheenColor = true;
+        }
+        if (bent) {
+            Vec3f nTs(0.0f, 0.0f, 1.0f);
+            if (m_normalTex) {
+                const Color3f c = tex(m_normalTex);
+                const float s = m_pbr.normalStrength;
+                nTs = Vec3f((c.r * 2.0f - 1.0f) * s, (c.g * 2.0f - 1.0f) * (m_pbr.normalDirectX ? -s : s), c.b * 2.0f - 1.0f);
+            }
+            if (m_pbrImg.bumpNormal) {
+                // Kabartma eğimi normal haritasının eğimine eklenir.
+                const Color3f c = tex(m_pbrImg.bumpNormal);
+                const float k = m_pbr.bumpStrength * nTs.z / std::max(c.b * 2.0f - 1.0f, 0.05f);
+                nTs.x += (c.r * 2.0f - 1.0f) * k;
+                nTs.y += (c.g * 2.0f - 1.0f) * k;
+            }
+            m_texMatrix.rotateNormal(nTs.x, nTs.y);
+            // Kutu eşlemede teğet UV'den değil izdüşüm ekseninden gelir.
+            const bool box = m_mapping == TextureMapping::Box;
+            const Vec3f along = box ? boxMapTangent(si.ng.lengthSquared() > 0.0f ? si.ng : si.normal) : si.tangent;
+            const float sign = box ? (si.frontFace ? 1.0f : -1.0f) : p.tangentSign;
+            Vec3f T = along - si.normal * along.dot(si.normal);
+            Vec3f B;
+            if (T.lengthSquared() < 1e-8f) {
                 Frame f(si.normal);
                 T = f.s;
-                B = f.t * p.tangentSign;
+                B = f.t * sign;
             } else {
-                B = B.normalized() * p.tangentSign;
+                T = T.normalized();
+                B = si.normal.cross(T);
+                if (B.lengthSquared() < 1e-8f) {
+                    Frame f(si.normal);
+                    T = f.s;
+                    B = f.t * sign;
+                } else {
+                    B = B.normalized() * sign;
+                }
             }
-        }
-        Vec3f mapped = T * nTs.x + B * nTs.y + si.normal * nTs.z;
-        p.normal = mapped.lengthSquared() > 1e-12f ? mapped.normalized() : si.normal;
-        if (p.normal.dot(si.normal) < 0.0f) p.normal = -p.normal;
-        if (wo) {
-            Vec3f ngRef = si.ng.lengthSquared() > 1e-12f ? si.ng.normalized() : si.normal;
-            if (ngRef.dot(si.normal) < 0.0f) ngRef = -ngRef;
-            if (ngRef.dot(*wo) <= 1e-4f) ngRef = si.normal;
-            p.normal = ensureValidReflection(ngRef, *wo, p.normal);
+            const Vec3f mapped = T * nTs.x + B * nTs.y + si.normal * nTs.z;
+            p.normal = mapped.lengthSquared() > 1e-12f ? mapped.normalized() : si.normal;
+            if (p.normal.dot(si.normal) < 0.0f) p.normal = -p.normal;
+            if (wo) {
+                Vec3f ngRef = si.ng.lengthSquared() > 1e-12f ? si.ng.normalized() : si.normal;
+                if (ngRef.dot(si.normal) < 0.0f) ngRef = -ngRef;
+                if (ngRef.dot(*wo) <= 1e-4f) ngRef = si.normal;
+                p.normal = ensureValidReflection(ngRef, *wo, p.normal);
+            }
         }
     }
     p.edgeTint = m_edgeTint;
@@ -869,7 +951,7 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
 }
 
 Vec3f DisneyMaterial::shadingNormal(const Vec3f& wo, const SurfaceInteraction& si) const {
-    if (!m_normalTex) return si.normal;
+    if (!m_normalTex && !m_pbrImg.bumpNormal) return si.normal;
     return resolve(si, &wo).normal;
 }
 

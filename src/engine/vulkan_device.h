@@ -134,7 +134,7 @@ private:
     bool buildBlasForStandalone(const std::vector<float>& verts, CachedBlas& out);
     bool rebuildTlas(const std::vector<StaticTlasEntry>& entries);
 
-    bool ensureOutputBuffers(int w, int h, bool wantAovs, bool wantPasses, bool wantWavefront);
+    bool ensureOutputBuffers(int w, int h, bool wantAovs, uint32_t passStride, bool wantWavefront);
     void updateDescriptorSets(bool wantWavefront);
     bool submitAndWait(vk::VkCommandBuffer cmd);
 

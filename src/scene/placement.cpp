@@ -220,9 +220,13 @@ void setNodePivotWorld(SceneNode& node, const Vec3f& worldPoint) {
 }
 
 size_t transferMaterialsByName(const SceneNode& from, SceneNode& to) {
-    std::unordered_map<std::string, std::vector<std::shared_ptr<Material>>> mats;
+    struct Kept {
+        std::shared_ptr<Material> material;
+        UvProjection uv; // parçaya üretilmiş UV de yeni geometriye yeniden uygulanır
+    };
+    std::unordered_map<std::string, std::vector<Kept>> mats;
     std::function<void(const SceneNode&)> collect = [&](const SceneNode& n) {
-        if (n.mesh || n.type == SceneNodeType::Sphere) mats[n.name].push_back(n.material);
+        if (n.mesh || n.type == SceneNodeType::Sphere) mats[n.name].push_back({n.material, n.uvProjection});
         for (const auto& c : n.children) collect(*c);
     };
     collect(from);
@@ -235,10 +239,11 @@ size_t transferMaterialsByName(const SceneNode& from, SceneNode& to) {
                 // Aynı adlı parçalar sırayla; yeni dosyada daha çok varsa sonuncunun malzemesi sürer.
                 const auto& m = it->second[std::min(k, it->second.size() - 1)];
                 ++k;
-                if (m) {
-                    n.material = m;
+                if (m.material) {
+                    n.material = m.material;
                     ++kept;
                 }
+                if (m.uv.active()) n.setUvProjection(m.uv);
             }
         }
         for (auto& c : n.children) apply(*c);

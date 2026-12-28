@@ -8,6 +8,7 @@
   "metallic": 0,
   "specular": 0.5,
   "maps": { "albedo": "leather_red_03_diff_1k.jpg", "normal": "leather_red_03_nor_gl_1k.jpg", "roughness": "leather_red_03_rough_1k.jpg" },
+  "pbr": { "tint": [0.85, 0.10, 0.09] },
   "mapping": "box",
   "texScale": 3
 }

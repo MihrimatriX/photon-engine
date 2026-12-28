@@ -15,6 +15,8 @@
 #define ICON_IMAGE                   "\xEE\x83\xB6" // U+E0F6
 #define ICON_CAMERA                  "\xEE\x81\xA4" // U+E064
 #define ICON_SUN                     "\xEE\x85\xB8" // U+E178
+#define ICON_MOON                    "\xEE\x84\x9E" // U+E11E
+#define ICON_ARROW_RIGHT             "\xEE\x81\x89" // U+E049
 #define ICON_LAMP                    "\xEE\x8B\x98" // U+E2D8
 #define ICON_LIGHTBULB               "\xEE\x87\x82" // U+E1C2
 #define ICON_SPARKLES                "\xEE\x90\x92" // U+E412
@@ -117,6 +119,21 @@
 #define ICON_VECTOR_SQUARE           "\xEE\x99\xBC" // U+E67C
 #define ICON_CLOUD                   "\xEE\x82\x88" // U+E088
 #define ICON_FLAME                   "\xEE\x83\x92" // U+E0D2
+#define ICON_PIPETTE                 "\xEE\x84\xBB" // U+E13B
+#define ICON_RULER                   "\xEE\x85\x8B" // U+E14B
+#define ICON_ALIGN_CENTER            "\xEE\x89\xAD" // U+E26D
+#define ICON_DISTRIBUTE              "\xEE\x80\xBC" // U+E03C
+#define ICON_ROTATE_CW               "\xEE\x85\x89" // U+E149
+#define ICON_HISTORY                 "\xEE\x87\xB5" // U+E1F5
+#define ICON_COLUMNS_2               "\xEE\x82\x98" // U+E098
+#define ICON_CROP                    "\xEE\x82\xAB" // U+E0AB
+#define ICON_BOOKMARK                "\xEE\x81\xA0" // U+E060
+#define ICON_IMAGES                  "\xEE\x97\x84" // U+E5C4
+#define ICON_ARROW_DOWN_TO_LINE      "\xEE\x91\x95" // U+E455
+#define ICON_SLIDERS_VERTICAL        "\xEE\x85\xA2" // U+E162
+#define ICON_LAYOUT_GRID             "\xEE\x83\xBF" // U+E0FF
+#define ICON_SCALING                 "\xEE\x8B\xAC" // U+E2EC
+#define ICON_ZAP                     "\xEE\x86\xB4" // U+E1B4
 
 // Font yüklerken ikon aralığı (1.92 dinamik yükler; yine de birleşim sınırı için).
 #define ICON_MIN_LUCIDE 0xE000

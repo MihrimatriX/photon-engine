@@ -152,6 +152,27 @@ void RenderController::setImager(const ImagerSettings& imager) {
     m_cv.notify_all();
 }
 
+void RenderController::setLightMix(bool enabled, const std::vector<Color3f>& gains) {
+    bool toggled = false;
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        toggled = enabled != m_lightMix;
+        m_lightMix = enabled;
+        const bool same = gains.size() == m_mixGains.size() &&
+                          std::equal(gains.begin(), gains.end(), m_mixGains.begin(), [](const Color3f& a, const Color3f& b) {
+                              return a.r == b.r && a.g == b.g && a.b == b.b;
+                          });
+        if (!same) {
+            m_mixGains = gains;
+            m_remix = m_remixFinal = enabled;
+            m_lastRemix = Clock::now();
+        }
+        if (same && !toggled) return;
+    }
+    if (toggled) restart(false);
+    else m_cv.notify_all();
+}
+
 void RenderController::setViewport(int width, int height, float resolutionScale) {
     {
         std::lock_guard<std::mutex> lk(m_mutex);
@@ -333,7 +354,7 @@ void RenderController::threadMain() {
     while (true) {
         std::unique_lock<std::mutex> lk(m_mutex);
         auto workPending = [&] {
-            if (m_quit || m_retonemap) return true;
+            if (m_quit || m_retonemap || m_remix) return true;
             if (m_paused || !m_scene || m_vpW <= 0 || m_vpH <= 0) return false;
             if (m_dirty) return true;
             if (m_interactive) return true; // tam çözünürlüğe geçişi kontrol et / devam et
@@ -350,9 +371,31 @@ void RenderController::threadMain() {
                 continue;
             }
         }
+        const auto now = Clock::now();
+        // Işık karışımı: kazanç değişince eldeki örnekler yeniden toplanır, render sürer. Sürüklerken hızlı
+        // gürültü giderme, durunca bir kez tam kalite.
+        const bool remixSettled = m_remixFinal && !m_remix && now - m_lastRemix > kSettleTime;
+        if (m_remix || remixSettled) {
+            m_remix = false;
+            if (remixSettled) m_remixFinal = false;
+            if (displayHdr && !m_dirty && !m_needBegin && m_session && m_spp > 0) {
+                m_session->setGroupGains(m_mixGains);
+                const bool wantDenoise = m_denoise && denoiseAvailable();
+                lk.unlock();
+                const auto q = remixSettled ? Denoiser::Quality::High : Denoiser::Quality::Fast;
+                displayHdr = std::make_shared<Image>(wantDenoise ? m_session->resolveDenoised(m_denoiser, q)
+                                                                 : m_session->resolve());
+                displayDenoised = wantDenoise;
+                {
+                    std::lock_guard<std::mutex> flk(m_frameMutex);
+                    m_lastHdr = displayHdr;
+                }
+                publish(*displayHdr, displayAlpha.get(), displayDenoised);
+                continue;
+            }
+        }
         if (!workPending()) continue;
 
-        const auto now = Clock::now();
         // Etkileşim bitti mi? Düşük çözünürlükteyken yeterince beklendiyse tam çözünürlüğe geç.
         if (m_interactive && now - m_lastInteraction > kSettleTime) m_dirty = true;
 
@@ -379,6 +422,7 @@ void RenderController::threadMain() {
         const int target = m_targetSpp;
         const bool interactive = m_interactive;
         const std::string deviceId = m_deviceId;
+        const bool lightMix = m_lightMix;
         m_passInteractive = interactive;
         lk.unlock();
 
@@ -433,6 +477,7 @@ void RenderController::threadMain() {
                 sc.mode = RenderMode::Interactive;
                 sc.targetSpp = target;
                 sc.aovs = true; // gürültü giderme kılavuzları ve şeffaf önizleme
+                sc.lightGroups = lightMix;
                 m_session->begin(makeCamera(camParams, aspect), rs, sc);
                 m_needBegin = false;
             } else {
@@ -468,6 +513,12 @@ void RenderController::threadMain() {
         if (publishNow) {
             const auto q = interactive ? Denoiser::Quality::Fast
                          : reached ? Denoiser::Quality::High : Denoiser::Quality::Balanced;
+            {
+                // Pass sürerken değişen kazançlar da bu kareye girsin.
+                std::lock_guard<std::mutex> relk(m_mutex);
+                m_session->setGroupGains(m_lightMix ? m_mixGains : std::vector<Color3f>{});
+                m_remix = false;
+            }
             auto hdr = std::make_shared<Image>(denoiseNow ? m_session->resolveDenoised(m_denoiser, q)
                                                           : m_session->resolve());
             auto alpha = std::make_shared<Image>(m_session->resolveAlpha());

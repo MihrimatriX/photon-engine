@@ -1,11 +1,14 @@
 // main_app.cpp — photon_app giriş noktası: komut satırı seçenekleri ve hata kutusu.
 //
 //   photon_app [dosya.photon | model.obj]
-//   photon_app --scene sample|cornell|empty
-//   photon_app --screenshot cikti.png [--spp 16] [--size 1600x940] [--ui render]
+//   photon_app --scene showcase|sample|cornell|empty
+//   photon_app --screenshot cikti.png [--spp 16] [--size 1600x940] [--ui render] [--theme dark|light]
 // --screenshot: arayüzü çizer, viewport en az --spp örneğe ulaşınca pencerenin
 // ekran görüntüsünü alır ve çıkar (otomatik görsel kontrol için).
+//   photon_app --bake-thumbs assets/thumbs
+// Uygulamayla gelen malzeme kürelerini yeniden üretir (malzeme ya da motor değiştiğinde).
 #include "app/application.h"
+#include "core/platform/path.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -65,7 +68,11 @@ int main(int argc, char** argv) {
         else if (a == "--timeout") opts.screenshotTimeout = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--scene") opts.scene = next();
         else if (a == "--ui") opts.uiState = next();
-        else if (a == "--save-project") opts.saveProjectPath = next();
+        else if (a == "--theme") opts.theme = next();
+        else if (a == "--bake-thumbs") {
+            const std::string out = next();
+            return !out.empty() && photon::ThumbnailBaker::bakeLibrary(photon::findAssetsRoot(), out) > 0 ? 0 : 1;
+        } else if (a == "--save-project") opts.saveProjectPath = next();
         else if (a == "--size") {
             const std::string s = next();
             std::sscanf(s.c_str(), "%dx%d", &opts.windowW, &opts.windowH);

@@ -405,6 +405,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
     Color3f firstLobe[3] = {Color3f(1.0f), Color3f(0.0f), Color3f(0.0f)};
     const int numLightGroups = static_cast<int>(scene.lightGroupNames().size());
     const int envGroupIdx = scene.envLightGroupIndex();
+    const int bgGroupIdx = scene.background().mode == Background::Mode::Color ? scene.backgroundLightGroupIndex() : envGroupIdx;
     auto passAt = [](int lobe, bool direct) {
         return static_cast<int>(lobe == 0 ? (direct ? LightPass::DiffuseDirect : LightPass::DiffuseIndirect)
                                 : lobe == 1 ? (direct ? LightPass::GlossyDirect : LightPass::GlossyIndirect)
@@ -706,7 +707,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                     if (scene.background().mode == Background::Mode::Color) {
                         const Color3f added = accumulate(throughput * scene.background().color);
                         credit(LightPass::Background, added);
-                        creditGroup(envGroupIdx, added);
+                        creditGroup(bgGroupIdx, added);
                     } else if (passThroughs > 0) {
                         primary->coverage = std::max(0.0f, 1.0f - throughput.luminance());
                     }
@@ -778,7 +779,7 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 }
                 const Color3f added = accumulate(throughput * bg * ratio);
                 credit(LightPass::Background, added);
-                creditGroup(envGroupIdx, added);
+                creditGroup(bgGroupIdx, added);
                 break;
             }
 

@@ -6,8 +6,10 @@
 /// @brief Simplified Disney Principled BRDF in PhotonEngine.
 
 #include "materials/material.h"
+#include "materials/pbr_maps.h"
 #include "core/image/image.h"
 #include "core/image/image_io.h"
+#include "core/math/texture_placement.h"
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -21,7 +23,7 @@ namespace photon {
 /// yüzey altı / ince geçirgenlik. Metal payı tabanın yerine F82 tonlu iletken GGX koyar.
 /// Her katman altındakini kendi yönlü albedosu kadar zayıflatır (albedo ölçekleme, Kulla–Conty
 /// 2017), bu yüzden beyaz plastik de beyaz metal gibi fırın testinde ≈ 1 yansıtır.
-/// Doku haritaları (albedo / normal / pürüzlülük / metallik) SurfaceInteraction::uv'de okunur.
+/// Doku haritaları SurfaceInteraction::uv'de okunur; kanal, aralık ve ek haritalar PbrMaps içindedir.
 class DisneyMaterial : public Material {
 public:
     DisneyMaterial(const Color3f& baseColor, float metallic, float roughness, float specular)
@@ -133,11 +135,20 @@ public:
     /// Doku koordinatı kaynağı. Box: UV'si olmayan modeller için dünya uzayında
     /// üç eksenden izdüşüm (yüzey normalinin baskın eksenine göre).
     enum class TextureMapping { UV, Box };
-    void setTextureMapping(TextureMapping m) { m_mapping = m; }
+    void setTextureMapping(TextureMapping m) { m_mapping = m; updateTextureMatrix(); }
     TextureMapping textureMapping() const { return m_mapping; }
     /// Doku tekrarı: UV'de çarpan, kutu eşlemede 1 dünya biriminde kaç tekrar.
-    void setTextureScale(float s) { m_texScale = s > 1e-4f ? s : 1e-4f; }
+    void setTextureScale(float s) { m_texScale = s > 1e-4f ? s : 1e-4f; updateTextureMatrix(); }
     float textureScale() const { return m_texScale; }
+    /// Dokunun yeri: kaydırma, döndürme ve U/V tekrar oranı (bütün haritalara birlikte uygulanır).
+    void setTexturePlacement(TexturePlacement p) {
+        p.stretch = std::clamp(p.stretch, 1e-3f, 1e3f);
+        m_texPlacement = p;
+        updateTextureMatrix();
+    }
+    const TexturePlacement& texturePlacement() const { return m_texPlacement; }
+    /// Yüzey UV'si (ya da kutu koordinatı) → doku koordinatı.
+    const TextureMatrix& textureTransform() const { return m_texMatrix; }
     float anisotropy() const { return m_anisotropy; }
     float sheen() const { return m_sheen; }
     float diffuseTransmission() const { return m_diffuseTransmission; }
@@ -196,6 +207,18 @@ public:
     void setEmissionImage(std::shared_ptr<Image> image);
     void setDisplacementMap(const std::string& p);
     void setDisplacementImage(std::shared_ptr<Image> image) { m_displacementTex = std::move(image); }
+
+    /// PBR iş akışı ayarları ve ek haritalar. Yalnız değişen dosyalar yeniden okunur; kaydırıcı sürüklerken
+    /// her karede çağrılabilir.
+    void setPbrMaps(const PbrMaps& maps);
+    const PbrMaps& pbrMaps() const { return m_pbr; }
+    const PbrImages& pbrImages() const { return m_pbrImg; }
+    /// UV'ye bağlı herhangi bir harita var mı (UV üretimi ve doku yerleşimi paneli için).
+    bool hasTextures() const {
+        return m_albedoTex || m_normalTex || m_roughnessTex || m_metalnessTex || m_opacityTex || m_emissionTex || m_displacementTex ||
+               m_pbrImg.specularColor || m_pbrImg.any();
+    }
+
     float displacementScale() const { return m_displacementScale; }
     float displacementMidlevel() const { return m_displacementMidlevel; }
     int displacementSubdivLevel() const { return m_displacementSubdivLevel; }
@@ -239,7 +262,16 @@ public:
     ShadingParams resolve(const SurfaceInteraction& si, const Vec3f* wo = nullptr) const;
 
 private:
-    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding);
+    /// Dosyadan türetilen görüntü: seçilen kanal, tersi, kabartmadan normal. Varsayılan: dosyanın kendisi.
+    struct MapRecipe {
+        MapChannel channel = MapChannel::Auto; ///< Auto = bütün kanallar
+        bool invert = false;
+        bool toNormal = false;
+        bool plain() const { return channel == MapChannel::Auto && !invert && !toNormal; }
+    };
+    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe = {});
+    /// @p natural kanalı motorun o yuvada zaten okuduğu kanaldır: seçim onunla aynıysa dosya olduğu gibi paylaşılır.
+    static std::shared_ptr<Image> loadScalar(const std::string& path, MapChannel channel, bool invert, MapChannel natural);
 
     Color3f m_baseColor;
     float m_metallic;
@@ -277,6 +309,8 @@ private:
     std::string m_opacityMap;
     std::string m_emissionMap;
     std::string m_displacementMap;
+    PbrMaps m_pbr;
+    PbrImages m_pbrImg;
     std::shared_ptr<Image> m_albedoTex;
     std::shared_ptr<Image> m_normalTex;
     std::shared_ptr<Image> m_roughnessTex;
@@ -292,7 +326,12 @@ private:
     float m_opacity = 1.0f;
     TextureMapping m_mapping = TextureMapping::UV;
     float m_texScale = 1.0f;
+    TexturePlacement m_texPlacement;
+    TextureMatrix m_texMatrix; ///< m_texScale + m_texPlacement'ten türetilir
 
+    void updateTextureMatrix() {
+        m_texMatrix = textureMatrix(m_texPlacement, m_texScale, m_mapping == TextureMapping::UV);
+    }
     Vec2f textureCoord(const SurfaceInteraction& si) const;
 };
 

@@ -50,6 +50,13 @@ struct GpuMaterial {
     vec4 flakeCol_ssScale; // rgb=flakeColor, w=subsurfaceScale
     vec4 ssRad_ssAniso;    // rgb=subsurfaceRadius, w=subsurfaceAnisotropy
     vec4 labelMeta;        // x=uintBits(firstLabel), y=uintBits(labelCount), z=uintBits(baseMatIdx)
+    vec4 texXf;            // doku yerleşimi 2x2 (m00, m01, m10, m11); kaydırma tex1.yz
+    vec4 mapRange;         // doku aralığı: pürüzlülük (alt, fark), metalik (alt, fark)
+    vec4 mapNormal;        // normal gücü x, y (DirectX'te eksi), kabartma gücü, AO gücü
+    vec4 tint_specTex;     // rgb=taban dokusu tonu, w=intBits(yansıma rengi dokusu)
+    vec4 specF_sheenTex;   // rgb=yansıma rengi çarpanı (S/G), w=intBits(kumaş rengi dokusu)
+    vec4 tex2;             // intBits: AO, kabartma normali, vernik, vernik pürüzlülüğü
+    vec4 tex3;             // intBits: geçirgenlik, yansıma gücü, yüzey altı, anizotropi
 };
 
 struct GpuLight {
@@ -123,7 +130,7 @@ layout(set = 0, binding = 0, std140) uniform UniformBlock {
     uvec4 dims;          // x=w, y=h, z=firstSample, w=sampleCount
     uvec4 counts;        // x=primCount, y=bvhNodeCount, z=lightCount, w=maxBounces
     uvec4 envInfo;       // x=envW, y=envH, z=bgMode, w=envGroupIdx
-    uvec4 flags;         // x=wantAovs, y=wantPasses, z=lightGroupCount, w=bitflags
+    uvec4 flags;         // x=wantAovs, y=geçişler (0 yok, 1 hepsi, 2 yalnız ışık grupları), z=lightGroupCount, w=bitflags
     vec4 camPos_lens;
     vec4 camLL_ortho;
     vec4 camHoriz_ao;
@@ -155,6 +162,16 @@ layout(set = 0, binding = 9, std430) buffer OutAovBuf { vec4 outAovs[]; };
 layout(set = 0, binding = 10, std430) readonly buffer LinkBuf { GpuLinkEntry linkTable[]; };
 layout(set = 0, binding = 11, std430) readonly buffer MotionBuf { GpuInstanceMotion motionTable[]; };
 layout(set = 0, binding = 12, std430) buffer OutPassBuf { vec4 outPasses[]; };
+
+// Geçiş tamponu yerleşimi (vulkan_device.cpp passStride ile aynı): hepsi istenince piksel başına
+// PASS_STRIDE vec4 (gruplar 8. yuvadan), yalnız ışık grupları istenince grup başına bir vec4.
+uint passGroupCount() { return u.flags.y != 0u ? min(u.flags.z, 16u) : 0u; }
+uint passStride() { return u.flags.y == 2u ? max(passGroupCount(), 1u) : PASS_STRIDE; }
+uint groupSlot(uint pixIdx, uint g) {
+    return pixIdx * passStride() + (u.flags.y == 2u ? 0u : 8u) + min(g, passGroupCount() - 1u);
+}
+// Düz renk arka planın grubu (Scene::backgroundLightGroupIndex).
+uint backgroundGroup() { return (u.flags.w & 256u) != 0u ? 0u : u.envInfo.w; }
 // Mikro-yüzey enerji tabloları (CPU materials/microfacet.cpp'nin aynısı, düzen: microfacetEnergyTables()).
 layout(set = 0, binding = 20, std430) readonly buffer BsdfLutBuf { float bsdfLut[]; };
 layout(set = 0, binding = 21, std430) readonly buffer PrimTanBuf { GpuPrimTangent primTans[]; };
@@ -274,6 +291,51 @@ vec4 decodeTexel(uint packed, bool isSrgb) {
         c.b = srgbToLinear(c.b);
     }
     return c;
+}
+
+// Doku yerleşimi (core/math/texture_placement.h ile aynı): UV ya da kutu izdüşümü → tex = M · uv + t.
+vec2 textureCoord(bool boxMap, vec2 uv, vec3 p, vec3 n, vec4 xf, vec2 t) {
+    if (boxMap) {
+        vec3 a = abs(n);
+        if (a.x >= a.y && a.x >= a.z) uv = vec2(n.x < 0.0 ? p.z : -p.z, -p.y);
+        else if (a.y >= a.z) uv = vec2(p.x, n.y < 0.0 ? -p.z : p.z);
+        else uv = vec2(n.z < 0.0 ? -p.x : p.x, -p.y);
+    }
+    return vec2(dot(xf.xy, uv), dot(xf.zw, uv)) + t;
+}
+
+// Kutu eşlemede görüntünün sağ yönü (texture_placement.h boxMapTangent).
+vec3 boxMapTangent(vec3 n) {
+    vec3 a = abs(n);
+    if (a.x >= a.y && a.x >= a.z) return vec3(0.0, 0.0, n.x < 0.0 ? 1.0 : -1.0);
+    if (a.y >= a.z) return vec3(1.0, 0.0, 0.0);
+    return vec3(n.z < 0.0 ? -1.0 : 1.0, 0.0, 0.0);
+}
+
+// Specular/Glossiness -> metal/pürüzlülük (materials/pbr_maps.h specGlossToMetalRough).
+void specGlossToMetalRough(vec3 diffuse, vec3 specular, out vec3 base, out float metallic) {
+    const float kD = 0.04;
+    const vec3 lum = vec3(0.299, 0.587, 0.114);
+    float oneMinusSpec = 1.0 - max(specular.r, max(specular.g, specular.b));
+    float d = sqrt(dot(lum, diffuse * diffuse)), s = sqrt(dot(lum, specular * specular));
+    metallic = 0.0;
+    if (s >= kD) {
+        float b = d * oneMinusSpec / (1.0 - kD) + s - 2.0 * kD;
+        float disc = max(b * b - 4.0 * kD * (kD - s), 0.0);
+        metallic = clamp((-b + sqrt(disc)) / (2.0 * kD), 0.0, 1.0);
+    }
+    vec3 fromDiffuse = diffuse * (oneMinusSpec / (1.0 - kD) / max(1.0 - metallic, 1e-4));
+    vec3 fromSpec = (specular - vec3(kD * (1.0 - metallic))) / max(metallic, 1e-4);
+    base = clamp(mix(fromDiffuse, fromSpec, metallic * metallic), 0.0, 1.0);
+}
+
+// Normal haritasının xy'si (x sağ, y yukarı) görüntüyle birlikte döner (TextureMatrix::rotateNormal).
+vec2 rotateNormalXY(vec2 n, vec4 xf) {
+    if (xf.y == 0.0 && xf.x > 0.0) return n;
+    float len = length(xf.xy);
+    if (len <= 1e-20) return n;
+    vec2 cs = vec2(xf.x, -xf.y) / len;
+    return vec2(cs.x * n.x - cs.y * n.y, cs.y * n.x + cs.x * n.y);
 }
 
 vec4 sampleTexture(int texId, vec2 uv) {
@@ -466,7 +528,7 @@ bool intersectPrim(uint idx, vec3 ro, vec3 rd, float tMin, float tMax, float ray
     }
     vec3 h = cross(rd, e2);
     float a = dot(e1, h);
-    if (abs(a) < 1e-9) return false;
+    if (abs(a) < 1e-20) return false; // milimetrenin altındaki üçgenler de sayılır
     float f = 1.0 / a;
     vec3 s = ro - v0;
     float bu = f * dot(s, h);
@@ -562,6 +624,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, float tMin, float tMax, float rayTime, uint
 // ── Kesişim yüzey verisi çözümlemesi ──
 struct SurfHit {
     vec3 p;
+    float pErr;       ///< p'nin yuvarlama hatası sınırı: yeni ışın yüzeyden bu kadar uzakta başlar (offsetOrigin)
     vec3 n;
     vec3 ng;
     vec3 tangent;
@@ -577,6 +640,12 @@ struct SurfHit {
     vec3 objColor;
     uint matIdHash;
 };
+
+float maxAbs(vec3 v) { return max(abs(v.x), max(abs(v.y), abs(v.z))); }
+
+// Işın ofseti geometrinin büyüklüğüyle ölçeklenir (CPU'daki pError'ın karşılığı; 64 ulp, RT çekirdeklerinin
+// hassasiyetine pay bırakır). Sabit 0.1 mm, küçük ürünlerde camın önündeki etiketi ya da içindeki sıvıyı atlatıyordu.
+float rayError(float magnitude) { return max(magnitude * 4e-6, 2e-6); }
 
 SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
     SurfHit sh;
@@ -597,16 +666,18 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
 
     if ((flags & 1u) != 0u) {
         vec3 outN = normalize(sh.p - pr.p0_mat.xyz);
+        sh.p = pr.p0_mat.xyz + outN * pr.e1_flags.x; // ışının uzaklık hatası kürenin üstüne geri alınır
+        sh.pErr = rayError(maxAbs(pr.p0_mat.xyz) + pr.e1_flags.x);
         sh.ng = outN;
         sh.n = outN;
         float theta = acos(clamp(outN.y, -1.0, 1.0));
-        float phi = atan(outN.z, outN.x);
-        if (phi < 0.0) phi += TWO_PI;
+        float phi = atan(-outN.z, outN.x) + PI; // sphere.cpp ile aynı: görüntü dışarıdan aynalanmaz
         sh.uv = vec2(phi / TWO_PI, theta / PI);
         float rXZ = outN.x * outN.x + outN.z * outN.z;
-        sh.tangent = rXZ > 1e-8 ? normalize(vec3(-outN.z, 0.0, outN.x)) : vec3(1.0, 0.0, 0.0);
+        sh.tangent = rXZ > 1e-8 ? normalize(vec3(outN.z, 0.0, -outN.x)) : vec3(1.0, 0.0, 0.0);
     } else if ((flags & 16u) != 0u) {
         // Disk: düz normal; uv kutupsal (açı / 2π, merkezden kenara 0..1). h.u, h.v elips koordinatları.
+        sh.pErr = rayError(maxAbs(sh.p) + h.t);
         sh.ng = pr.ng_v1.xyz;
         sh.n = sh.ng;
         float phi = (h.u == 0.0 && h.v == 0.0) ? 0.0 : atan(h.v, h.u);
@@ -615,6 +686,7 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
         sh.tangent = dot(pr.e1_flags.xyz, pr.e1_flags.xyz) > 1e-12 ? normalize(pr.e1_flags.xyz) : vec3(1.0, 0.0, 0.0);
     } else if ((flags & 32u) != 0u) {
         // Silindir: dış normal eksenden radyal; uv = (açı / 2π, boy boyunca 0..1).
+        sh.pErr = rayError(maxAbs(sh.p) + h.t);
         vec3 ax = pr.e1_flags.xyz;
         vec3 q = sh.p - pr.p0_mat.xyz;
         float z = dot(q, ax);
@@ -634,6 +706,8 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
         GpuPrimTangent pt = primTans[h.primIdx];
         vec3 tn = pt.t0.xyz * w + pt.t1.xyz * h.u + pt.t2.xyz * h.v;
         sh.tangentSign = pt.t0.w < 0.0 ? -1.0 : 1.0;
+        // Nokta barisentrik koordinatlardan: ışının uzunluğuna bağlı hata taşımaz, üçgenin düzleminde kalır.
+        vec3 tp0 = pr.p0_mat.xyz, te1 = pr.e1_flags.xyz, te2 = pr.e2_meta.xyz;
         if ((flags & 8u) != 0u) {
             uint mIdx = (meta >> 16u) - 1u;
             vec3 wp0, we1, we2, sc;
@@ -642,7 +716,12 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
             sn = motionTransformNormal(q, sc, sn);
             gn = motionTransformNormal(q, sc, gn);
             tn = quatRotate(q, tn * sc);
+            tp0 = wp0;
+            te1 = we1;
+            te2 = we2;
         }
+        sh.p = tp0 + te1 * h.u + te2 * h.v;
+        sh.pErr = rayError(maxAbs(tp0) + maxAbs(te1) + maxAbs(te2));
         sh.n = dot(sn, sn) > 1e-12 ? normalize(sn) : normalize(gn);
         sh.ng = dot(gn, gn) > 1e-12 ? normalize(gn) : sh.n;
         sh.tangent = dot(tn, tn) > 1e-12 ? normalize(tn) : vec3(0.0);
@@ -656,16 +735,15 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
     if (!sh.frontFace) {
         sh.ng = -sh.ng;
         sh.n = -sh.n;
+        sh.tangentSign = -sh.tangentSign; // cross(n, t) da döndü: bitangent yerinde kalsın (triangle.cpp)
     } else if (dot(sh.n, sh.ng) < 0.0) {
         sh.n = -sh.n;
     }
     return sh;
 }
 
-vec3 offsetOrigin(vec3 p, vec3 ng, vec3 dir) {
-    float s = dot(dir, ng) >= 0.0 ? 1.0 : -1.0;
-    float eps = max(1e-4, length(p) * 1e-5);
-    return p + ng * (s * eps);
+vec3 offsetOrigin(SurfHit sh, vec3 dir) {
+    return sh.p + sh.ng * (dot(dir, sh.ng) >= 0.0 ? sh.pErr : -sh.pErr);
 }
 
 // ── Birleşik OpenPBR / Disney + Lambert + Dielectric + Mirror BSDF ──
@@ -679,25 +757,6 @@ vec3 schlickFresnel3(float cosT, vec3 f0) {
     float x = clamp(1.0 - cosT, 0.0, 1.0);
     float x2 = x * x;
     return f0 + (vec3(1.0) - f0) * (x2 * x2 * x);
-}
-
-float ggxD(float NoH, float a) {
-    float a2 = a * a;
-    float d = NoH * NoH * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * d * d, 1e-8);
-}
-
-float ggxG1(float cosT, float a) {
-    float a2 = a * a;
-    float c2 = max(cosT * cosT, 1e-8);
-    return 2.0 / (1.0 + sqrt(1.0 + a2 * (1.0 - c2) / c2));
-}
-
-vec3 sampleGgxH(vec2 u, float a) {
-    float phi = TWO_PI * u.x;
-    float cosT = sqrt((1.0 - u.y) / max(1.0 + (a * a - 1.0) * u.y, 1e-8));
-    float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
-    return vec3(sinT * cos(phi), sinT * sin(phi), cosT);
 }
 
 struct ResolvedMat {
@@ -771,28 +830,57 @@ ResolvedMat resolveMaterial(uint matIdx, inout SurfHit sh, vec3 wo) {
     r.inFlake = false;
     r.flakeNormal = sh.n;
 
-    vec2 uv = sh.uv * m.tex1.y;
-    if ((mf & 2u) != 0u) {
-        vec3 a = abs(sh.ng);
-        uv = ((a.x >= a.y && a.x >= a.z) ? sh.p.zy : (a.y >= a.z ? sh.p.xz : sh.p.xy)) * m.tex1.y;
-    }
+    vec2 uv = textureCoord((mf & 2u) != 0u, sh.uv, sh.p, sh.ng, m.texXf, m.tex1.yz);
     int tAlb  = floatBitsToInt(m.tex0.x);
     int tRgh  = floatBitsToInt(m.tex0.y);
     int tMet  = floatBitsToInt(m.tex0.z);
     int tNorm = floatBitsToInt(m.tex0.w);
     int tOp   = floatBitsToInt(m.tex1.x);
     int tEmit = floatBitsToInt(m.thinFilm_emitTex.z);
-    if (tAlb >= 0) r.baseColor = sampleTexture(tAlb, uv).rgb;
-    if (tRgh >= 0) r.roughness = max(0.001, sampleTexture(tRgh, uv).g);
-    if (tMet >= 0) r.metallic = clamp(sampleTexture(tMet, uv).b, 0.0, 1.0);
+    int tBump = floatBitsToInt(m.tex2.y);
+    if (tAlb >= 0) r.baseColor = sampleTexture(tAlb, uv).rgb * m.tint_specTex.rgb;
+    if (tRgh >= 0) r.roughness = max(0.001, m.mapRange.x + m.mapRange.y * sampleTexture(tRgh, uv).g);
+    if (tMet >= 0) r.metallic = clamp(m.mapRange.z + m.mapRange.w * sampleTexture(tMet, uv).b, 0.0, 1.0);
     if (tOp >= 0)  r.opacity *= sampleTexture(tOp, uv).r;
     if (tEmit >= 0 && max(r.emission.r, max(r.emission.g, r.emission.b)) > 0.0) {
         r.emission *= sampleTexture(tEmit, uv).rgb;
     }
-    if (tNorm >= 0) {
-        vec3 nc = sampleTexture(tNorm, uv).rgb * 2.0 - vec3(1.0);
+    if ((mf & 64u) != 0u) {
+        vec3 spec = m.specF_sheenTex.rgb * sampleTexture(floatBitsToInt(m.tint_specTex.w), uv).rgb;
+        specGlossToMetalRough(r.baseColor, spec, r.baseColor, r.metallic);
+        r.specular = 0.5;
+    }
+    if ((mf & 32u) != 0u) {
+        // Tek değerli ek haritalar kaydırıcıyla çarpılır; olmayan doku 1 döner.
+        int tAo = floatBitsToInt(m.tex2.x), tSheen = floatBitsToInt(m.specF_sheenTex.w);
+        if (tAo >= 0) r.baseColor *= 1.0 - m.mapNormal.w * (1.0 - sampleTexture(tAo, uv).r);
+        r.coat *= sampleTexture(floatBitsToInt(m.tex2.z), uv).r;
+        r.coatRough = max(0.001, r.coatRough * sampleTexture(floatBitsToInt(m.tex2.w), uv).r);
+        r.specTrans *= sampleTexture(floatBitsToInt(m.tex3.x), uv).r;
+        r.specular *= sampleTexture(floatBitsToInt(m.tex3.y), uv).r;
+        r.subsurface *= sampleTexture(floatBitsToInt(m.tex3.z), uv).r;
+        r.anisotropy *= sampleTexture(floatBitsToInt(m.tex3.w), uv).r;
+        if (tSheen >= 0) {
+            r.sheenColor = (r.customSheenColor ? r.sheenColor : vec3(1.0)) * sampleTexture(tSheen, uv).rgb;
+            r.customSheenColor = true;
+        }
+    }
+    if (tNorm >= 0 || tBump >= 0) {
+        vec3 nc = vec3(0.0, 0.0, 1.0);
+        if (tNorm >= 0) {
+            nc = sampleTexture(tNorm, uv).rgb * 2.0 - vec3(1.0);
+            nc.xy *= m.mapNormal.xy;
+        }
+        if (tBump >= 0) {
+            // Kabartma eğimi normal haritasının eğimine eklenir.
+            vec3 bc = sampleTexture(tBump, uv).rgb * 2.0 - vec3(1.0);
+            nc.xy += bc.xy * (m.mapNormal.z * nc.z / max(bc.z, 0.05));
+        }
+        nc.xy = rotateNormalXY(nc.xy, m.texXf);
         vec3 T, B;
-        shadingFrame(sh.n, sh.tangent, sh.tangentSign, T, B);
+        // Kutu eşlemede teğet UV'den değil izdüşüm ekseninden gelir.
+        if ((mf & 2u) != 0u) shadingFrame(sh.n, boxMapTangent(sh.ng), sh.frontFace ? 1.0 : -1.0, T, B);
+        else shadingFrame(sh.n, sh.tangent, sh.tangentSign, T, B);
         vec3 mapped = T * nc.x + B * nc.y + sh.n * nc.z;
         vec3 nNew = dot(mapped, mapped) > 1e-12 ? normalize(mapped) : sh.n;
         if (dot(nNew, sh.n) < 0.0) nNew = -nNew;
@@ -811,6 +899,12 @@ ResolvedMat resolveMaterial(uint matIdx, inout SurfHit sh, vec3 wo) {
     return r;
 }
 
+// Bu üçgenin malzemesinde opaklık var mı (haritalı ya da yarı saydam)? Yoksa yüzey çözülmeden geçilir.
+bool primHasCutout(uint primIdx) {
+    uint mi = floatBitsToUint(prims[primIdx].p0_mat.w);
+    return materials[mi].coatTint_opacity.w < 0.999 || floatBitsToInt(materials[mi].tex1.x) >= 0;
+}
+
 // Hafif opaklık değerlendirmesi (kesik yüzey atlaması ve gölge ışını için: etiket/pul/normal haritası olmadan).
 float evalMaterialOpacity(uint matIdx, SurfHit sh) {
     GpuMaterial m = materials[matIdx];
@@ -818,11 +912,7 @@ float evalMaterialOpacity(uint matIdx, SurfHit sh) {
     int tOp = floatBitsToInt(m.tex1.x);
     if (tOp >= 0) {
         uint mf = floatBitsToUint(m.emit_flags.w);
-        vec2 uv = sh.uv * m.tex1.y;
-        if ((mf & 2u) != 0u) {
-            vec3 a = abs(sh.ng);
-            uv = ((a.x >= a.y && a.x >= a.z) ? sh.p.zy : (a.y >= a.z ? sh.p.xz : sh.p.xy)) * m.tex1.y;
-        }
+        vec2 uv = textureCoord((mf & 2u) != 0u, sh.uv, sh.p, sh.ng, m.texXf, m.tex1.yz);
         op *= sampleTexture(tOp, uv).r;
     }
     return clamp(op, 0.0, 1.0);
@@ -836,15 +926,15 @@ vec3 traceShadowTransmittance(vec3 ro, vec3 rd, float tMax, float rayTime, int l
     vec3 curO = ro;
     float rem = tMax;
     for (int step = 0; step < 32; ++step) {
-        HitInfo h = traceScene(curO, rd, 1e-4, rem, rayTime, VIS_SHADOW, false);
+        HitInfo h = traceScene(curO, rd, 0.0, rem, rayTime, VIS_SHADOW, false);
         if (!h.hit) break;
         GpuPrim p = prims[h.primIdx];
         uint pFlags = floatBitsToUint(p.e1_flags.w);
         uint linkSlot = (pFlags >> 16u) & 0xFFu;
         if (!isShadowLinked(lightIdx, linkSlot)) {
-            curO = curO + rd * (h.t + 1e-4);
-            rem -= (h.t + 1e-4);
-            if (rem <= 1e-4) break;
+            curO = offsetOrigin(resolveHit(h, curO, rd, rayTime), rd);
+            rem -= h.t;
+            if (rem <= 0.0) break;
             continue;
         }
         uint matIdx = floatBitsToUint(p.p0_mat.w);
@@ -861,9 +951,9 @@ vec3 traceShadowTransmittance(vec3 ro, vec3 rd, float tMax, float rayTime, int l
             T *= (1.0 - evalMaterialOpacity(matIdx, sh));
         }
         if (max(T.r, max(T.g, T.b)) < 1e-4) return vec3(0.0);
-        curO = curO + rd * (h.t + 1e-4);
-        rem -= (h.t + 1e-4);
-        if (rem <= 1e-4) break;
+        curO = offsetOrigin(sh, rd);
+        rem -= h.t;
+        if (rem <= 0.0) break;
         if (step == 31) return vec3(0.0);
     }
     if (max(T.r, max(T.g, T.b)) > 0.0) {
@@ -1369,6 +1459,87 @@ float disneyPdfSpecTrans(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
     return pdfSs + pdfMs;
 }
 
+// ── Pürüzlü cam (materials/dielectric.cpp evalRoughLocal / pdfRoughLocal ile birebir) ──
+// Kırılma yarısı Disney cam lobuyla aynıdır; yansıma yarısı da camın rengiyle boyanır.
+ResolvedMat glassAsTransmission(ResolvedMat rm) {
+    rm.specTrans = 1.0;
+    rm.metallic = 0.0;
+    rm.inFlake = false;
+    return rm;
+}
+
+vec3 glassEval(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
+    if (wo.z <= 0.0 || wi.z == 0.0) return vec3(0.0);
+    if (wi.z < 0.0) return disneyEvalSpecTrans(glassAsTransmission(rm), wo, wi, frontFace);
+    float a = max(disneyAlpha(rm), 1e-4);
+    vec3 h = normalize(wo + wi);
+    float cosD = dot(wo, h);
+    float F = fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior);
+    vec3 f = rm.baseColor * (F * ggxDL(h, a) * ggxG2L(wo, wi, a) / (4.0 * wo.z * wi.z));
+    if (ggxDielectricMsWeight(wo.z, a, rm.ior, frontFace) > 0.0) {
+        f += rm.baseColor * rm.baseColor * ggxDielectricMsEval(wo.z, wi.z, a, rm.ior, frontFace, true);
+    }
+    return f;
+}
+
+float glassPdfReflect(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
+    float a = max(disneyAlpha(rm), 1e-4);
+    vec3 h = normalize(wo + wi);
+    float cosD = dot(wo, h);
+    if (cosD <= 0.0) return 0.0;
+    float wMs = ggxDielectricMsWeight(wo.z, a, rm.ior, frontFace);
+    float accept = wMs > 0.0 ? (ggxG2L(wo, wi, a) / ggxG1L(wo, a)) : 1.0;
+    float F = fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior);
+    float pdf = accept * F * ggxVisiblePdfL(wo, h, a) / (4.0 * cosD);
+    if (wMs > 0.0) pdf += wMs * ggxDielectricMsPdf(wi.z, a, rm.ior, frontFace, true);
+    return pdf;
+}
+
+float glassPdf(ResolvedMat rm, vec3 wo, vec3 wi, bool frontFace) {
+    if (wo.z <= 0.0 || wi.z == 0.0) return 0.0;
+    return wi.z < 0.0 ? disneyPdfSpecTrans(rm, wo, wi, frontFace) : glassPdfReflect(rm, wo, wi, frontFace);
+}
+
+// Görünür normal + Fresnel seçimi + maskelenen örnekler için çoklu saçılma lobu (wo.z > 0).
+bool glassSampleLobe(ResolvedMat rm, vec3 wo, bool frontFace, float ug, vec2 u, out vec3 wi, out bool refracted) {
+    refracted = false;
+    wi = vec3(0.0, 0.0, 1.0);
+    float ag = max(disneyAlpha(rm), 1e-4);
+    float wMs = ggxDielectricMsWeight(wo.z, ag, rm.ior, frontFace);
+    vec3 wm = ggxSampleVisibleNormalL(wo, ag, u);
+    float cosI = dot(wm, wo);
+    if (cosI <= 0.0) return false;
+    float R = fresnelDielectricExact(frontFace ? cosI : -cosI, 1.0, rm.ior);
+    bool valid = false;
+    float uAccept = 0.0;
+    if (ug < R) {
+        uAccept = min(ug / R, 0.99999994);
+        wi = 2.0 * cosI * wm - wo;
+        valid = (wi.z > 0.0);
+    } else {
+        uAccept = min((ug - R) / max(1.0 - R, 1e-7), 0.99999994);
+        float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
+        float sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);
+        if (sin2T < 1.0) {
+            wi = eta * (-wo) + (eta * cosI - sqrt(1.0 - sin2T)) * wm;
+            valid = (wi.z < 0.0);
+            refracted = valid;
+        }
+    }
+    if (wMs > 0.0) {
+        vec3 wiForG = vec3(wi.xy, abs(wi.z));
+        float a = valid ? clamp(ggxG2L(wo, wiForG, ag) / ggxG1L(wo, ag), 0.0, 1.0) : 0.0;
+        if (uAccept >= a) {
+            float uRem = (uAccept - a) / max(1.0 - a, 1e-7);
+            bool isReflect = false;
+            wi = ggxDielectricMsSampleResidual(ag, rm.ior, frontFace, uRem, u.x, u.y, isReflect);
+            refracted = !isReflect;
+            return isReflect ? (wi.z > 0.0) : (wi.z < 0.0);
+        }
+    }
+    return valid;
+}
+
 // Albedoya göre lob seçim olasılıkları (disney.cpp lobeWeights ile birebir, F5.12 + pullar + SSS).
 void disneyLobeWeights(ResolvedMat rm, float cosThetaO, out float pCoat, out float pSpec,
                        out float pSpecTrans, out float pDiffRefl, out float pSss, out float pTrans) {
@@ -1543,13 +1714,7 @@ float disneyPdf(ResolvedMat rm, vec3 wo, vec3 wi, vec3 woW, vec3 wiW, bool front
     float pdf = pDiffRefl * (wi.z * INV_PI) + pSpec * pdfSpec;
     if (pCoat > 0.0) pdf += pCoat * ggxVisiblePdfL(wo, h, rm.coatRough * rm.coatRough) / (4.0 * cosD);
     if (pSpecTrans > 0.0) {
-        float ag = max(disneyAlpha(rm), 1e-4);
-        float wMs = ggxDielectricMsWeight(wo.z, ag, rm.ior, frontFace);
-        float accept = wMs > 0.0 ? (ggxG2L(wo, wi, ag) / ggxG1L(wo, ag)) : 1.0;
-        float F = fresnelDielectricExact(frontFace ? cosD : -cosD, 1.0, rm.ior);
-        float pdfSs = accept * F * ggxVisiblePdfL(wo, h, ag) / (4.0 * cosD);
-        float pdfMs = wMs > 0.0 ? wMs * ggxDielectricMsPdf(wi.z, ag, rm.ior, frontFace, true) : 0.0;
-        pdf += pSpecTrans * (pdfSs + pdfMs);
+        pdf += pSpecTrans * glassPdfReflect(rm, wo, wi, frontFace);
     }
     return pdf;
 }
@@ -1590,43 +1755,10 @@ bool disneySampleDir(ResolvedMat rm, vec3 wo, vec3 woW, vec3 fs, vec3 ft, vec3 s
         return wi.z > 0.0;
     }
     if (uc < pCoat + pSpec + pSpecTrans) {
-        float ag = max(disneyAlpha(rm), 1e-4);
-        float wMs = ggxDielectricMsWeight(wo.z, ag, rm.ior, frontFace);
-        vec3 wm = ggxSampleVisibleNormalL(wo, ag, u);
-        float cosI = dot(wm, wo);
-        if (cosI <= 0.0) return false;
         float ug = min((uc - pCoat - pSpec) / pSpecTrans, 0.99999994);
-        float R = fresnelDielectricExact(frontFace ? cosI : -cosI, 1.0, rm.ior);
-        bool valid = false;
-        float uAccept = 0.0;
-        if (ug < R) {
-            uAccept = min(ug / R, 0.99999994);
-            wi = 2.0 * cosI * wm - wo;
-            valid = (wi.z > 0.0);
-        } else {
-            uAccept = min((ug - R) / max(1.0 - R, 1e-7), 0.99999994);
-            float eta = frontFace ? (1.0 / rm.ior) : rm.ior;
-            float sin2T = eta * eta * max(0.0, 1.0 - cosI * cosI);
-            if (sin2T < 1.0) {
-                wi = eta * (-wo) + (eta * cosI - sqrt(1.0 - sin2T)) * wm;
-                valid = (wi.z < 0.0);
-                refracted = valid;
-                glassRefracted = valid;
-            }
-        }
-        if (wMs > 0.0) {
-            vec3 wiForG = vec3(wi.xy, abs(wi.z));
-            float a = valid ? clamp(ggxG2L(wo, wiForG, ag) / ggxG1L(wo, ag), 0.0, 1.0) : 0.0;
-            if (uAccept >= a) {
-                float uRem = (uAccept - a) / max(1.0 - a, 1e-7);
-                bool isReflect = false;
-                wi = ggxDielectricMsSampleResidual(ag, rm.ior, frontFace, uRem, u.x, u.y, isReflect);
-                refracted = !isReflect;
-                glassRefracted = !isReflect;
-                return isReflect ? (wi.z > 0.0) : (wi.z < 0.0);
-            }
-        }
-        return valid;
+        bool ok = glassSampleLobe(rm, wo, frontFace, ug, u, wi, refracted);
+        glassRefracted = refracted;
+        return ok;
     }
     if (uc < pCoat + pSpec + pSpecTrans + pDiffRefl) {
         wi = cosineSampleHemisphere(u);
@@ -1681,39 +1813,14 @@ void evalBsdf(ResolvedMat rm, vec3 wo, vec3 wi, SurfHit sh,
     }
     if (rm.type == 2u) {
         if (rm.thinWalled || rm.roughness <= 0.005) return;
-        float a = max(rm.roughness * rm.roughness, 0.001);
-        float eta = sh.frontFace ? (1.0 / rm.ior) : rm.ior;
-        float f0 = pow((rm.ior - 1.0) / (rm.ior + 1.0), 2.0);
-        if (NoO > 0.0 && NoI > 0.0) {
-            vec3 H = normalize(wo + wi);
-            float NoH = max(dot(sh.n, H), 1e-6);
-            float VoH = max(dot(wo, H), 1e-6);
-            float F = schlickFresnel(VoH, f0);
-            float D = ggxD(NoH, a);
-            float G = ggxG1(NoO, a) * ggxG1(NoI, a);
-            fSpec = vec3(F * D * G / max(4.0 * NoO * NoI, 1e-6));
-            fTotal = fSpec;
-            pdfOut = F * D * NoH / max(4.0 * VoH, 1e-6);
-        } else if (NoO > 0.0 && NoI < 0.0) {
-            vec3 H = -(wo * eta + wi);
-            float hl = length(H);
-            if (hl < 1e-6) return;
-            H /= hl;
-            if (dot(H, sh.n) < 0.0) H = -H;
-            float VoH = dot(wo, H);
-            float IoH = dot(wi, H);
-            if (VoH * IoH >= 0.0) return;
-            float NoH = max(dot(sh.n, H), 1e-6);
-            float F = schlickFresnel(abs(VoH), f0);
-            float D = ggxD(NoH, a);
-            float G = ggxG1(NoO, a) * ggxG1(abs(NoI), a);
-            float denom = eta * VoH + IoH;
-            float denom2 = max(denom * denom, 1e-6);
-            float factor = abs(VoH * IoH) / max(NoO * abs(NoI), 1e-6);
-            fTrans = rm.baseColor * ((1.0 - F) * D * G * factor * (eta * eta) / denom2);
-            fTotal = fTrans;
-            pdfOut = (1.0 - F) * D * NoH * abs(IoH) / denom2;
-        }
+        vec3 gs, gt;
+        shadingFrame(sh.n, sh.tangent, sh.tangentSign, gs, gt);
+        vec3 oL = vec3(dot(wo, gs), dot(wo, gt), NoO);
+        vec3 iL = vec3(dot(wi, gs), dot(wi, gt), NoI);
+        fTotal = glassEval(rm, oL, iL, sh.frontFace);
+        if (NoI > 0.0) fSpec = fTotal;
+        else fTrans = fTotal;
+        pdfOut = glassPdf(rm, oL, iL, sh.frontFace);
         return;
     }
 
@@ -1787,7 +1894,6 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
     if (rm.type == 2u) {
         // Cam (pürüzsüz delta veya kaba GGX + ince duvar + Airy film)
         float eta = sh.frontFace ? (1.0 / rm.ior) : rm.ior;
-        float f0 = pow((rm.ior - 1.0) / (rm.ior + 1.0), 2.0);
         if (rm.thinWalled) {
             vec3 R = dielectricThinWallReflectance(NoO, rm.ior, rm.thinFilmThickness);
             float pr = clamp((R.r + R.g + R.b) * (1.0 / 3.0), 1e-4, 1.0 - 1e-4);
@@ -1814,10 +1920,10 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
         }
         if (rm.roughness <= 0.005) {
             vec3 refr = refract(-wo, sh.n, eta);
-            float F = dot(refr, refr) < 1e-6 ? 1.0 : schlickFresnel(NoO, f0);
+            float F = dot(refr, refr) < 1e-6 ? 1.0 : fresnelDielectricExact(sh.frontFace ? NoO : -NoO, 1.0, rm.ior);
             if (sample1D(rng) < F) {
                 bs.wi = reflect(-wo, sh.n);
-                bs.f = vec3(1.0) / max(abs(dot(bs.wi, sh.n)), 1e-6);
+                bs.f = rm.baseColor / max(abs(dot(bs.wi, sh.n)), 1e-6);
                 bs.pdf = 1.0;
                 bs.delta = true;
                 bs.valid = true;
@@ -1836,21 +1942,12 @@ BsdfSampleGpu sampleBsdf(ResolvedMat rm, vec3 wo, SurfHit sh, inout uint rng) {
             }
             return bs;
         }
-        float a = max(rm.roughness * rm.roughness, 0.001);
-        vec3 H = normalize(toWorld(sampleGgxH(sample2D(rng), a), fs, ft, sh.n));
-        float VoH = dot(wo, H);
-        if (VoH <= 0.0) return bs;
-        vec3 refr = refract(-wo, H, eta);
-        float F = dot(refr, refr) < 1e-6 ? 1.0 : schlickFresnel(VoH, f0);
-        if (sample1D(rng) < F) {
-            bs.wi = reflect(-wo, H);
-            if (dot(bs.wi, sh.n) <= 0.0) return bs;
-        } else {
-            bs.wi = normalize(refr);
-            if (dot(bs.wi, sh.n) >= 0.0) return bs;
-            bs.refracted = true;
-            bs.etaScale = 1.0 / (eta * eta);
-        }
+        vec3 oL = vec3(dot(wo, fs), dot(wo, ft), NoO);
+        vec3 iL;
+        float ug = sample1D(rng);
+        if (!glassSampleLobe(rm, oL, sh.frontFace, ug, sample2D(rng), iL, bs.refracted)) return bs;
+        bs.wi = normalize(toWorld(iL, fs, ft, sh.n));
+        if (bs.refracted) bs.etaScale = 1.0 / (eta * eta);
     } else {
         // Birleşik OpenPBR / Disney örneklemesi (disney.cpp sampleFull)
         float uc = sample1D(rng);
@@ -1901,9 +1998,9 @@ bool randomWalkSubsurfaceGpu(inout SurfHit sh, vec3 dir, vec3 baseColor, float r
     subsurfaceCoeffsGpu(baseColor, ssRad, ssScale, ssAniso, sigmaT, albedo);
     vec3 sigmaS = albedo * sigmaT;
     vec3 d = normalize(dir);
-    vec3 orig = offsetOrigin(sh.p, sh.ng, d);
+    vec3 orig = offsetOrigin(sh, d);
     for (int step = 0; step < 64; ++step) {
-        HitInfo h = traceScene(orig, d, 1e-4, INF_T, rayTime, VIS_ALL, false);
+        HitInfo h = traceScene(orig, d, 0.0, INF_T, rayTime, VIS_ALL, false);
         float tMax = h.hit ? h.t : INF_T;
         float tScat;
         bool scattered = sampleFreeFlightGpu(sigmaT, sigmaS, tMax, h.hit, throughput * albedo,
@@ -2107,16 +2204,11 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
             if (tEmit >= 0) {
                 float w0 = 1.0 - b0 - b1;
                 uint mf = floatBitsToUint(em.emit_flags.w);
-                vec2 luv;
-                if ((mf & 2u) != 0u) {
-                    vec3 a = abs(l.norm_power.xyz);
-                    luv = ((a.x >= a.y && a.x >= a.z) ? lp.zy : (a.y >= a.z ? lp.xz : lp.xy)) * em.tex1.y;
-                } else {
-                    vec2 uv0 = vec2(pr.n0_u0.w, pr.n1_v0.w);
-                    vec2 uv1 = vec2(pr.n2_u1.w, pr.ng_v1.w);
-                    vec2 uv2 = pr.uv2_crypto.xy;
-                    luv = (uv0 * w0 + uv1 * b0 + uv2 * b1) * em.tex1.y;
-                }
+                vec2 uv0 = vec2(pr.n0_u0.w, pr.n1_v0.w);
+                vec2 uv1 = vec2(pr.n2_u1.w, pr.ng_v1.w);
+                vec2 uv2 = pr.uv2_crypto.xy;
+                vec2 luv = textureCoord((mf & 2u) != 0u, uv0 * w0 + uv1 * b0 + uv2 * b1, lp, l.norm_power.xyz,
+                                        em.texXf, em.tex1.yz);
                 ls.Li = em.emit_flags.rgb * sampleTexture(tEmit, luv).rgb;
                 if (max(ls.Li.r, max(ls.Li.g, ls.Li.b)) <= 0.0) return ls;
             }

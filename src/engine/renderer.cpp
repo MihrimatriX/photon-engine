@@ -189,6 +189,8 @@ PixelSample shadePrimaryRay(const Scene& scene, PathTracer& integrator, const Ra
         out.alpha = bg.mode == Background::Mode::Transparent ? primary.catcherAlpha : 1.0f;
     } else if (primary.hit) {
         out.albedo = clamp01(primaryAlbedo(primary.isect));
+        // Normal haritası ve kabartma görüntüde kalsın: gürültü giderici ayrıntıyı bu normalden tanır (GPU ile aynı).
+        if (primary.isect.material) primary.isect.normal = primary.isect.material->shadingNormal((-ray.direction).normalized(), primary.isect);
         if (primary.coverage >= 0.0f) {
             // İnce camın arkasındaki şeffaf fon: kısmi kapsama.
             out.alpha = primary.coverage;
@@ -223,13 +225,14 @@ PixelSample tracePixel(const Scene& scene, const Camera& camera, PathTracer& int
 
 void addPasses(RenderPassFilms* passes, int x, int y, const PixelSample& s) {
     if (!passes) return;
+    const size_t nGroups = std::min(passes->lightGroups.size(), static_cast<size_t>(LightPasses::kMaxLightGroups));
+    for (size_t g = 0; g < nGroups; ++g) passes->lightGroups[g].second.addSample(x, y, s.light.lightGroups[g]);
+    if (passes->groupsOnly) return;
     for (int k = 0; k < static_cast<int>(LightPass::Count); ++k) passes->light[k].addSample(x, y, s.light.c[k]);
     passes->depth.addSample(x, y, Color3f(s.depth));
     passes->position.addSampleSigned(x, y, Color3f(s.position.x, s.position.y, s.position.z));
     passes->objectId.addSample(x, y, s.objectId);
     passes->materialId.addSample(x, y, s.materialId);
-    const size_t nGroups = std::min(passes->lightGroups.size(), static_cast<size_t>(LightPasses::kMaxLightGroups));
-    for (size_t g = 0; g < nGroups; ++g) passes->lightGroups[g].second.addSample(x, y, s.light.lightGroups[g]);
     if (passes->cryptoObject.width() > 0) passes->cryptoObject.addSample(x, y, s.cryptoObjHash);
     if (passes->cryptoMaterial.width() > 0) passes->cryptoMaterial.addSample(x, y, s.cryptoMatHash);
 }
@@ -440,14 +443,14 @@ SampleBatchResult Renderer::renderSamples(const Scene& scene, const Camera& came
     if (w <= 0 || h <= 0 || count <= 0) return result;
     if (aovs && (aovs->albedo.width() != w || aovs->albedo.height() != h)) aovs->resize(w, h);
     if (passes) {
-        if (passes->depth.width() != w || passes->depth.height() != h) passes->resize(w, h);
+        if (!passes->sized(w, h)) passes->resize(w, h);
         if (!lightGroupsMatch(*passes, scene.lightGroupNames(), w, h)) {
             passes->initLightGroups(w, h, scene.lightGroupNames());
         }
     }
 
     std::unique_ptr<CryptoLookup> cryptoLookup;
-    if (passes) {
+    if (passes && !passes->groupsOnly) {
         cryptoLookup = std::make_unique<CryptoLookup>(buildCryptoLookup(scene, *passes));
     }
 

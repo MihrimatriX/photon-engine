@@ -9,17 +9,29 @@
 // Hepsi aynı AppState'i paylaşır; paneller yalnız UI thread'inde çalışır.
 #pragma once
 
+#include "ui/theme.h"
 #include "app/app_state.h"
 #include "app/file_watcher.h"
 #include "app/live_link.h"
+#include "app/gl_texture.h"
+#include "app/material_preview.h"
+#include "app/window_frame.h"
+#include "scene/arrange.h"
+#include "scene/image_styles.h"
+#include "scene/light_mix.h"
+#include "scene/material_starters.h"
+#include "scene/texture_slots.h"
 #include "scene/primitives.h"
 
 #include <imgui.h>
 
+#include <array>
+#include <chrono>
 #include <unordered_set>
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -34,24 +46,34 @@ struct LaunchOptions {
     int windowW = 1600;
     int windowH = 940;
     std::string openPath;        ///< Açılışta yüklenecek proje ya da model
-    std::string scene = "sample";///< Boş belge yerine: "sample" | "cornell" | "empty"
+    std::string scene = "showcase";///< Boş belge yerine: "showcase" | "sample" | "cornell" | "empty"
     std::string uiState;         ///< Ekran görüntüsü için: "render", "material", ...
+    std::string theme;           ///< "dark" | "light"; boş = kullanıcının tercihi
     std::string saveProjectPath; ///< Açılış sahnesini bu .photon dosyasına kaydet (test/ölçüm)
 };
+
+/// Dosya adından okunur ad: bilinen varlıkların Türkçe adı, yoksa "wood_table" → "Wood table".
+std::string friendlyAssetName(const std::string& stem);
+
+/// Proje dosyası mı (.photon ya da .photonpack)? Son dosyalar listesinde model ile ayırmak için.
+bool isProjectPath(const std::string& path);
 
 struct ProjectData;
 
 /// Kameranın proje JSON'u (scene_ops.cpp): projede, kayıtlı kameralarda ve varyasyonlarda ortak.
 nlohmann::json cameraJson(const OrbitCamera& c);
 void readCamera(const nlohmann::json& j, OrbitCamera& c);
-/// Toplu render özeti: "3 varyasyon render edildi" ya da "Toplu render durdu: 1 / 3 ..." (looks.cpp).
-std::string lookBatchSummary(const AppState::LookBatch& b);
+/// Toplu render özeti: "3 görüntü render edildi" ya da "Toplu render durdu: 1 / 3 ..." (looks.cpp).
+std::string batchSummary(const AppState::RenderBatch& b);
 /// Örnek etiket görüntüsü (saydam kenarlı rozet, 512×256 PNG): --ui labels denemesi ve belgeler için.
 bool writeDemoLabelImage(const std::string& path);
 /// Adlı parçalardan örnek cihaz (OBJ + MTL): --ui templates denemesi ve belgeler için.
 bool writeDemoAssemblyObj(const std::string& path);
 /// Son render'ın varsayılan dosyası: Resimler/PhotonEngine/render_<tarih-saat>.<uzantı> (final_render.cpp).
 std::string defaultRenderPath(int format);
+
+/// Etkileşim denemesi olan --ui adları (smoke.cpp).
+bool isSmokeUi(const std::string& ui);
 
 class Application {
 public:
@@ -79,10 +101,16 @@ private:
     unsigned int m_checkerTex = 0;
     unsigned int m_logoTex = 0;
     bool m_layoutBuilt = false;
+    bool m_running = false; ///< ana döngü başladı
+    std::chrono::steady_clock::time_point m_lastFrame;
+    bool m_resetLayout = false;     ///< menüden: panelleri varsayılan yerlerine koy
+    bool m_redock = false;          ///< düzen sıfırlandı: alt pencereler kayıtlı yerlerine bakılmadan yerleşir
+    bool m_uvDocked = false;       ///< UV penceresi bu oturumda yerine yerleştirildi mi
     // Tutamaç (gizmo): sürükleme boyunca sabit tutulan pivot matrisi. Her karede
     // değişim = yeni · eski⁻¹ seçili tüm düğümlere uygulanır (bkz. drawGizmo).
     Mat4f m_gizmoPivot = Mat4f::identity();
     bool m_gizmoUndoPushed = false;
+    unsigned int m_viewportItem = 0; ///< görüntüyü kaplayan görünmez düğmenin ImGui kimliği (drawGizmo yok sayar)
     /// Yüzeye oturarak taşıma sürüklemesi (ui_viewport.cpp handleSurfaceDrag).
     struct SurfaceDrag {
         bool active = false;
@@ -99,6 +127,156 @@ private:
         float startDistPx = 1.0f;
         float startAngleRad = 0.0f;
     } m_labelGizmo;
+    // ── uv_editor.cpp: UV penceresi, doku yerleşimi ──
+    UvEditorState m_uvEditor;
+    std::vector<std::pair<std::string, ImVec4>> m_uvWidgets; ///< tutamaçların ekran yeri (duman testleri)
+    struct TexturePoint {
+        uint64_t uid = 0;
+        Vec3f point;
+        Vec2f uv;             ///< yüzey UV'si (kutu eşlemede izdüşüm koordinatı)
+        float density = 0.0f; ///< UV birimi / sahne birimi
+        int axis = -1;        ///< kutu eşlemede baskın eksen; -1 = UV
+    };
+    struct TextureDrag {
+        bool active = false, undoPushed = false;
+        TexturePoint last;
+        std::shared_ptr<Material> material;
+    } m_textureDrag;
+    bool pickTexturePoint(float u, float v, TexturePoint& out);
+    bool handleTextureDrag(const ImVec2& origin, const ImVec2& size, bool hovered, bool gizmoBusy);
+    void drawUvEditor();
+    void drawTexturePlacement(const std::vector<SceneNode*>& parts, const std::shared_ptr<DisneyMaterial>& mat);
+    /// Seçimdeki ilk yüzey malzemesi ve onu kullanan seçili mesh'ler.
+    std::shared_ptr<DisneyMaterial> selectedTexturedParts(std::vector<SceneNode*>& parts);
+    /// Parçalara UV üretir (Original: dosyadakine döner). Geri al noktası çağıranın işi.
+    void applyUvProjection(const std::vector<SceneNode*>& nodes, const UvProjection& projection);
+    /// Malzemeyi kullanan, UV'si olmayan parçalara kutu UV verir; düzeltilen parça sayısı.
+    size_t ensureUvsFor(const Material* mat);
+
+    // ── ui_arrange.cpp: yerleştirme araçları ──
+    struct SnapLine { Vec3f a, b; };
+    std::vector<SnapLine> m_snapLines;          ///< bu karede yapışılan hizalar (taşıma tutamacı)
+    AABB m_gizmoStartBox = AABB::empty();       ///< sürükleme başındaki seçim kutusu
+    Vec3f m_gizmoStartPos{0.0f};
+    std::vector<AABB> m_gizmoNeighbors;         ///< seçilmeyen üst düzey nesnelerin kutuları (sürükleme başında)
+    float m_quickBarW = 600.0f;
+    std::vector<std::pair<std::string, ImVec2>> m_overlayButtons; ///< araç şeridi ve hızlı çubuk: ad ve ekran yeri (duman testleri tıklar)
+    ArraySpec m_arraySpec;
+    uint64_t m_arrayFor = 0;                    ///< aralık önerisi hangi nesne için hesaplandı
+    std::shared_ptr<Material> m_pickedMaterial; ///< damlalığın aldığı malzeme
+    std::string m_pickedName;
+    /// Kütüphaneden sürüklenen malzemenin parçada canlı önizlemesi; bırakılmazsa eskisi döner.
+    struct MaterialPreview {
+        uint64_t uid = 0;
+        std::string preset;
+        std::vector<std::pair<uint64_t, std::shared_ptr<Material>>> saved;
+        bool touched = false;   ///< bu karede de aynı parçanın üstünde
+        uint64_t pendingUid = 0;
+        float pendingTime = 0.0f;
+    } m_matPreview;
+    void shiftSelection(const Vec3f& delta, unsigned int undoKey = 0);
+    void alignSelection(int axis, int edge);
+    void distributeSelection(int axis);
+    void rotateSelection(int axis, float degrees);
+    void applyArray(const std::vector<Mat4f>& deltas);
+    float moveStep() const; ///< adımlı taşıma: sahne boyuna göre yuvarlak bir uzunluk
+    bool handleNudgeKeys();
+    void drawQuickBar(const ImVec2& origin, const ImVec2& size);
+    void drawAlignPopup();
+    void alignMenuItems();
+    void drawArrayWindow(const ImVec2& origin, const ImVec2& size);
+    void drawArrangeOverlays(const ImVec2& origin, const ImVec2& size, bool hovered);
+    void drawDropGhost(const ImVec2& origin, const ImVec2& size, float u, float v);
+    void toggleMaterialPicker();
+    void materialPickerClick(uint64_t uid, bool independent);
+    void previewMaterial(uint64_t uid, const MaterialPreset& preset);
+    void clearMaterialPreview();
+
+    // ── ui_light_mix.cpp: canlı ışık karışımı ──
+    std::vector<LightMixChannel> m_mixChannels; ///< derlenmiş sahnedeki kanallar (kazançların sırası)
+    std::unordered_map<std::string, float> m_mixMuted; ///< kapatılan kanalın önceki kazancı
+    std::vector<std::pair<std::string, ImVec4>> m_mixWidgets; ///< ad ve ekran dikdörtgeni (duman testleri)
+    bool m_mixReveal = false;   ///< bir sonraki çizimde bölüm açılsın
+    void setLightMix(bool on);
+    void drawLightMix();
+
+    // ── splash.cpp ve üst çubuk: kendi pencere çerçevemiz ──
+    WindowFrame m_frame;
+    WindowFrame::Placement m_windowPlacement; ///< tercihlerden: son kapanıştaki yer
+    TexturePtr m_splashArt;                   ///< açılış görseli (Hakkında penceresi de kullanır)
+    bool m_splashOn = false;
+    bool m_inFrame = false;                   ///< iç içe kare çizilmesin (dosya penceresi kendi döngüsünü çalıştırır)
+    double m_splashShown = 0.0;
+    float m_splashFade = 0.0f;                ///< ana pencere açılırken görselin kalan saydamlığı
+    void beginSplash();
+    void splashStep(float progress, const char* text);
+    /// @p focus: görselin yatayda kadrajda kalacak yeri (0..1), alan görselden darsa.
+    void drawSplashArt(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float alpha, float focus = 0.5f, float rounding = 0.0f) const;
+    std::array<TexturePtr, 3> m_demoArt; ///< başlangıç ekranındaki örnek sahnelerin resimleri
+    bool m_demoArtLoaded = false;
+    void drawHome();
+    void drawAbout(const ImVec2& center);
+    void endSplash();
+    void paint();                             ///< süre ölçümü + frame() + ekrana verme
+    void drawWindowButtons(float barHeight);
+
+    // ── ui_shots.cpp: çekim şeridi, görüntü geçmişi, A/B karşılaştırma ──
+    uint64_t m_docRev = 1;          ///< sahne her değiştiğinde artar (küçük resimlerin tazeliği)
+    double m_docChangedAt = 0.0;
+    bool m_shotsDocked = false;
+    /// Süren son render'ın geçmişe eklenecek kimliği (startFinalRender doldurur).
+    struct FinalPending {
+        std::string name;
+        OrbitCamera cam;
+        ToneMapOperator tmo = ToneMapOperator::PBRNeutral;
+        float ev = 0.0f;
+    };
+    std::optional<FinalPending> m_finalPending;
+    std::vector<std::pair<std::string, ImVec4>> m_shotWidgets; ///< ad ve ekran dikdörtgeni (duman testleri)
+    void touchDocument();
+    /// Çekimin adı ve kamerası: @p index listenin sonundaysa yenisi eklenir.
+    void storeShot(int index);
+    void recallShot(int index);
+    void deleteShot(int index);
+    /// Eksik ya da eskimiş bir küçük resmi GPU ile çizer (kare başına en çok bir tane).
+    void renderShotThumb();
+    void drawShots();
+    void drawSnapshotCards(float height);
+    /// Ekrandaki görüntüyü geçmişe ekler.
+    void takeSnapshot();
+    void addSnapshot(const std::string& name, const std::string& info, TexturePtr tex, const OrbitCamera& cam, bool final);
+    /// Biten son render'ı geçmişe ekler (ana döngüden).
+    void tickFinalSnapshot();
+    const AppState::Snapshot* findSnapshot(int id) const;
+    void toggleCompare();
+    void drawCompareImages(const ImVec2& origin, const ImVec2& size);
+    void drawCompareControls(const ImVec2& origin, const ImVec2& size);
+
+    // ── ui_viewcube.cpp: yön küpü ──
+    struct CameraTurn {
+        float t = 1.0f;              ///< 0..1; 1 = dönüş yok
+        float theta0 = 0.0f, phi0 = 0.0f, theta1 = 0.0f, phi1 = 0.0f;
+        float theta = 0.0f, phi = 0.0f; ///< son yazılan açılar (kamerayı başkası oynattıysa dönüş bırakılır)
+    } m_cameraTurn;
+    bool m_cubeHeld = false, m_cubeDragged = false;
+    void drawViewCube(const ImVec2& origin, const ImVec2& size);
+    void turnCameraTo(const Vec3f& dir);
+
+    // ── ui_styles.cpp: görüntü stilleri ──
+    std::vector<ImageStyle> m_styles;            ///< hazır stiller + kullanıcınınkiler
+    std::vector<TexturePtr> m_styleThumbs;       ///< m_styles ile aynı sıra
+    std::shared_ptr<const Image> m_styleHdr;     ///< küçük resimlerin çıktığı viewport görüntüsü
+    Image m_styleSource;                         ///< onun küçültülmüşü
+    double m_styleTime = -10.0;
+    float m_styleEv = 0.0f;
+    size_t m_styleNext = 0;
+    std::vector<std::pair<std::string, ImVec4>> m_styleWidgets; ///< stil kimliği ve ekran dikdörtgeni (duman testleri)
+    std::string m_styleName;                     ///< kaydedilecek stilin adı
+    std::optional<ImageStyle> m_styleCustom;     ///< bir stile geçmeden önceki özel ayarlar
+    void loadImageStyles();
+    void applyImageStyle(const ImageStyle& style);
+    void drawImageStyles();
+
     SceneFileWatcher m_fileWatcher; ///< Kaynak model değişikliği izleyicisi (F4.34)
     float m_watchTimer = 0.0f;
     float m_modeBlend = 0.0f;       ///< Raster → Path-traced yumuşak geçiş (0..1, F8.6)
@@ -123,10 +301,13 @@ private:
     /// ImGui::Render() sonrası, çizim listesi GPU'ya gitmeden hemen önce: GPU modunun
     /// dokusunu bu karenin kamerasıyla günceller (bir kare gecikme olmaz).
     void renderRasterView();
+    /// Belgeyi GPU ile verilen kameradan çizer; dönen doku bir sonraki çizime kadar geçerlidir (alttan üste).
+    unsigned int renderRaster(const OrbitCamera& camera, int width, int height, ViewMode mode, bool overlay, bool highlight);
 
     // ── application.cpp ──
     void initWindow();
     void initImGui();
+    void initGraphics(); ///< viewport'un GPU kaynakları (açılış ekranı görünürken)
     void loadAssets();
     void frame(float dt);
     void handleShortcuts();
@@ -194,6 +375,7 @@ public:
     void setViewMode(ViewMode mode);
     void newScene();
     void loadSampleScene();
+    void loadShowcaseScene(); ///< showcase.cpp: ilk açılıştaki ürün sahnesi
     void loadCornellScene();
     /// Kütüphane modeli ya da proje: pencere yok, varsayılan seçenekler.
     bool importModel(const std::string& path, bool undoable = true, const Vec3f* placeAt = nullptr);
@@ -215,9 +397,9 @@ public:
     void loadPrefs();
     void savePrefs();
     void addRecent(const std::string& path);
-    enum class TextureSlot { Albedo, Normal, Roughness, Metalness, Opacity, Emission, Displacement };
+    void openRecent(const std::string& path);
     void applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& preset);
-    /// Kopyala-yaz (copy-on-write) eşzamansız doku yuvası yükleme: UI takılmaz ve hedef UID korunur (F1.3).
+    /// Düğümün malzemesinde bir doku yuvası; dosya arka planda okunur (setMaterialMap).
     void applyTextureSlotAsync(uint64_t nodeUid, TextureSlot slot, const std::string& path);
     /// MaterialX dosyasının malzemeleri kütüphaneye ("MaterialX" kategorisi); seçili parça varsa ilki ona.
     void importMaterialXFile(const std::string& path);
@@ -265,7 +447,6 @@ public:
     void confirmDiscard(std::function<void()> action);
     void openModelDialog();
     void openHdrDialog();
-    void openMaterialXDialog();
     void exportViewport();
     void saveMaterialToLibrary(const std::string& name);
     void copyMaterial();
@@ -274,6 +455,7 @@ public:
     void editLive(F&& fn) {
         m_s.viewport.edit(std::forward<F>(fn), true, SceneUpdateKind::Materials);
         m_s.documentDirty = true;
+        touchDocument();
     }
 
     // ── looks.cpp: varyasyonlar ──
@@ -286,13 +468,14 @@ public:
     /// Varyasyonu sahnenin şu anki haliyle günceller (adı ve içerdiği kısımlar kalır).
     void updateLook(int index);
     void deleteLook(int index);
-    /// Seçili varyasyonları sırayla render eder (her biri ayrı dosya: <ad>_<varyasyon>.png).
-    void startLookBatch(const std::vector<int>& indices);
+    /// Seçili varyasyonları ve çekimleri sırayla render eder (her biri ayrı dosya: <ad>_<varyasyon>_<çekim>.png).
+    /// İkisi de doluysa her varyasyon her çekimde; boş olan taraf sahnenin şu anki hâlidir.
+    void startBatch(const std::vector<int>& looks, const std::vector<int>& shots);
     /// Ana döngüden: önceki render bitince sıradakini başlatır.
-    void tickLookBatch();
-    void cancelLookBatch();
-    /// Toplu render sürüyor mu (sırada varyasyon var ya da sonuncusu render ediliyor).
-    bool lookBatchActive() const { return m_s.lookBatch.running; }
+    void tickBatch();
+    void cancelBatch();
+    /// Toplu render sürüyor mu (sırada iş var ya da sonuncusu render ediliyor).
+    bool batchActive() const { return m_s.batch.running; }
     void drawLooksPanel(); ///< Özellikler → Varyasyonlar sekmesi
 
     // ── material_templates.cpp: malzeme şablonları ──
@@ -347,9 +530,12 @@ public:
     bool m_animSmokeStarted = false; ///< --ui animrender denemesi başladı mı
     // Duman testleri (application.cpp smokeInput): --ui surfacedrag | reimport | pivot
     void smokeInput();
+    bool smokeScript();
     int m_smokeStep = 0;             ///< 100 = bitti
     int m_smokeFrames = 0;
     ImVec2 m_smokeFrom{0.0f, 0.0f}, m_smokeTo{0.0f, 0.0f};
+    Vec2f m_smokeTex; ///< duman testi: imlecin altındaki doku koordinatı
+    float m_smokeRepeat = 1.0f;
     std::shared_ptr<Material> m_smokeMaterial;
     Mat4f m_smokeMatrix = Mat4f::identity();
     uint64_t m_smokeUid = 0;
@@ -374,6 +560,20 @@ private:
     void drawLibraryTextures();
     void drawViewport();
     void drawViewportOverlay(const ImVec2& origin, const ImVec2& size);
+    void drawToolStrip(const ImVec2& at, float maxHeight);
+    void drawViewModeMenu();
+    void drawRenderStatsMenu();
+    std::optional<ui::Theme> m_themePending;    ///< sıradaki karenin başında uygulanır
+    void switchTheme(ui::Theme theme);
+    void togglePanels();
+    void setTool(int gizmoOp);
+    /// Etkin aracın durum çubuğundaki tek satırlık kullanımı.
+    std::string toolHint() const;
+    std::string environmentName() const;
+    float cardWidth() const;                    ///< kütüphane kartının en az genişliği (seçilen boya göre)
+    std::vector<ImVec4> m_libraryTabs, m_propsTabs; ///< yan şeritlerdeki sekmelerin ekran yeri (duman testleri)
+    ImVec2 m_libraryNew{0, 0};                  ///< "Yeni malzeme" düğmesinin ortası (duman testleri)
+    ImVec2 m_libraryCard{0, 0};                 ///< ilk malzeme kartının ortası (duman testleri sürükler)
     void drawSelectionOutline(const ImVec2& origin, const ImVec2& size);
     void drawGizmo(const ImVec2& origin, const ImVec2& size);
     void drawWelcome(const ImVec2& origin, const ImVec2& size);
@@ -387,6 +587,7 @@ private:
     void drawSizeSection(SceneNode& node); ///< Nesne sekmesi: gerçek boyut, birim düzeltme, 90° döndürme
     void drawCameraProps();
     void drawImageProps();
+    void drawImageSettings();
     void drawRenderDialog();
     void drawAboutWindows();
     void drawDocumentDialogs();
@@ -406,6 +607,86 @@ private:
     bool m_quitConfirmed = false;
     std::function<void()> m_pendingDiscard;
     bool textureSlot(const char* label, std::string& path);
+
+    // ── ui_material.cpp: malzeme düzenleyici ──
+    /// Düzenlenen malzeme: sahnedeki bir parçanınki ya da atölyedeki taslak (uid 0). Aynı düzenleyici ikisinde
+    /// de çalışır; geri al, canlı güncelleme ve yeniden derleme hedefe göre değişir.
+    struct MaterialEdit {
+        std::shared_ptr<Material> mat;
+        uint64_t uid = 0;
+        bool draft() const { return uid == 0; }
+    };
+    void drawMaterialEditor(MaterialEdit& e);
+    void drawGlassEditor(MaterialEdit& e);
+    /// Geri al noktası, değişiklikten ÖNCE. Aynı @p key ile ardışık değişiklikler tek adımdır; 0 = her zaman yeni adım.
+    void materialUndo(const MaterialEdit& e, unsigned int key = 0);
+    void materialLive(const MaterialEdit& e, const std::function<void()>& change);
+    /// Kaydırıcıdan fazlası değişti (yeni doku, ışık yayma, geçirgenlik): sahne yeniden derlenir.
+    void materialRebuild(const MaterialEdit& e);
+    void materialReplace(MaterialEdit& e, const std::shared_ptr<Material>& fresh);
+    /// Haritayı arka planda okuyup yuvaya koyar; boş yol kaldırır.
+    void setMaterialMap(const MaterialEdit& e, TextureSlot slot, const std::string& path);
+    /// Dokunun setindeki öteki haritaları da bağlar.
+    void connectTextureSet(const MaterialEdit& e, const std::string& path);
+    void drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, bool wide = false);
+    void drawMapDetails(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot);
+    void acceptMapDrop(const MaterialEdit& e, TextureSlot slot);
+    /// Malzeme hâlâ sahnede ya da atölyede mi (arka plandaki yükleme bitince).
+    bool materialAlive(const MaterialEdit& e) const;
+    std::vector<std::pair<std::string, ImVec4>> m_matWidgets; ///< düzenleyicideki öğelerin ekran yeri (duman testleri)
+
+    // ── ui_material_studio.cpp: malzeme atölyesi, doku setleri, kendi malzemelerim ──
+    struct MaterialStudio {
+        bool open = false;
+        bool starting = false;               ///< "nereden başlayalım?" ekranı
+        bool focused = false;                ///< kısayollar atölyeye gider (Ctrl+Z taslağı geri alır)
+        bool dirty = false;                  ///< kaydedilmemiş değişiklik
+        bool askClose = false;
+        bool applied = false;                ///< taslak parçaya uygulandı: sonraki değişikliğe kadar viewport da çalışır
+        std::shared_ptr<Material> mat;
+        MaterialPreset info;                 ///< ad, kategori, kimlik (kayıtlıysa), dosya
+        std::vector<MaterialPreset> undo, redo;
+        unsigned int undoKey = 0;
+        double undoTime = -10.0;
+        uint64_t rev = 1, shown = 0;         ///< taslağın sürümü ve önizlemesi istenen sürüm
+        PreviewShape shape = PreviewShape::Ball;
+        float yaw = 0.0f, pitch = 0.0f;
+        int previewSize = 0;
+        ImVec4 rect{0, 0, 0, 0};             ///< pencerenin ekran yeri (üstüne bırakılan resim taslağa gider)
+        StudioPreview preview;
+        std::vector<MaterialStarter> starters;
+    } m_studio;
+    /// Atölyede çalışılırken makinenin gücü önizlemeye gider; viewport'a dönülünce ya da uygulanınca o sürer.
+    bool studioHoldsViewport() const { return m_viewTex && m_studio.open && m_studio.focused && m_studio.mat && !m_studio.starting && !m_studio.applied; }
+    void openMaterialStudio();               ///< yeni malzeme: başlangıç seçimi
+    /// @p asCopy: hazır malzemenin kopyası (kaydedince yeni malzeme olur).
+    void openMaterialStudio(const MaterialPreset& preset, bool asCopy);
+    void drawMaterialStudio();
+    void studioUndo(bool redo);
+    bool saveStudioMaterial();
+    std::string userMaterialDir() const;
+    void exportMaterialDialog(const MaterialPreset& preset, bool materialX = false);
+    void exportMaterialX(const MaterialPreset& preset, const std::string& path);
+    void openMaterialFileDialog();           ///< .photonmat ve .mtlx
+    void importMaterialPackageFile(const std::string& path);
+    std::string m_deleteMaterial;            ///< silme onayı bekleyen malzeme (kimlik)
+    void drawDeleteMaterialPrompt();
+    void refreshMaterialThumb(const MaterialPreset& p);
+
+    struct TextureSetsUi {
+        bool open = false;
+        std::vector<TextureSet> sets;
+        std::vector<uint8_t> pick;
+        int sel = 0;
+        bool focused = false;
+        ImVec2 create{0, 0};                 ///< "oluştur" düğmesinin ortası (duman testleri)
+        bool assign = true;                  ///< adı eşleşen parçalara da ata
+        std::vector<std::string> signature;  ///< önizleme küresi hangi ayarla istendi
+    } m_texSets;
+    void openTextureSets(const std::vector<std::string>& images);
+    void openTextureSetDialog();             ///< bir dosya seçilir, setin kalanı yanından bulunur
+    void drawTextureSetsWindow();
+    std::vector<uint64_t> partsMatchingName(const std::string& name) const;
 };
 
 } // namespace photon

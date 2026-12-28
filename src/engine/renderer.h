@@ -69,6 +69,9 @@ struct RenderPassFilms {
     std::vector<std::pair<std::string, Film>> lightGroups; ///< Işık grupları (EXR LG_<ad>)
     CryptoFilm cryptoObject;                               ///< Psyop Cryptomatte 1.2.0 (CryptoObject)
     CryptoFilm cryptoMaterial;                             ///< Psyop Cryptomatte 1.2.0 (CryptoMaterial)
+    /// Yalnız ışık grupları birikir, öteki filmler boş kalır (viewport'un canlı ışık karışımı:
+    /// grup başına piksel ~20 bayt; tüm geçişler ~13 kat fazlası olurdu).
+    bool groupsOnly = false;
 
     void initLightGroups(int w, int h, const std::vector<std::string>& names) {
         lightGroups.clear();
@@ -76,26 +79,31 @@ struct RenderPassFilms {
         for (const std::string& n : names) lightGroups.emplace_back(n, Film(w, h));
     }
 
+    /// Filmler bu boyutta mı? (Işık grupları sahneye göre ayrıca kurulur.)
+    bool sized(int w, int h) const { return groupsOnly || (depth.width() == w && depth.height() == h); }
+
     void resize(int w, int h) {
+        for (auto& [name, f] : lightGroups) f.resize(w, h);
+        if (groupsOnly) return;
         for (Film& f : light) f.resize(w, h);
         depth.resize(w, h);
         position.resize(w, h);
         objectId.resize(w, h);
         materialId.resize(w, h);
-        for (auto& [name, f] : lightGroups) f.resize(w, h);
         cryptoObject.resize(w, h);
         cryptoMaterial.resize(w, h);
     }
 
     void merge(const RenderPassFilms& other) {
+        if (lightGroups.size() == other.lightGroups.size()) {
+            for (size_t i = 0; i < lightGroups.size(); ++i) lightGroups[i].second.merge(other.lightGroups[i].second);
+        }
+        if (groupsOnly) return;
         for (int k = 0; k < static_cast<int>(LightPass::Count); ++k) light[k].merge(other.light[k]);
         depth.merge(other.depth);
         position.merge(other.position);
         objectId.merge(other.objectId);
         materialId.merge(other.materialId);
-        if (lightGroups.size() == other.lightGroups.size()) {
-            for (size_t i = 0; i < lightGroups.size(); ++i) lightGroups[i].second.merge(other.lightGroups[i].second);
-        }
         cryptoObject.merge(other.cryptoObject);
         cryptoMaterial.merge(other.cryptoMaterial);
     }

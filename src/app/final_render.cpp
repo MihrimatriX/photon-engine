@@ -108,9 +108,23 @@ void Application::startFinalRender() {
         job.status = "Render ediliyor…";
         job.outputPath = out.path;
         job.preview.reset();
+        job.previewAlpha.reset();
         job.previewNew = false;
         job.seconds = 0.0;
         job.succeeded = false;
+    }
+    // Bitince geçmişe eklenir (ui_shots.cpp): toplu render'da işin adıyla, tek render'da saatle.
+    {
+        std::time_t t = std::time(nullptr);
+        std::tm tm{};
+#ifdef _WIN32
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        char clock[16];
+        std::strftime(clock, sizeof(clock), "%H:%M", &tm);
+        m_finalPending = FinalPending{batchActive() ? m_s.batch.current : std::string("Render ") + clock, m_s.camera, tmo, ev};
     }
     job.active = true;
 
@@ -181,6 +195,7 @@ void Application::startFinalRender() {
                 auto finalImg = std::make_shared<Image>(std::move(shown));
                 std::lock_guard<std::mutex> lk(j.mutex);
                 j.preview = finalImg;
+                if (transparent) j.previewAlpha = std::make_shared<Image>(alpha);
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(Clock::now() - t0).count();
                 j.succeeded = ok;

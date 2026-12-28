@@ -1,12 +1,15 @@
 // thumbnails.cpp — Küçük resimlerin arka planda render edilmesi ve GL'ye yüklenmesi.
 #include "app/thumbnails.h"
+#include "app/material_preview.h"
 #include "app/render_controller.h"
 #include "engine/renderer.h"
 #include "geometry/mesh.h"
 #include "geometry/sphere.h"
 #include "core/image/image_io.h"
 #include "core/color/transfer.h"
+#include "core/math/constants.h"
 #include "core/platform/path.h"
+#include "scene/material_starters.h"
 
 #include <GLFW/glfw3.h>
 
@@ -14,7 +17,8 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
-#include <sstream>
+#include <unordered_set>
+#include <iostream>
 
 namespace photon {
 
@@ -22,12 +26,20 @@ namespace {
 
 // Önbellek anahtarı: parametrelerden kararlı bir özet. Preset değişirse dosya adı
 // değişir ve küçük resim yeniden render edilir. Sürüm numarası motor değiştikçe artar.
-std::string materialHash(const MaterialPreset& p, const std::string& studio) {
-    std::ostringstream ss;
-    ss << "v4|" << studio << '|' << presetSignature(p);
+// Stüdyonun yalnız dosya adı, uygulama dokularının da assets'e göre yolu girer: program başka klasöre
+// kurulsa da birlikte gelen küçük resimler bulunur.
+std::string materialHash(MaterialPreset p, const std::string& studio, const std::string& assetsRoot) {
+    std::string root = assetsRoot;
+    std::replace(root.begin(), root.end(), '\\', '/');
+    for (auto& [key, map] : presetMapSlots(p)) {
+        std::replace(map->begin(), map->end(), '\\', '/');
+        if (!root.empty() && map->rfind(root, 0) == 0) map->erase(0, root.size());
+    }
+    const std::string text = "v8|" + pathToUtf8(pathFromUtf8(studio).filename()) + '|' + presetSignature(p);
+    uint64_t h = 14695981039346656037ull; // FNV-1a: her derleyicide aynı sonuç
+    for (const char c : text) h = (h ^ static_cast<uint8_t>(c)) * 1099511628211ull;
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%016llx",
-                  static_cast<unsigned long long>(std::hash<std::string>{}(ss.str())));
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
     return buf;
 }
 
@@ -65,8 +77,10 @@ ThumbnailBaker::~ThumbnailBaker() {
     // (Application yıkıcısı stop() çağırır; burada yalnız kayıtlar bırakılır).
 }
 
-void ThumbnailBaker::start(const std::string& cacheDir, const std::string& studioHdr, EnvironmentCache* cache) {
+void ThumbnailBaker::start(const std::string& cacheDir, const std::string& bundledDir, const std::string& studioHdr, EnvironmentCache* cache) {
     m_cacheDir = cacheDir;
+    m_bundledDir = bundledDir;
+    m_assetsRoot = pathToUtf8(pathFromUtf8(bundledDir).parent_path());
     m_studioHdr = studioHdr;
     m_envCache = cache;
     std::error_code ec;
@@ -138,6 +152,20 @@ void ThumbnailBaker::requestSky(const std::string& key, const SkyParams& params)
     m_cv.notify_one();
 }
 
+void ThumbnailBaker::requestImage(const std::string& key, const std::string& path) {
+    if (!m_imagesRequested.insert(key).second) return;
+    Job j;
+    j.key = key;
+    j.isMaterial = false;
+    j.imagePath = path;
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        m_jobs.push_front(j);
+        ++m_pending;
+    }
+    m_cv.notify_one();
+}
+
 bool ThumbnailBaker::uploadReady() {
     std::vector<Result> done;
     {
@@ -177,7 +205,7 @@ void ThumbnailBaker::threadMain() {
         }
         Result r;
         try {
-            r = job.isMaterial ? bakeMaterial(job) : bakeEnvironment(job);
+            r = !job.imagePath.empty() ? bakeImage(job) : job.isMaterial ? bakeMaterial(job) : bakeEnvironment(job);
         } catch (const std::exception&) {
             r.key = job.key;
         }
@@ -189,56 +217,95 @@ void ThumbnailBaker::threadMain() {
     }
 }
 
-// Shader topu sahnesi: 1 birim yarıçaplı küre, gri yarı mat zemin, stüdyo HDRI.
-// 2 thread'lik ayrı bir havuzla render edilir ki viewport'u yavaşlatmasın.
+// Malzeme küresi, önizleme stüdyosunda (material_preview.h). Fon HDRI'ı kapattığı için bütün kartlar aynı zeminde durur.
+// Kuyruktakiler 2 iş parçacığıyla render edilir ki viewport'u yavaşlatmasın.
 ThumbnailBaker::Result ThumbnailBaker::bakeMaterial(const Job& job) {
     namespace fs = std::filesystem;
     Result r;
     r.key = job.key;
-    const fs::path file = pathFromUtf8(m_cacheDir) / pathFromUtf8("mat_" + materialHash(job.preset, m_studioHdr) + ".png");
-    if (!job.force && fs::exists(file) && loadRGBA8(pathToUtf8(file), r.rgba, r.w, r.h)) return r;
+    const std::string name = "mat_" + materialHash(job.preset, m_studioHdr, m_assetsRoot);
+    const fs::path file = pathFromUtf8(m_cacheDir) / pathFromUtf8(name + ".png");
+    if (!job.force) {
+        const fs::path bundled = pathFromUtf8(m_bundledDir) / pathFromUtf8(name + ".jpg"); // uygulamayla gelen
+        for (const fs::path& f : {bundled, file})
+            if (fs::exists(f) && loadRGBA8(pathToUtf8(f), r.rgba, r.w, r.h)) return r;
+    }
 
-    Scene scene;
-    auto mat = MaterialLibrary::createMaterial(job.preset);
-    auto groundMat = MaterialLibrary::createMaterial([] {
-        MaterialPreset g;
-        g.baseColor = Color3f(0.3f);
-        g.roughness = 0.6f;
-        return g;
-    }());
-    scene.retainMaterial(mat);
-    scene.retainMaterial(groundMat);
-    scene.addShape(std::make_shared<Sphere>(Vec3f(0.0f, 1.0f, 0.0f), 1.0f, mat.get()));
-    const float s = 30.0f;
-    scene.addShape(std::make_shared<TriangleMesh>(
-        std::vector<Vec3f>{{-s, 0, -s}, {s, 0, -s}, {s, 0, s}, {-s, 0, s}}, std::vector<Vec3f>{},
-        std::vector<Vec2f>{}, std::vector<uint32_t>{0, 2, 1, 0, 3, 2}, groundMat.get()));
     std::shared_ptr<const Image> env;
     if (!m_studioHdr.empty() && m_envCache) env = m_envCache->get(m_studioHdr);
-    if (!env) env = makeProceduralSky(Color3f(0.8f, 0.82f, 0.9f), Color3f(0.5f));
-    scene.setEnvironment(std::make_shared<EnvironmentLight>(env, 1.2f, 1.0f));
-    scene.buildAccelerator();
-
-    CameraParams cam;
-    cam.eye = Vec3f(0.0f, 1.7f, 4.6f);
-    cam.target = Vec3f(0.0f, 0.95f, 0.0f);
-    cam.fovDeg = 28.0f;
-    auto camera = makeCamera(cam, 1.0f);
+    const auto scene = makeMaterialStage(MaterialLibrary::createMaterial(job.preset), PreviewShape::Sphere, env);
+    const auto camera = makeCamera(materialStageCamera(PreviewShape::Sphere), 1.0f);
 
     RenderSettings rs;
     rs.width = kMaterialSize;
     rs.height = kMaterialSize;
-    rs.samplesPerPixel = 48;
+    rs.samplesPerPixel = 64;
     rs.maxBounces = 10;
     rs.denoiseEnabled = true;
-    rs.numThreads = 2;
+    rs.numThreads = m_writeJpg || !job.force ? 2 : std::max(2, static_cast<int>(std::thread::hardware_concurrency()) / 3); // zorla istenen: kullanıcı bekliyor
     Renderer renderer;
-    Image img = renderer.render(scene, *camera, rs);
+    Image img = renderer.render(*scene, *camera, rs);
     r.w = img.width();
     r.h = img.height();
+    if (m_writeJpg) {
+        if (!saveImageJPG(img, pathToUtf8(pathFromUtf8(m_cacheDir) / pathFromUtf8(name + ".jpg")), ToneMapOperator::PBRNeutral, 0.0f, 90)) r.w = 0;
+        return r;
+    }
     r.rgba = toRGBA(img, ToneMapOperator::PBRNeutral, 0.0f);
     saveRGBA8PNG(r.rgba.data(), r.w, r.h, pathToUtf8(file), false);
     return r;
+}
+
+int ThumbnailBaker::bakeLibrary(const std::string& assetsRoot, const std::string& outDir) {
+    namespace fs = std::filesystem;
+    MaterialLibrary library;
+    library.loadFromDirectory(pathToUtf8(pathFromUtf8(assetsRoot) / "materials"));
+    ThumbnailBaker baker;
+    baker.m_cacheDir = outDir;
+    baker.m_assetsRoot = assetsRoot;
+    baker.m_writeJpg = true;
+    std::error_code ec;
+    fs::create_directories(pathFromUtf8(outDir), ec);
+    for (const auto& e : fs::directory_iterator(pathFromUtf8(assetsRoot) / "environments", ec)) {
+        const std::string stem = pathToUtf8(e.path().stem());
+        if (stem.rfind("studio_small_09", 0) == 0) baker.m_studioHdr = pathToUtf8(e.path());
+    }
+    EnvironmentCache cache;
+    baker.m_envCache = &cache;
+    if (!baker.m_studioHdr.empty()) cache.get(baker.m_studioHdr); // iş parçacıkları hazır bulsun
+    std::vector<MaterialPreset> presets;
+    for (const MaterialPreset& p : library.presets()) presets.push_back(libraryThumbnailPreset(p));
+    for (const MaterialStarter& s : materialStarters(pathToUtf8(pathFromUtf8(assetsRoot) / "textures"))) presets.push_back(s.preset); // atölyenin başlangıç ekranı
+    // Var olan küreler yeniden render edilmez; artık hiçbir malzemeye karşılık gelmeyenler silinir.
+    std::unordered_set<std::string> names;
+    for (const MaterialPreset& p : presets) names.insert("mat_" + materialHash(p, baker.m_studioHdr, assetsRoot) + ".jpg");
+    std::vector<fs::path> stale;
+    for (const auto& e : fs::directory_iterator(pathFromUtf8(outDir), ec)) {
+        const std::string name = pathToUtf8(e.path().filename());
+        if (name.size() == 24 && name.rfind("mat_", 0) == 0 && name.ends_with(".jpg") && !names.count(name)) stale.push_back(e.path());
+    }
+    for (const fs::path& f : stale) fs::remove(f, ec);
+    std::atomic<size_t> next{0};
+    std::atomic<int> written{0};
+    auto work = [&] {
+        for (size_t i = next++; i < presets.size(); i = next++) {
+            Job j;
+            j.preset = presets[i];
+            j.force = true;
+            std::error_code gone;
+            if (fs::exists(pathFromUtf8(outDir) / pathFromUtf8("mat_" + materialHash(j.preset, baker.m_studioHdr, assetsRoot) + ".jpg"), gone)) {
+                ++written;
+                continue;
+            }
+            if (baker.bakeMaterial(j).w > 0) ++written;
+        }
+    };
+    std::vector<std::thread> pool;
+    const unsigned n = std::max(1u, std::thread::hardware_concurrency() / 4); // her render 2 iş parçacığı: makinenin yarısı
+    for (unsigned i = 0; i < n; ++i) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    std::cout << written.load() << " / " << presets.size() << " küçük resim: " << outDir << std::endl;
+    return written.load();
 }
 
 // HDRI önizlemesi: 2:1 küçültme (kutu filtresi) ve otomatik pozlama
@@ -274,6 +341,32 @@ ThumbnailBaker::Result ThumbnailBaker::bakeEnvironment(const Job& job) {
     r.w = W;
     r.h = H;
     r.rgba = toRGBA(small, ToneMapOperator::AgX, std::clamp(ev, -8.0f, 8.0f));
+    return r;
+}
+
+// Ortadan kare kırpılmış, kutu filtresiyle küçültülmüş resim.
+ThumbnailBaker::Result ThumbnailBaker::bakeImage(const Job& job) {
+    Result r;
+    r.key = job.key;
+    std::vector<uint8_t> src;
+    int sw = 0, sh = 0;
+    if (!loadRGBA8(job.imagePath, src, sw, sh) || sw <= 0 || sh <= 0) return r;
+    const int side = std::min(sw, sh), ox = (sw - side) / 2, oy = (sh - side) / 2, n = std::min(kMaterialSize, side);
+    r.w = r.h = n;
+    r.rgba.resize(static_cast<size_t>(n) * static_cast<size_t>(n) * 4);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const int x0 = ox + x * side / n, x1 = std::max(x0 + 1, ox + (x + 1) * side / n);
+            const int y0 = oy + y * side / n, y1 = std::max(y0 + 1, oy + (y + 1) * side / n);
+            uint32_t sum[4] = {0, 0, 0, 0}, count = 0;
+            for (int yy = y0; yy < y1; ++yy)
+                for (int xx = x0; xx < x1; ++xx, ++count)
+                    for (int c = 0; c < 4; ++c)
+                        sum[c] += src[(static_cast<size_t>(yy) * static_cast<size_t>(sw) + static_cast<size_t>(xx)) * 4 + static_cast<size_t>(c)];
+            for (int c = 0; c < 4; ++c)
+                r.rgba[(static_cast<size_t>(y) * static_cast<size_t>(n) + static_cast<size_t>(x)) * 4 + static_cast<size_t>(c)] =
+                    static_cast<uint8_t>(sum[c] / count);
+        }
     return r;
 }
 

@@ -1,32 +1,51 @@
 // ui_common.cpp — Panel başlığı, küçük resim kartı ve TRS ayrıştırma/birleştirme.
 #include "app/ui_common.h"
+#include "ui/widgets.h"
 #include "core/math/constants.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace photon::ui {
 
-void PanelHeader(const char* icon, const char* title, const char* subtitle) {
-    const Palette& pal = palette();
-    ImGui::TextColored(pal.accent, "%s", icon);
-    ImGui::SameLine(0, 8);
-    ImGui::PushFont(fonts().semibold, 0.0f);
-    ImGui::TextUnformatted(title);
-    ImGui::PopFont();
-    if (subtitle && *subtitle) {
-        ImGui::SameLine();
-        ImGui::TextColored(pal.textFaint, "%s", subtitle);
+namespace {
+
+/// Metni @p maxW'ye sığan en çok @p maxLines satıra böler; son satıra sığmayan "…" ile kısalır.
+std::vector<std::string> wrapLabel(const std::string& label, float maxW, int maxLines) {
+    auto width = [](const std::string& s) { return ImGui::CalcTextSize(s.c_str()).x; };
+    std::vector<std::string> lines;
+    std::string rest = label;
+    while (static_cast<int>(lines.size()) + 1 < maxLines && width(rest) > maxW) {
+        size_t cut = std::string::npos;
+        for (size_t i = rest.find(' '); i != std::string::npos; i = rest.find(' ', i + 1))
+            if (width(rest.substr(0, i)) <= maxW) cut = i;
+        if (cut == std::string::npos) break; // tek uzun sözcük
+        lines.push_back(rest.substr(0, cut));
+        rest.erase(0, cut + 1);
     }
-    ImGui::Spacing();
+    if (width(rest) > maxW) {
+        while (rest.size() > 1 && width(rest + "…") > maxW) {
+            // UTF-8: devam baytlarını (10xxxxxx) da birlikte sil.
+            do { rest.pop_back(); } while (!rest.empty() && (static_cast<unsigned char>(rest.back()) & 0xC0) == 0x80);
+            if (!rest.empty() && (static_cast<unsigned char>(rest.back()) & 0xC0) == 0xC0) rest.pop_back();
+        }
+        rest += "…";
+    }
+    lines.push_back(std::move(rest));
+    return lines;
 }
 
+} // namespace
+
 bool ThumbCard(const char* id, unsigned int texture, const char* label, const ImVec2& imageSize,
-               bool active, const ImVec4& fallbackColor) {
+               bool active, const ImVec4& fallbackColor, int labelLines) {
     const Palette& pal = palette();
     ImGui::PushID(id);
-    const float textH = label ? ImGui::GetTextLineHeight() + 4.0f : 0.0f;
+    const float lineH = ImGui::GetTextLineHeight();
+    const float textH = label ? lineH * static_cast<float>(labelLines) + 4.0f : 0.0f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const ImVec2 size(imageSize.x, imageSize.y + textH);
     const bool clicked = ImGui::InvisibleButton("card", size);
@@ -46,20 +65,12 @@ bool ThumbCard(const char* id, unsigned int texture, const char* label, const Im
     if (active) dl->AddRect(p, imgMax, col(pal.accent), r, 0, 2.0f);
     else if (hovered) dl->AddRect(p, imgMax, col(pal.text, 0.35f), r, 0, 1.5f);
     if (label) {
-        // Uzun adı üç noktayla kısalt.
-        std::string text = label;
-        const float maxW = imageSize.x - 2.0f;
-        if (ImGui::CalcTextSize(text.c_str()).x > maxW) {
-            while (text.size() > 1 && ImGui::CalcTextSize((text + "…").c_str()).x > maxW) {
-                // UTF-8: devam baytlarını (10xxxxxx) da birlikte sil.
-                do { text.pop_back(); } while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80);
-                if (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0xC0) text.pop_back();
-            }
-            text += "…";
+        float y = imgMax.y + 2.0f;
+        for (const std::string& line : wrapLabel(label, imageSize.x - 2.0f, labelLines)) {
+            dl->AddText(ImVec2(p.x + (imageSize.x - ImGui::CalcTextSize(line.c_str()).x) * 0.5f, y),
+                        col(active || hovered ? pal.text : pal.textDim), line.c_str());
+            y += lineH;
         }
-        const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
-        dl->AddText(ImVec2(p.x + (imageSize.x - ts.x) * 0.5f, imgMax.y + 2.0f),
-                    col(active ? pal.text : (hovered ? pal.text : pal.textDim)), text.c_str());
     }
     ImGui::PopID();
     return clicked;
@@ -104,6 +115,14 @@ Transform compose(const TRS& trs) {
            Transform::rotateY(trs.rDeg.y * DEG_TO_RAD) * Transform::rotateX(trs.rDeg.x * DEG_TO_RAD) *
            Transform::scale(Vec3f(std::abs(trs.s.x) < 1e-6f ? 1e-6f : trs.s.x, std::max(1e-6f, trs.s.y),
                                   std::max(1e-6f, trs.s.z)));
+}
+
+bool ColorEdit(const char* id, Color3f& c) {
+    const Color3f s = c.linearToSRGB();
+    float v[3] = {s.r, s.g, s.b};
+    if (!ColorField(id, v)) return false;
+    c = Color3f(v[0], v[1], v[2]).sRGBToLinear();
+    return true;
 }
 
 } // namespace photon::ui

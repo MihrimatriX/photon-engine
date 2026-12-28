@@ -62,6 +62,8 @@ std::unique_ptr<SceneNode> cloneNodeRec(const SceneNode& src, bool cloneMaterial
     n->uid = src.uid;
     n->localTransform = src.localTransform;
     n->mesh = src.mesh;
+    n->uvProjection = src.uvProjection;
+    n->uvSourceMesh = src.uvSourceMesh;
     n->hair = src.hair;
     n->sphereRadius = src.sphereRadius;
     n->volume = src.volume;
@@ -242,7 +244,7 @@ void SceneGraph::compileNode(const SceneNode& node, Scene& outScene, const Trans
             dp.midlevel = dispMat->displacementMidlevel();
             dp.subdivLevel = dispMat->displacementSubdivLevel();
             dp.vectorDisplacement = dispMat->displacementVector();
-            dp.texScale = dispMat->textureScale();
+            dp.tex = dispMat->textureTransform();
             dp.boxMapping = dispMat->textureMapping() == DisneyMaterial::TextureMapping::Box;
             compiledMesh = applyDisplacement(*node.mesh, dp, mat.get());
         }

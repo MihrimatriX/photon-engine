@@ -50,38 +50,46 @@ struct Grid {
 } // namespace
 
 void Application::drawLibrary() {
-    ImGui::SetNextWindowSizeConstraints(ImVec2(240, 200), ImVec2(FLT_MAX, FLT_MAX));
-    if (!ImGui::Begin("Kütüphane###Library")) {
+    if (!m_s.showLibrary) return;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(260, 200), ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    const bool open = ImGui::Begin("Kütüphane###Library");
+    ImGui::PopStyleVar();
+    if (!open) {
         ImGui::End();
         return;
     }
-    const ui::Palette& pal = ui::palette();
-    ui::PanelHeader(ICON_LAYERS, "Kütüphane");
+    static const ui::RailItem tabs[] = {{ICON_PALETTE, "Malzeme", "Malzemeler: parçanın üstüne sürükleyin"},
+                                        {ICON_GLOBE, "Ortam", "HDRI ve gökyüzü"},
+                                        {ICON_LAMP_CEILING, "Stüdyo", "Hazır ortam ve ışık düzenleri"},
+                                        {ICON_BOX, "Model", "Model aktar, şekil ekle"},
+                                        {ICON_IMAGE, "Doku", "Resim dokuları"}};
+    static const char* titles[] = {"Malzemeler", "Ortamlar", "Stüdyolar", "Modeller", "Dokular"};
+    ui::NavRail("librail", tabs, 5, &m_s.leftTab, false, &m_libraryTabs);
+    ImGui::SameLine(0, 0);
+    ImGui::BeginChild("libbody", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
 
-    // Sekme düğmeleri: ikon + kısa ad, seçili olan vurgulu.
-    struct Tab { const char* icon; const char* name; };
-    const Tab tabs[] = {{ICON_PALETTE, "Malzeme"}, {ICON_GLOBE, "Ortam"}, {ICON_LAMP_CEILING, "Stüdyo"},
-                        {ICON_BOX, "Model"}, {ICON_IMAGE, "Doku"}};
-    const int n = static_cast<int>(sizeof(tabs) / sizeof(tabs[0]));
-    const float w = ImGui::GetContentRegionAvail().x;
-    const float bw = (w - 4.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, 4));
-    for (int i = 0; i < n; ++i) {
-        if (i) ImGui::SameLine(0, 4);
-        const bool active = m_s.leftTab == i;
-        ImGui::PushStyleColor(ImGuiCol_Button, active ? pal.bg3 : pal.bg1);
-        ImGui::PushStyleColor(ImGuiCol_Text, active ? pal.accent : pal.textDim);
-        if (ImGui::Button(tabs[i].icon, ImVec2(bw, 0))) m_s.leftTab = i;
-        ImGui::PopStyleColor(2);
-        ui::Tooltip(tabs[i].name);
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushFont(ui::fonts().semibold, ui::fonts().baseSize * 1.15f);
+    ImGui::TextUnformatted(titles[m_s.leftTab]);
+    ImGui::PopFont();
+    if (m_s.leftTab != 2 && m_s.leftTab != 3) { // kart boyu: yalnız resimli sekmelerde
+        const float btn = ImGui::GetFrameHeight();
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - btn);
+        if (ui::IconButton(m_s.cardSize == 0 ? ICON_GRID_3X3 : m_s.cardSize == 1 ? ICON_LAYOUT_GRID : ICON_SQUARE,
+                           m_s.cardSize == 0 ? "Kart boyu: küçük" : m_s.cardSize == 1 ? "Kart boyu: orta" : "Kart boyu: büyük", false, btn)) {
+            m_s.cardSize = (m_s.cardSize + 1) % 3;
+            savePrefs();
+        }
     }
-    ImGui::PopStyleVar();
-    ImGui::Spacing();
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SetNextItemWidth(m_s.librarySearch.empty() ? -FLT_MIN : -ImGui::GetFrameHeight() - 4.0f);
     ImGui::InputTextWithHint("##search", ICON_SEARCH "  Ara…", &m_s.librarySearch);
-    ImGui::Spacing();
+    if (!m_s.librarySearch.empty()) {
+        ImGui::SameLine(0, 4);
+        if (ui::IconButton(ICON_X, "Aramayı temizle")) m_s.librarySearch.clear();
+    }
 
-    ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
+    m_libraryCard = ImVec2(0, 0);
     switch (m_s.leftTab) {
         case 0: drawLibraryMaterials(); break;
         case 1: drawLibraryEnvironments(); break;
@@ -93,10 +101,30 @@ void Application::drawLibrary() {
     ImGui::End();
 }
 
+float Application::cardWidth() const {
+    static const float widths[] = {54.0f, 74.0f, 112.0f};
+    return widths[m_s.cardSize] * m_s.dpiScale;
+}
+
 void Application::drawLibraryMaterials() {
     const ui::Palette& pal = ui::palette();
-    static std::string category; // boş = tümü, kFavorites = yıldızlananlar
-    static const std::string kFavorites = "\x01" "favorites"; // hiçbir kategori adıyla çakışmaz
+    std::string& category = m_s.materialCategory;             // boş = tümü, kFavorites = yıldızlananlar
+    static const std::string kFavorites = "\x01" "favorites", kMine = "\x01" "mine"; // hiçbir kategori adıyla çakışmaz
+    // Kendi malzemesini yapmak kütüphanenin ilk düğmesi.
+    if (ui::GhostButton(ICON_PLUS "  Yeni malzeme", ImVec2(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 4.0f, 0))) openMaterialStudio();
+    ui::Tooltip("Malzeme atölyesi: sıfırdan kendi malzemenizi yapın");
+    m_libraryNew = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+    ImGui::SameLine(0, 4);
+    if (ui::IconButton(ICON_CHEVRON_DOWN, "Doku setinden, seçili parçadan ya da dosyadan")) ImGui::OpenPopup("newmat");
+    if (ImGui::BeginPopup("newmat")) {
+        if (ImGui::MenuItem(ICON_PALETTE "  Sıfırdan…")) openMaterialStudio();
+        if (ImGui::MenuItem(ICON_LAYERS "  Doku setinden…")) openTextureSetDialog();
+        SceneNode* from = selectedNode();
+        if (ImGui::MenuItem(ICON_PIPETTE "  Seçili parçadan…", nullptr, false, from && from->material)) openMaterialStudio(MaterialLibrary::presetFromMaterial(*from->material, from->name), true);
+        ImGui::Separator();
+        if (ImGui::MenuItem(ICON_FOLDER_OPEN "  Malzeme dosyası aç…", materialFileImportAvailable() ? ".photonmat, .mtlx" : ".photonmat")) openMaterialFileDialog();
+        ImGui::EndPopup();
+    }
     auto isFavorite = [&](const std::string& id) {
         return std::find(m_s.favoriteMaterials.begin(), m_s.favoriteMaterials.end(), id) != m_s.favoriteMaterials.end();
     };
@@ -106,42 +134,43 @@ void Application::drawLibraryMaterials() {
         else m_s.favoriteMaterials.erase(it);
         savePrefs();
     };
-    // Kategori çipleri (satıra sığmazsa alta kayar). Yıldızlananlar varsa başta "Favoriler".
-    std::vector<std::string> cats{std::string()};
-    if (!m_s.favoriteMaterials.empty()) cats.push_back(kFavorites);
-    else if (category == kFavorites) category.clear();
-    for (const std::string& c : m_s.materials.categories()) cats.push_back(c);
-    float x = 0.0f;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 2));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 20.0f);
-    for (const auto& c : cats) {
-        const char* label = c.empty() ? "Tümü" : c == kFavorites ? ICON_STAR " Favoriler" : c.c_str();
-        const float bw = ImGui::CalcTextSize(label).x + 18.0f;
-        if (x > 0.0f && x + bw > avail) x = 0.0f;
-        else if (x > 0.0f) ImGui::SameLine(0, 5);
-        const bool on = category == c;
-        ImGui::PushStyleColor(ImGuiCol_Button, on ? pal.accentSoft : pal.bg2);
-        ImGui::PushStyleColor(ImGuiCol_Text, on ? pal.accent : pal.textDim);
-        if (ImGui::Button(label)) category = c;
-        ImGui::PopStyleColor(2);
-        x += bw + 5.0f;
+    auto inCategory = [&](const MaterialPreset& p, const std::string& c) {
+        return c == kFavorites ? isFavorite(p.id) : c == kMine ? p.user : c.empty() || p.category == c;
+    };
+    // Kategori: tek satırlık liste (sayılarıyla) ve yanında favori süzgeci.
+    if (category == kFavorites && m_s.favoriteMaterials.empty()) category.clear();
+    auto labelOf = [&](const std::string& c) {
+        const auto n = std::count_if(m_s.materials.presets().begin(), m_s.materials.presets().end(), [&](const MaterialPreset& p) { return inCategory(p, c); });
+        return (c.empty() ? std::string("Tüm malzemeler") : c == kFavorites ? std::string("Favoriler") : c == kMine ? std::string("Benim malzemelerim") : c) + "  (" + std::to_string(n) + ")";
+    };
+    const float star = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(-star - 4.0f);
+    if (ImGui::BeginCombo("##category", labelOf(category).c_str(), ImGuiComboFlags_HeightLargest)) {
+        if (ImGui::Selectable(labelOf({}).c_str(), category.empty())) category.clear();
+        if (ImGui::Selectable(labelOf(kMine).c_str(), category == kMine)) category = kMine;
+        ImGui::Separator();
+        for (const std::string& c : m_s.materials.categories())
+            if (ImGui::Selectable(labelOf(c).c_str(), category == c)) category = c;
+        ImGui::EndCombo();
     }
-    ImGui::PopStyleVar(2);
-    ImGui::Spacing();
+    ImGui::SameLine(0, 4);
+    if (ui::IconButton(ICON_STAR, m_s.favoriteMaterials.empty() ? "Favori yok: karta sağ tıklayıp ekleyin" : "Yalnız favoriler", category == kFavorites, star))
+        category = category == kFavorites || m_s.favoriteMaterials.empty() ? std::string() : kFavorites;
+    ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
 
     const float spacing = 6.0f;
     Grid grid;
-    grid.begin(66.0f, spacing);
+    grid.begin(cardWidth(), spacing);
     SceneNode* sel = selectedNode();
     int shown = 0;
+    const MaterialPreset *toEdit = nullptr, *toCopy = nullptr, *toExport = nullptr, *toMaterialX = nullptr; // döngü bitince: liste değişebilir
     for (const auto& p : m_s.materials.presets()) {
         const bool fav = isFavorite(p.id);
-        if (category == kFavorites ? !fav : !category.empty() && p.category != category) continue;
-        if (!presetMatchesSearch(p, m_s.librarySearch)) continue;
+        if (!inCategory(p, category) || !presetMatchesSearch(p, m_s.librarySearch)) continue;
         const unsigned int tex = m_s.thumbs.texture("mat:" + p.id);
         const ImVec2 cardPos = ImGui::GetCursorScreenPos();
-        if (ui::ThumbCard(p.id.c_str(), tex, p.name.c_str(), ImVec2(grid.cell, grid.cell), false, ImVec4(p.baseColor.r, p.baseColor.g, p.baseColor.b, 1))) {
+        if (shown == 0) m_libraryCard = ImVec2(cardPos.x + grid.cell * 0.5f, cardPos.y + grid.cell * 0.5f);
+        if (ui::ThumbCard(p.id.c_str(), tex, p.name.c_str(), ImVec2(grid.cell, grid.cell), false, ImVec4(p.baseColor.r, p.baseColor.g, p.baseColor.b, 1), 2)) {
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && sel) applyMaterialPreset(sel->uid, p);
         }
         if (fav) {
@@ -164,31 +193,51 @@ void Application::drawLibraryMaterials() {
             ImGui::PopFont();
             ImGui::TextColored(pal.textDim, "%s  •  %s", p.category.c_str(),
                                p.kind == MaterialKind::Glass ? "Cam (kırılma)" : "Principled");
-            ImGui::TextColored(pal.textFaint, "Parçaya sürükleyin ya da çift tıklayın · sağ tık: favori");
+            ImGui::TextColored(pal.textFaint, "Parçaya sürükleyin ya da çift tıklayın · sağ tık: düzenle, favori, dışa aktar");
             ImGui::EndTooltip();
         }
         if (ImGui::BeginPopupContextItem("matctx")) {
             if (ImGui::MenuItem("Seçili parçaya uygula", nullptr, false, sel != nullptr)) applyMaterialPreset(sel->uid, p);
+            if (p.user) {
+                if (ImGui::MenuItem(ICON_PENCIL "  Düzenle…")) toEdit = &p;
+            }
+            if (ImGui::MenuItem(p.user ? ICON_COPY "  Kopyasını düzenle…" : ICON_PENCIL "  Kopyasını düzenle…")) toCopy = &p;
             if (ImGui::MenuItem(fav ? ICON_STAR "  Favorilerden çıkar" : ICON_STAR "  Favorilere ekle")) toggleFavorite(p.id);
+            if (ImGui::MenuItem(ICON_UPLOAD "  Dışa aktar…", ".photonmat")) toExport = &p;
+            if (ImGui::MenuItem(ICON_UPLOAD "  MaterialX olarak aktar…", ".mtlx")) toMaterialX = &p;
+            ui::Tooltip("Maya, Houdini, Blender, Substance ve Unreal'ın okuduğu ortak biçim. Dokular yanındaki klasöre kopyalanır");
+            if (p.user) {
+                ImGui::Separator();
+                if (ImGui::MenuItem(ICON_TRASH_2 "  Sil…")) m_deleteMaterial = p.id;
+            }
             ImGui::EndPopup();
         }
         grid.next(spacing);
         ++shown;
     }
-    if (shown == 0) ui::Hint("Eşleşen malzeme yok.");
-    ImGui::NewLine();
-    if (materialFileImportAvailable()) {
-        if (ui::GhostButton(ICON_FOLDER_OPEN "  MaterialX dosyası aç…", ImVec2(-FLT_MIN, 0))) openMaterialXDialog();
-        ui::Tooltip("MaterialX (.mtlx) malzemeleri kütüphaneye eklenir; seçili parça varsa ilki ona uygulanır. "
-                    "Dosyayı pencereye sürükleyip bırakmak da olur.");
+    if (toEdit) openMaterialStudio(MaterialPreset(*toEdit), false);
+    if (toCopy) {
+        MaterialPreset copy = *toCopy;
+        copy.name += " (kopya)";
+        openMaterialStudio(copy, true);
     }
+    if (toExport) exportMaterialDialog(*toExport);
+    if (toMaterialX) exportMaterialDialog(*toMaterialX, true);
+    if (shown == 0) {
+        const bool noneMine = category == kMine && m_s.librarySearch.empty();
+        ui::Hint(noneMine ? "Henüz kendi malzemeniz yok. \"Yeni malzeme\" ile ilkini yapın ya da indirdiğiniz doku dosyalarını birlikte pencereye bırakın." : "Eşleşen malzeme yok.");
+        if (!noneMine && !category.empty() && ui::GhostButton("Tüm malzemelerde ara")) category.clear();
+    }
+    ImGui::NewLine();
+    ImGui::EndChild();
 }
 
 void Application::drawLibraryEnvironments() {
     const float spacing = 6.0f;
     if (ui::GhostButton(ICON_FOLDER_OPEN "  HDRI dosyası aç…", ImVec2(-FLT_MIN, 0))) openHdrDialog();
+    ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
     Grid grid;
-    grid.begin(120.0f, spacing);
+    grid.begin(cardWidth() * 1.5f, spacing);
     for (const auto& e : m_s.environments) {
         if (!matches(e.name, m_s.librarySearch)) continue;
         const bool isSky = m_s.environment.kind == EnvironmentDesc::Kind::Sky;
@@ -198,7 +247,7 @@ void Application::drawLibraryEnvironments() {
                                      (!e.path.empty() || (m_s.environment.zenith.r == e.zenith.r &&
                                                           m_s.environment.horizon.r == e.horizon.r)));
         if (ui::ThumbCard(e.id.c_str(), m_s.thumbs.texture("env:" + e.id), e.name.c_str(),
-                          ImVec2(grid.cell, grid.cell * 0.5f), active, ImVec4(e.horizon.r, e.horizon.g, e.horizon.b, 1)))
+                          ImVec2(grid.cell, grid.cell * 0.5f), active, ImVec4(e.horizon.r, e.horizon.g, e.horizon.b, 1), 2))
             applyEnvironment(e);
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
             ImGui::SetDragDropPayload(kPayloadHdr, e.id.c_str(), e.id.size() + 1);
@@ -209,40 +258,47 @@ void Application::drawLibraryEnvironments() {
     }
     ImGui::NewLine();
     ui::Hint("HDRI'lar: Poly Haven (CC0). Kendi .hdr/.exr dosyanızı pencereye sürükleyebilirsiniz. Fiziksel gök: "
-             "güneşi ve saati Özellikler → Ortam'dan ayarlayın.");
+             "güneşi ve saati sağdaki Ortam sekmesinden ayarlayın.");
+    ImGui::EndChild();
 }
 
 void Application::drawLibraryStudios() {
     const ui::Palette& pal = ui::palette();
-    ui::Hint("Stüdyo = ortam + ışık düzeni. Işıklar sahnenin boyutuna göre yerleşir.");
+    ui::Hint("Tek tıkla ortam ve ışıklar. Işıklar sahnenizin boyutuna göre yerleşir.");
+    ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
     for (const auto& s : m_s.studios) {
         if (!matches(s.name, m_s.librarySearch)) continue;
         ImGui::PushID(s.id.c_str());
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x;
-        const float h = 50.0f;
+        const float pad = 6.0f, lineH = ImGui::GetTextLineHeight();
+        const float iw = std::floor(w * 0.34f);
+        const float h = lineH * 3.0f + pad * 2.0f + 6.0f;
         const bool clicked = ImGui::InvisibleButton("studio", ImVec2(w, h));
         const bool hovered = ImGui::IsItemHovered();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::col(hovered ? pal.bg3 : pal.bg2), 6.0f);
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::col(hovered ? pal.bg3 : pal.bg2), 8.0f);
         // Ortamın küçük resmi solda.
         std::string envKey;
         for (const auto& e : m_s.environments)
             if (e.id == s.environment || ui::fileName(e.path) == s.environment) envKey = "env:" + e.id;
         const unsigned int tex = envKey.empty() ? 0 : m_s.thumbs.texture(envKey);
-        const float iw = 72.0f;
+        const ImVec2 i0(p.x + pad, p.y + pad), i1(i0.x + iw, p.y + h - pad);
         if (tex)
-            dl->AddImageRounded(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), ImVec2(p.x + 5, p.y + 5),
-                                ImVec2(p.x + 5 + iw, p.y + h - 5), ImVec2(0.25f, 0.1f), ImVec2(0.75f, 0.9f),
+            dl->AddImageRounded(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), i0, i1, ImVec2(0.2f, 0.05f), ImVec2(0.8f, 0.95f),
                                 IM_COL32_WHITE, 5.0f);
         else
-            dl->AddRectFilled(ImVec2(p.x + 5, p.y + 5), ImVec2(p.x + 5 + iw, p.y + h - 5), ui::col(pal.bg3), 5.0f);
-        ImGui::PushFont(ui::fonts().semibold, 0.0f);
-        dl->AddText(ImVec2(p.x + iw + 14, p.y + 7), ui::col(pal.text), s.name.c_str());
-        ImGui::PopFont();
+            dl->AddRectFilled(i0, i1, ui::col(pal.bg3), 5.0f);
         char info[96];
         std::snprintf(info, sizeof(info), "%d ışık", static_cast<int>(s.lights.size()));
-        dl->AddText(ImVec2(p.x + iw + 14, p.y + 26), ui::col(pal.textDim), s.description.empty() ? info : s.description.c_str());
+        const float tx = i1.x + 10.0f, tw = p.x + w - pad - tx;
+        dl->PushClipRect(ImVec2(tx, p.y), ImVec2(p.x + w - pad, p.y + h), true);
+        ImGui::PushFont(ui::fonts().semibold, 0.0f);
+        dl->AddText(ImVec2(tx, i0.y), ui::col(pal.text), s.name.c_str());
+        ImGui::PopFont();
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.93f, ImVec2(tx, i0.y + lineH + 4.0f), ui::col(pal.textDim),
+                    s.description.empty() ? info : s.description.c_str(), nullptr, tw);
+        dl->PopClipRect();
         if (clicked) applyStudio(s);
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
             ImGui::SetDragDropPayload(kPayloadStudio, s.id.c_str(), s.id.size() + 1);
@@ -251,6 +307,7 @@ void Application::drawLibraryStudios() {
         }
         ImGui::PopID();
     }
+    ImGui::EndChild();
 }
 
 void Application::drawLibraryModels() {
@@ -258,13 +315,14 @@ void Application::drawLibraryModels() {
     if (ui::PrimaryButton(ICON_UPLOAD "  Model içe aktar…", ImVec2(-FLT_MIN, 0))) openModelDialog();
     ui::Tooltip("FBX, OBJ, glTF/GLB, Alembic (.abc). Dosyayı pencereye sürükleyip bırakmak da yeterli: "
                 "viewport'a bırakılan model imlecin altındaki yüzeye konur.");
+    ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
 
     // Temel şekiller: tıkla → sahnenin yanına; viewport'a sürükle → imlecin altındaki yüzeye.
     ImGui::SeparatorText("Temel şekiller");
     static const char* kShapeIcons[kPrimitiveCount] = {ICON_BOX, ICON_CIRCLE, ICON_CYLINDER, ICON_CONE, ICON_SQUARE, ICON_TORUS};
     const float spacing = 6.0f;
     Grid grid;
-    grid.begin(64.0f, spacing);
+    grid.begin(68.0f * m_s.dpiScale, spacing);
     for (int k = 0; k < kPrimitiveCount; ++k) {
         const auto kind = static_cast<PrimitiveKind>(k);
         if (!matches(primitiveName(kind), m_s.librarySearch)) continue;
@@ -296,14 +354,19 @@ void Application::drawLibraryModels() {
     ImGui::SeparatorText("Örnek modeller");
     for (const auto& m : m_s.models) {
         const std::string name = ui::fileName(m);
-        if (!matches(name, m_s.librarySearch)) continue;
+        const size_t dot = name.rfind('.');
+        const std::string title = friendlyAssetName(name.substr(0, dot)), ext = dot == std::string::npos ? std::string() : name.substr(dot + 1);
+        if (!matches(name, m_s.librarySearch) && !matches(title, m_s.librarySearch)) continue;
         ImGui::PushID(m.c_str());
-        ImGui::TextColored(pal.textDim, ICON_BOX);
-        ImGui::SameLine();
-        if (ImGui::Selectable(name.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+        if (ImGui::Selectable((ICON_BOX "  " + title).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
             ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             importModel(m);
-        ui::Tooltip("Çift tıkla ya da viewport'a sürükle");
+        {
+            const ImVec2 r1 = ImGui::GetItemRectMax(), ts = ImGui::CalcTextSize(ext.c_str());
+            ImGui::GetWindowDrawList()->AddText(ImVec2(r1.x - ts.x - 6.0f, ImGui::GetItemRectMin().y + (ImGui::GetItemRectSize().y - ts.y) * 0.5f),
+                                                ui::col(pal.textFaint), ext.c_str());
+        }
+        ui::Tooltip("Çift tıklayın ya da görüntüye sürükleyin");
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
             ImGui::SetDragDropPayload(kPayloadModel, m.c_str(), m.size() + 1);
             ImGui::TextUnformatted(name.c_str());
@@ -312,8 +375,10 @@ void Application::drawLibraryModels() {
         ImGui::PopID();
     }
     ImGui::SeparatorText("Örnek sahneler");
-    if (ImGui::Selectable(ICON_SPARKLES "  Ürün vitrini")) loadSampleScene();
-    if (ImGui::Selectable(ICON_BOXES "  Cornell kutusu")) loadCornellScene();
+    if (ImGui::Selectable(ICON_SPARKLES "  Kozmetik vitrini")) confirmDiscard([this] { loadShowcaseScene(); });
+    if (ImGui::Selectable(ICON_CIRCLE "  Malzeme küreleri")) confirmDiscard([this] { loadSampleScene(); });
+    if (ImGui::Selectable(ICON_BOXES "  Cornell kutusu")) confirmDiscard([this] { loadCornellScene(); });
+    ImGui::EndChild();
 }
 
 void Application::drawLibraryTextures() {
@@ -323,25 +388,33 @@ void Application::drawLibraryTextures() {
         FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
         if (showFileDialog(path, FileDialogMode::Open, "Doku seç", f, 1)) m_s.textures.push_back(path);
     }
-    ImGui::Spacing();
-    ui::Hint("Dokuyu Malzeme sekmesindeki bir yuvaya (taban rengi, normal, pürüzlülük, metal) sürükleyin.");
-    ImGui::Spacing();
-    if (m_s.textures.empty()) ui::Hint("Henüz doku yok. assets/textures klasörüne koyun ya da pencereye sürükleyin.");
+    ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
+    if (m_s.textures.empty()) ui::Hint("Henüz doku yok. Yukarıdan ekleyin ya da resmi pencereye sürükleyin.");
+    const float spacing = 6.0f;
+    Grid grid;
+    grid.begin(cardWidth(), spacing);
     for (const auto& t : m_s.textures) {
         const std::string name = ui::fileName(t);
         if (!matches(name, m_s.librarySearch)) continue;
-        ImGui::PushID(t.c_str());
-        ImGui::TextColored(pal.textDim, ICON_IMAGE);
-        ImGui::SameLine();
-        ImGui::Selectable(name.c_str());
-        ui::Tooltip(t.c_str());
+        const std::string key = "tex:" + t;
+        m_s.thumbs.requestImage(key, t);
+        std::string title = name.substr(0, name.rfind('.'));
+        std::replace(title.begin(), title.end(), '_', ' ');
+        const unsigned int tex = m_s.thumbs.texture(key);
+        ui::ThumbCard(t.c_str(), tex, title.c_str(), ImVec2(grid.cell, grid.cell), false, pal.track, 2);
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
             ImGui::SetDragDropPayload(kPayloadTexture, t.c_str(), t.size() + 1);
+            if (tex) ImGui::Image(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), ImVec2(72, 72));
             ImGui::TextUnformatted(name.c_str());
             ImGui::EndDragDropSource();
+        } else {
+            ui::Tooltip((name + "\nParçanın üstüne ya da sağdaki Malzeme sekmesinde bir doku yuvasına sürükleyin").c_str());
         }
-        ImGui::PopID();
+        grid.next(spacing);
     }
+    ImGui::NewLine();
+    ui::Hint("Dokuyu parçanın üstüne ya da sağdaki Malzeme sekmesinde bir yuvaya sürükleyin.");
+    ImGui::EndChild();
 }
 
 } // namespace photon

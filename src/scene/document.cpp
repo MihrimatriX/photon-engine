@@ -56,7 +56,7 @@ Vec3f placeLightForHighlight(LightDesc& d, const Vec3f& eye, const Vec3f& point,
 }
 
 Color3f lightEmission(const LightDesc& d) {
-    return (d.temperatureK > 0.0f ? temperatureColor(d.temperatureK) : d.color) * d.intensity;
+    return (d.temperatureK > 0.0f ? temperatureColor(d.temperatureK) : d.color) * d.mixTint * (d.intensity * d.mixGain);
 }
 
 Vec3f directionalTravelDir(const LightDesc& d) {
@@ -69,7 +69,7 @@ Vec3f directionalTravelDir(const LightDesc& d) {
 std::vector<std::shared_ptr<Light>> buildLights(const std::vector<LightDesc>& descs) {
     std::vector<std::shared_ptr<Light>> out;
     for (const LightDesc& d : descs) {
-        if (!d.enabled || d.intensity <= 0.0f) continue;
+        if (!d.enabled || d.intensity * d.mixGain <= 0.0f) continue;
         const Color3f L = lightEmission(d);
         std::shared_ptr<Light> created;
         switch (d.type) {
@@ -242,7 +242,7 @@ std::shared_ptr<EnvironmentLight> buildEnvironment(const EnvironmentDesc& descIn
         resolveSunPosition(desc);
         auto sky = cache.sky(desc.sky);
         // Gök dünya uzayında kurulur (güneş azimutu mutlak): döndürme uygulanmaz.
-        auto light = std::make_shared<EnvironmentLight>(sky->image, 0.0f, desc.intensity);
+        auto light = std::make_shared<EnvironmentLight>(sky->image, 0.0f, desc.intensity * desc.mixGain);
         if (desc.sky.sunElevationDeg > -1.0f) light->setSun(sky->sunDirection, sky->sunCosMax, sky->sunRadiance);
         return light;
     }
@@ -250,7 +250,7 @@ std::shared_ptr<EnvironmentLight> buildEnvironment(const EnvironmentDesc& descIn
     std::shared_ptr<const Image> image;
     if (!desc.hdrPath.empty()) image = cache.get(desc.hdrPath);
     if (!image) image = makeProceduralSky(desc.zenith, desc.horizon);
-    return std::make_shared<EnvironmentLight>(image, desc.rotationDeg * DEG_TO_RAD, desc.intensity);
+    return std::make_shared<EnvironmentLight>(image, desc.rotationDeg * DEG_TO_RAD, desc.intensity * desc.mixGain);
 }
 
 std::vector<StudioPreset> loadStudioPresets(const std::string& dir) {
@@ -337,7 +337,8 @@ namespace photon {
 
 std::shared_ptr<Scene> buildRenderScene(const SceneGraph& graph, const std::vector<LightDesc>& lights,
                                         const EnvironmentDesc& env, EnvironmentCache& cache, bool isolate,
-                                        bool clay, bool hasShutter, float shutterT0, float shutterT1) {
+                                        bool clay, bool hasShutter, float shutterT0, float shutterT1,
+                                        const std::vector<std::string>& lightGroups) {
     auto scene = std::make_shared<Scene>();
     // Kil: %60 yansıtan mat açık gri — gölgeler ve yüzey eğrilikleri okunur,
     // renkler/yansımalar dikkati dağıtmaz (stüdyo "clay render" alışkanlığı).
@@ -368,7 +369,8 @@ std::shared_ptr<Scene> buildRenderScene(const SceneGraph& graph, const std::vect
     // Yoğunluğu 0 olan ortam hiç ışık vermez ve görünmez (eval · 0): sahneye eklenmez. Eklenirse
     // ışık seçicideki düzgün pay yüzünden NEE örneklerinin bir kısmı boşa gider ve kaçan her ışın
     // siyah bir harita için atan2/acos + çift doğrusal okuma öder (Cornell tipi kapalı sahneler).
-    if (env.intensity > 0.0f) scene->setEnvironment(buildEnvironment(env, cache));
+    scene->reserveLightGroups(lightGroups);
+    if (env.intensity * env.mixGain > 0.0f) scene->setEnvironment(buildEnvironment(env, cache));
     scene->setBackground(env.background);
     scene->buildAccelerator();
     return scene;

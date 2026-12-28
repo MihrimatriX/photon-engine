@@ -38,26 +38,65 @@ ImFont* loadWithIcons(const std::filesystem::path& text, const std::filesystem::
 
 } // namespace
 
-const Palette& palette() {
-    static const Palette p{
-        rgb(14, 15, 17),        // bg0
-        rgb(22, 23, 26),        // bg1
-        rgb(31, 33, 37),        // bg2
-        rgb(42, 44, 50),        // bg3
-        rgb(44, 46, 52),        // border
-        rgb(230, 231, 234),     // text
-        rgb(146, 150, 160),     // textDim
-        rgb(98, 102, 112),      // textFaint
-        rgb(255, 138, 61),      // accent
-        rgb(255, 160, 96),      // accentHover
-        rgb(232, 116, 42),      // accentActive
+namespace {
+
+Palette makePalette(Theme theme) {
+    if (theme == Theme::Light)
+        return Palette{
+            rgb(222, 225, 230),       // bg0
+            rgb(246, 247, 249),       // bg1
+            rgb(232, 234, 239),       // bg2
+            rgb(214, 218, 226),       // bg3
+            rgb(203, 207, 216),       // border
+            rgb(26, 28, 33),          // text
+            rgb(74, 80, 91),          // textDim
+            rgb(98, 104, 116),        // textFaint
+            rgb(200, 82, 10),         // accent
+            rgb(219, 98, 24),         // accentHover
+            rgb(176, 70, 6),          // accentActive
+            rgb(200, 82, 10, 0.14f),  // accentSoft
+            rgb(28, 128, 78),         // success
+            rgb(158, 100, 0),         // warning
+            rgb(196, 48, 44),         // danger
+            rgb(196, 202, 213),       // track
+            rgb(255, 255, 255),       // onAccent
+            true,
+        };
+    return Palette{
+        rgb(17, 18, 21),          // bg0
+        rgb(27, 28, 32),          // bg1
+        rgb(39, 41, 47),          // bg2
+        rgb(53, 56, 64),          // bg3
+        rgb(54, 57, 65),          // border
+        rgb(236, 237, 240),       // text
+        rgb(174, 178, 188),       // textDim
+        rgb(136, 141, 153),       // textFaint
+        rgb(255, 138, 61),        // accent
+        rgb(255, 160, 96),        // accentHover
+        rgb(232, 116, 42),        // accentActive
         rgb(255, 138, 61, 0.16f), // accentSoft
-        rgb(76, 195, 138),      // success
-        rgb(245, 185, 74),      // warning
-        rgb(240, 96, 93),       // danger
+        rgb(76, 195, 138),        // success
+        rgb(245, 185, 74),        // warning
+        rgb(240, 96, 93),         // danger
+        rgb(74, 79, 91),          // track
+        rgb(20, 16, 12),          // onAccent
+        false,
     };
-    return p;
 }
+
+Theme gTheme = Theme::Dark;
+Palette gPalette = makePalette(Theme::Dark);
+
+} // namespace
+
+const Palette& palette() { return gPalette; }
+
+void setTheme(Theme theme) {
+    gTheme = theme;
+    gPalette = makePalette(theme);
+}
+
+Theme theme() { return gTheme; }
 
 ImU32 col(const ImVec4& c, float alphaMul) {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * alphaMul));
@@ -98,9 +137,9 @@ void applyTheme(float dpiScale) {
     // Geometri: sıkı (kompakt) ızgara, yumuşak köşeler; yerleşik (docked) paneller köşesiz.
     // Profesyonel araçlar gibi yoğun: daha çok bilgi, daha az kaydırma.
     s.WindowRounding = 0.0f;
-    s.ChildRounding = 6.0f;
-    s.FrameRounding = 5.0f;
-    s.PopupRounding = 8.0f;
+    s.ChildRounding = 8.0f;
+    s.FrameRounding = 6.0f;
+    s.PopupRounding = 9.0f;
     s.ScrollbarRounding = 9.0f;
     s.GrabRounding = 6.0f;
     s.TabRounding = 6.0f;
@@ -110,19 +149,19 @@ void applyTheme(float dpiScale) {
     s.FrameBorderSize = 0.0f;
     s.TabBorderSize = 0.0f;
     s.TabBarBorderSize = 1.0f;
-    s.WindowPadding = ImVec2(10, 8);
+    s.WindowPadding = ImVec2(12, 10);
     s.FramePadding = ImVec2(8, 4);
-    s.ItemSpacing = ImVec2(6, 5);
+    s.ItemSpacing = ImVec2(6, 6);
     s.ItemInnerSpacing = ImVec2(5, 4);
     s.CellPadding = ImVec2(5, 3);
     s.IndentSpacing = 14.0f;
-    s.ScrollbarSize = 8.0f;
+    s.ScrollbarSize = 9.0f;
     s.GrabMinSize = 12.0f;
     s.WindowTitleAlign = ImVec2(0.0f, 0.5f);
     s.WindowMenuButtonPosition = ImGuiDir_None; // panel başlığındaki üçgen menü kapalı
     s.SeparatorTextBorderSize = 1.0f;
     s.SeparatorTextPadding = ImVec2(0, 3);
-    s.DockingSeparatorSize = 3.0f;
+    s.DockingSeparatorSize = 2.0f;
     s.DisabledAlpha = 0.45f;
     s.HoverDelayNormal = 0.45f;
 
@@ -131,29 +170,29 @@ void applyTheme(float dpiScale) {
     c[ImGuiCol_TextDisabled] = p.textDim;
     c[ImGuiCol_WindowBg] = p.bg1;
     c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_PopupBg] = ImVec4(p.bg2.x, p.bg2.y, p.bg2.z, 0.98f);
+    c[ImGuiCol_PopupBg] = p.light ? rgb(255, 255, 255) : rgb(33, 35, 40);
     c[ImGuiCol_Border] = p.border;
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_FrameBg] = p.bg2;
     c[ImGuiCol_FrameBgHovered] = p.bg3;
-    c[ImGuiCol_FrameBgActive] = rgb(50, 53, 60);
+    c[ImGuiCol_FrameBgActive] = p.track;
     c[ImGuiCol_TitleBg] = p.bg0;
     c[ImGuiCol_TitleBgActive] = p.bg0;
     c[ImGuiCol_TitleBgCollapsed] = p.bg0;
     c[ImGuiCol_MenuBarBg] = p.bg0;
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab] = rgb(58, 61, 68);
-    c[ImGuiCol_ScrollbarGrabHovered] = rgb(74, 78, 87);
+    c[ImGuiCol_ScrollbarGrab] = p.track;
+    c[ImGuiCol_ScrollbarGrabHovered] = p.textFaint;
     c[ImGuiCol_ScrollbarGrabActive] = p.accent;
     c[ImGuiCol_CheckMark] = p.accent;
-    c[ImGuiCol_SliderGrab] = rgb(200, 202, 208);
+    c[ImGuiCol_SliderGrab] = p.textDim;
     c[ImGuiCol_SliderGrabActive] = p.accent;
     c[ImGuiCol_Button] = p.bg2;
     c[ImGuiCol_ButtonHovered] = p.bg3;
-    c[ImGuiCol_ButtonActive] = rgb(56, 59, 66);
+    c[ImGuiCol_ButtonActive] = p.track;
     c[ImGuiCol_Header] = p.accentSoft;
-    c[ImGuiCol_HeaderHovered] = rgb(255, 255, 255, 0.06f);
-    c[ImGuiCol_HeaderActive] = rgb(255, 138, 61, 0.24f);
+    c[ImGuiCol_HeaderHovered] = p.light ? rgb(0, 0, 0, 0.07f) : rgb(255, 255, 255, 0.08f);
+    c[ImGuiCol_HeaderActive] = ImVec4(p.accent.x, p.accent.y, p.accent.z, 0.26f);
     c[ImGuiCol_Separator] = p.border;
     c[ImGuiCol_SeparatorHovered] = p.accent;
     c[ImGuiCol_SeparatorActive] = p.accent;
@@ -168,7 +207,7 @@ void applyTheme(float dpiScale) {
     c[ImGuiCol_TabDimmed] = p.bg1;
     c[ImGuiCol_TabDimmedSelected] = p.bg2;
     c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_DockingPreview] = rgb(255, 138, 61, 0.35f);
+    c[ImGuiCol_DockingPreview] = ImVec4(p.accent.x, p.accent.y, p.accent.z, 0.35f);
     c[ImGuiCol_DockingEmptyBg] = p.bg0;
     c[ImGuiCol_PlotLines] = p.accent;
     c[ImGuiCol_PlotLinesHovered] = p.accentHover;
@@ -176,17 +215,17 @@ void applyTheme(float dpiScale) {
     c[ImGuiCol_PlotHistogramHovered] = p.accentHover;
     c[ImGuiCol_TableHeaderBg] = p.bg2;
     c[ImGuiCol_TableBorderStrong] = p.border;
-    c[ImGuiCol_TableBorderLight] = rgb(36, 38, 43);
+    c[ImGuiCol_TableBorderLight] = p.bg2;
     c[ImGuiCol_TableRowBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt] = rgb(255, 255, 255, 0.02f);
+    c[ImGuiCol_TableRowBgAlt] = p.light ? rgb(0, 0, 0, 0.03f) : rgb(255, 255, 255, 0.025f);
     c[ImGuiCol_TextLink] = p.accent;
-    c[ImGuiCol_TextSelectedBg] = rgb(255, 138, 61, 0.30f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(p.accent.x, p.accent.y, p.accent.z, 0.30f);
     c[ImGuiCol_TreeLines] = p.border;
     c[ImGuiCol_DragDropTarget] = p.accent;
     c[ImGuiCol_NavCursor] = p.accent;
     c[ImGuiCol_NavWindowingHighlight] = ImVec4(1, 1, 1, 0.5f);
     c[ImGuiCol_NavWindowingDimBg] = ImVec4(0, 0, 0, 0.4f);
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.02f, 0.03f, 0.62f);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.02f, 0.03f, p.light ? 0.35f : 0.62f);
 
     s.ScaleAllSizes(dpiScale);
     s.FontScaleDpi = dpiScale;

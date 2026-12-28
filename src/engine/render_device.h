@@ -93,6 +93,9 @@ const std::vector<DeviceInfo>& enumerateDevices();
 /// enumerateDevices()'daki bir kimlik. Yoksa nullptr döner ve @p error nedenini yazar.
 std::unique_ptr<RenderDevice> createDevice(const std::string& id = "auto", std::string* error = nullptr);
 
+/// "auto" istenince seçilecek cihaz: varsa donanım GPU'su, yoksa işlemci (arayüzde adı gösterilir).
+const DeviceInfo& autoDeviceInfo();
+
 /// Sahnenin istediği bir özelliği desteklemeyen cihaz isteğini CPU'ya çevirir. Bugün yalnız CPU'da
 /// olanlar (Scene::cpuOnlyFeature): saç/kürk, gölge yakalayıcı, IES profili, cam içi ortam, dispersiyon.
 /// İstek bir
