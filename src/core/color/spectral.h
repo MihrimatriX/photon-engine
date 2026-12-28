@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 namespace photon {
 
@@ -30,6 +31,10 @@ Color3f wavelengthToRGB(float lambdaNm);
 /// @param weight Çıkış: w(λ) / (aralık · pdf(λ)); yol ağırlığı bununla çarpılır.
 ///               Bileşenlerinin toplamı ~3'tür (renk değişir, toplam enerji sabit).
 float sampleWavelength(float u, Color3f& weight);
+
+/// sampleWavelength'in tablosu GPU için: önce 351 birikimli olasılık (380–730 nm, 1 nm aralık), sonra
+/// aynı 351 düğümde wavelengthToRGB (r, g, b).
+std::vector<float> wavelengthSamplingTable();
 
 /// Abbe sayısından Cauchy dağılımı: n(λ) = A + B/λ² (λ mikrometre).
 /// nd: sodyum d çizgisindeki (587.6 nm) indis. V = (nd − 1)/(nF − nC); küçük V = güçlü

@@ -10,6 +10,7 @@
 #include "geometry/triangle.h"
 #include "lights/area_light.h"
 #include "lights/emitter_overlap.h"
+#include "lights/point_light.h"
 #include "lights/shape_lights.h"
 #include "lights/spot_light.h"
 #include "materials/lambertian.h"
@@ -22,6 +23,16 @@ namespace photon {
 namespace {
 const std::string kEmptyName;
 constexpr int kMaxSceneLightGroups = 16;
+
+const Material* shapeMaterial(const Shape& s) {
+    if (const auto* p = dynamic_cast<const MeshInstance*>(&s)) return p->material();
+    if (const auto* p = dynamic_cast<const TriangleMesh*>(&s)) return p->material();
+    if (const auto* p = dynamic_cast<const Sphere*>(&s)) return p->material();
+    if (const auto* p = dynamic_cast<const Triangle*>(&s)) return p->material();
+    if (const auto* p = dynamic_cast<const Disk*>(&s)) return p->material();
+    if (const auto* p = dynamic_cast<const Cylinder*>(&s)) return p->material();
+    return nullptr;
+}
 
 } // namespace
 
@@ -154,14 +165,26 @@ void Scene::updateEnvironment(std::shared_ptr<EnvironmentLight> envLight) {
 
 const char* Scene::cpuOnlyFeature() const {
     if (m_hasHair) return "Saç/kürk eğrileri";
-    if (m_shadowCatcher) return "Gölge yakalayıcı";
-    for (const Light* l : m_lightPtrs)
-        if (const auto* spot = dynamic_cast<const SpotLight*>(l); spot && spot->hasProfile()) return "IES ışık profili";
-    for (const auto& m : m_materials) {
-        if (!m) continue;
-        if (m->interiorMedium()) return "Cam içi soğurma ve saçılma";
-        if (m->isDispersive()) return "Cam dispersiyonu";
+    // Cam içi ortam GPU'da izlenir; iki birleşim dışında: ızgara hacmiyle aynı sahnede olması ve saçan
+    // ortamın içinde nokta/spot ışık bulunması (GPU içeride ışık örneklemez, o ışık hiç bulunamazdı).
+    bool media = false;
+    for (const auto& s : m_shapes) {
+        const Material* mat = s ? shapeMaterial(*s) : nullptr;
+        const Medium* med = mat ? mat->interiorMedium() : nullptr;
+        if (!med) continue;
+        media = true;
+        if (!med->scatters()) continue;
+        const AABB box = s->bounds();
+        for (const Light* l : m_lightPtrs) {
+            const auto* spot = dynamic_cast<const SpotLight*>(l);
+            const auto* point = dynamic_cast<const PointLight*>(l);
+            if (!spot && !point) continue;
+            const Vec3f p = spot ? spot->position() : point->position();
+            if (p.x >= box.pMin.x && p.y >= box.pMin.y && p.z >= box.pMin.z && p.x <= box.pMax.x && p.y <= box.pMax.y && p.z <= box.pMax.z)
+                return "Bulanık camın içindeki lamba";
+        }
     }
+    if (media && hasVolumes()) return "Renkli cam ile duman/bulutun birlikte kullanımı";
     return nullptr;
 }
 

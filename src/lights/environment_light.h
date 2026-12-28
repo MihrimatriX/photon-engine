@@ -89,6 +89,9 @@ public:
     /// sütun tabloları (w·h), sonra satır tablosu (h); üst 16 bit eşik, alt 16 bit yedek indeks.
     /// Dağılım yoksa ya da indeks 16 bite sığmıyorsa false.
     bool exportDistribution(std::vector<float>& pdfUv, std::vector<uint32_t>& alias) const;
+    /// sampleLiFull'un (MIS telafisiz) dağılımı, aynı düzende @p alias'ın SONUNA eklenir. Piksel pdf'i (u,v) =
+    /// parlaklık · sinθ · @p pdfScale. Telafi yoksa exportDistribution zaten bu dağılımdır: false.
+    bool exportFullDistribution(std::vector<uint32_t>& alias, float& pdfScale) const;
 
     /// sampleLi'nin katı açı (solid angle) PDF'i. İki aşırı yükleme de parlaklık
     /// CDF'ini kullanır (normal kullanılmaz).
@@ -127,6 +130,7 @@ private:
 
     void buildDistribution();
     void buildAliasTables(Distribution& d) const;
+    static void packAlias(const Distribution& d, std::vector<uint32_t>& out);
     LightSample sampleImage(const Distribution& d, const Vec2f& sample) const;
     float solidAnglePdf(const Distribution& d, const Vec3f& wi) const;
     float solidAnglePdf(const Vec3f& wi) const { return solidAnglePdf(m_mis, wi); }

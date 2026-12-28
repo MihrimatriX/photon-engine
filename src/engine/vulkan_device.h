@@ -18,6 +18,7 @@
 #include "engine/gpu_types.h"
 #include "engine/render_device.h"
 #include "engine/vulkan_abi.h"
+#include "engine/vulkan_kernel_cache.h"
 
 #include <array>
 #include <cstdint>
@@ -63,6 +64,7 @@ public:
     void setScene(std::shared_ptr<const Scene> scene) override;
     void updateScene(std::shared_ptr<const Scene> scene, SceneUpdateKind kind) override;
     bool hasScene() const override { return m_scene != nullptr; }
+    void prepare(const RenderSettings& settings) override;
 
     SampleBatchResult render(const Camera& camera, const RenderSettings& settings, RenderTargets& targets,
                              int firstSample, int count, const std::atomic<bool>* cancel) override;
@@ -118,6 +120,7 @@ private:
     /// @p required bayraklarını taşıyan, @p avoid bayraklarını taşımayan ilk bellek türü; yoksa -1.
     int findMemoryType(uint32_t typeBits, vk::VkFlags required, vk::VkFlags avoid = 0) const;
     bool createPipelines(std::string* error);
+    /// Çekirdeği derler; sürücünün sonucunu kullanıcı klasöründe saklar (vulkan_kernel_cache.h).
     bool compileComputePipe(const uint32_t* spv, size_t spvBytes, vk::VkPipelineLayout pl, vk::VkPipeline& out);
     bool ensureComputePipeline();
     bool ensureRtPipeline();
@@ -147,6 +150,7 @@ private:
     vk::VkQueue m_queue = nullptr;
     uint32_t m_queueFamily = 0;
     vk::VkPhysicalDeviceMemoryProperties m_memProps{};
+    std::unique_ptr<KernelCache> m_kernelCache;
     bool m_discrete = false;          ///< ayrı VRAM'i olan kart
     bool m_hardware = false;          ///< yazılım sürücüsü (llvmpipe) değil
     vk::VkDeviceSize m_vramBytes = 0; ///< en büyük VRAM yığını
@@ -236,6 +240,11 @@ private:
     bool m_hasEnv = false;
     bool m_envHasDist = false;
     std::array<uint32_t, 4> m_lightSel{}; ///< GpuUniforms::lightSel
+    uint32_t m_envFullOffset = 0xFFFFFFFFu; ///< GpuUniforms::extra.x: gölge yakalayıcının ortam tabloları
+    float m_envFullScale = 0.0f;
+    uint32_t m_iesOffset = 0;    ///< GpuUniforms::extra.y
+    uint32_t m_features = 0;     ///< GpuUniforms::extra.z
+    bool m_hasThinWalls = false; ///< ince duvarlı cam var: düz geçişler wavefront'ta ek tur ister
     bool m_descriptorsDirty = true;
     VulkanUploadStats m_stats{};
 };

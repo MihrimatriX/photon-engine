@@ -95,6 +95,8 @@ void main() {
         bool pendingExit = false;
         uint sssWalks = 0u;
         uint passThroughs = 0u;
+        uvec2 mediumStack = uvec2(0u); // içinde bulunulan cisimler (pt_media.glsl)
+        float lambda = 0.0;            // > 0: dispersiyon nedeniyle tek dalga boylu yol
 
         SurfHit sh;
         uint bounce = 0u;
@@ -114,25 +116,28 @@ void main() {
                 rm.thinWalled = false;
                 wo = sh.n;
             } else {
-                vec3 segStart = ro;
-                HitInfo hi = traceScene(ro, rd, 0.0, INF_T, rayTime, visMask, camRay);
+                HitInfo hi = traceSurface(ro, rd, rayTime, visMask, camRay, rng);
 
-                // Opaklık kesiği atlaması (hafif evalMaterialOpacity ile)
-                for (int skip = 0; hi.hit && skip < 16 && primHasCutout(hi.primIdx); ++skip) {
-                    SurfHit tmpSh = resolveHit(hi, ro, rd, rayTime);
-                    float op = evalMaterialOpacity(tmpSh.matIdx, tmpSh);
-                    if (op >= 0.999 || rand1(rng) < op) break;
-                    ro = offsetOrigin(tmpSh, rd);
-                    hi = traceScene(ro, rd, 0.0, INF_T, rayTime, visMask, camRay);
+                // Cismin içindeki ortam (renkli cam, sıvı, süt)
+                if ((u.extra.z & FEAT_MEDIA) != 0u) {
+                    uint events;
+                    if (!traverseMedium(mediumStack, ro, rd, hi, rayTime, rrEta, rng, throughput, events)) break;
+                    if (events > 0u) {
+                        specBounce = true;
+                        camRay = false;
+                        prevSlot = 0u;
+                        visMask = VIS_DIFFUSE;
+                        diffBounces += events;
+                    }
                 }
 
                 // Heterojen ızgara hacimleri: delta izleme + emisyon
                 int hitVolIdx = -1;
                 float volT = INF_T;
                 if (volCount > 0u) {
-                    float segT = hi.hit ? length((ro + rd * hi.t) - segStart) : INF_T;
+                    float segT = hi.hit ? hi.t : INF_T;
                     vec3 volEmit;
-                    sampleVolumes(segStart, rd, segT, rng, hitVolIdx, volT, volEmit);
+                    sampleVolumes(ro, rd, segT, rng, hitVolIdx, volT, volEmit);
                     if (max(volEmit.r, max(volEmit.g, volEmit.b)) > 0.0) {
                         vec3 c = throughput * volEmit;
                         if (diffBounces >= 2u && clampInd > 0.0) {
@@ -162,7 +167,7 @@ void main() {
                     if (max(volAlb.r, max(volAlb.g, volAlb.b)) <= 0.0) break;
                     volG = hv.voxScale_aniso.w;
                     isVolVertex = true;
-                    sh.p = segStart + rd * volT;
+                    sh.p = ro + rd * volT;
                     sh.n = vec3(0.0);
                     sh.ng = vec3(0.0);
                     sh.linkSlot = 0u;
@@ -182,6 +187,8 @@ void main() {
                         sumAlb += clamp(bg, vec3(0.0), vec3(1.0));
                     }
                     if (bounce == 0u && bgMode != 0u) {
+                        // Şeffaf fonun önündeki ince camın kapsaması: geçirmediği oran.
+                        if (bgMode == 2u && passThroughs > 0u) sumAlpha -= min(luminance(throughput), 1.0);
                         if (bgMode == 1u) {
                             vec3 added = throughput * u.bgColor_filter.rgb;
                             if (isFiniteVec3(added)) {
@@ -222,6 +229,36 @@ void main() {
                 } else {
                     wo = -rd;
                     sh = resolveHit(hi, ro, rd, rayTime);
+
+                    // Gölge yakalayıcı: kamera zemini değil fonu görür, üstüne düşen gölgeyle.
+                    if (camRay && sh.shadowCatcher) {
+                        vec3 bg = shadowCatcherBackground(rd);
+                        float ratio = shadowCatcherRatio(sh, rayTime, rng);
+                        float alpha = bgMode == 2u ? 1.0 - ratio : 1.0;
+                        if (firstSeg) {
+                            sumAlb += clamp(bg, vec3(0.0), vec3(1.0));
+                            sumNorm += sh.n;
+                            sumAlpha += alpha;
+                            sumDepth += hi.t;
+                            sumPos += sh.p;
+                            if (wantPasses) {
+                                sumObjId += sh.objColor;
+                                lastMatHash = sh.matIdHash;
+                                insertCrypto(cObjIds, cObjCnt, sh.cryptoObj);
+                                insertCrypto(cMatIds, cMatCnt, sh.cryptoMat);
+                            }
+                        } else if (bounce == 0u) {
+                            sumAlpha += alpha - 1.0;
+                        }
+                        vec3 c = throughput * bg * ratio;
+                        if (isFiniteVec3(c)) {
+                            L += c;
+                            if (wantPasses) sumPass[7] += c;
+                            if (nGroups > 0u) sumLG[min(visibleBackgroundGroup(), nGroups - 1u)] += c;
+                        }
+                        break;
+                    }
+
                     rm = resolveMaterial(sh.matIdx, sh, wo);
 
                     if (firstSeg) {
@@ -281,11 +318,12 @@ void main() {
             }
 
             if (bounce >= maxBounces) break;
+            if (!isVolVertex) applyDispersion(sh.matIdx, rm, lambda, throughput, rng);
 
             // Birleşik doğrudan ışık örneklemesi (yüzey veya hacim NEE + MIS — tek gölge çağrı noktası)
             bool deltaMat = !isVolVertex && isMatDelta(rm);
             if (totalLights > 0u && !deltaMat) {
-                LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, rng);
+                LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, false, rng);
                 if (ls.valid) {
                     vec3 fCos = vec3(0.0);
                     vec3 fd = vec3(1.0), fsp = vec3(0.0), ftr = vec3(0.0);
@@ -300,8 +338,10 @@ void main() {
                         fCos = fT * abs(dot(ls.wi, sh.n));
                     }
                     if (max(fCos.r, max(fCos.g, fCos.b)) > 0.0) {
-                        vec3 shO = isVolVertex ? sh.p : offsetOrigin(sh, ls.wi);
-                        vec3 vis = traceShadowTransmittance(shO, ls.wi, ls.dist, rayTime, ls.lightIdx, rng);
+                        vec3 so = sh.p, sd = ls.wi;
+                        float stMax = ls.dist;
+                        if (!isVolVertex) shadowRay(sh, ls, so, sd, stMax);
+                        vec3 vis = traceShadowTransmittance(so, sd, stMax, rayTime, ls.lightIdx, rng);
                         if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                             float w = ls.delta ? 1.0 : powerHeuristic(1.0, ls.pdf, 1.0, bPdf);
                             vec3 c = throughput * fCos * ls.Li * vis * (w / ls.pdf);
@@ -387,6 +427,7 @@ void main() {
                 throughput *= bs.f * (cosT / bs.pdf);
                 if (!isFiniteVec3(throughput)) break;
                 rrEta *= bs.etaScale;
+                crossMediumBoundary(mediumStack, sh, wo, bs.wi);
 
                 lastBsdfPdf = bs.pdf;
                 lastPoint = sh.p;

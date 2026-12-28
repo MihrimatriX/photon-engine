@@ -39,8 +39,14 @@ struct alignas(16) GpuUniforms {
     Vec4 camEndFwd_p;    ///< xyz=endForward, w=uintBitsToFloat(blueNoiseLog2Spp)
     UVec4 lightSel;      ///< x=seçim kipi (0 düzgün, 1 kapsamlı, 2 ışık BVH'si), y=ışık tablosunun yeri, z=sınırsız aday, w=düğüm
     Vec4 envSamp;        ///< x=güneş konisinin seçilme payı, y=ortalama parlaklık, z=1: görüntü dağılımı var
+    UVec4 extra;         ///< x=ortamın telafisiz alias tabloları (0xFFFFFFFF: yok), y=IES tabloları (ikisi de
+                         ///<   binding 25 içinde), z=özellikler (kGpuFeature*), w=floatBitsToUint(telafisiz pdf ölçeği)
 };
-static_assert(sizeof(GpuUniforms) == 21 * 16, "GpuUniforms layout");
+constexpr uint32_t kGpuFeatureMedia = 1u;      ///< iç ortamı (soğurma, saçılma) olan cam var
+constexpr uint32_t kGpuFeatureDispersion = 2u; ///< dispersiyonlu cam var
+constexpr uint32_t kGpuMatMedium = 128u;       ///< GpuMaterial::emit_flags: iç ortam var
+constexpr uint32_t kGpuMatScatter = 256u;      ///< GpuMaterial::emit_flags: iç ortam saçılıyor
+static_assert(sizeof(GpuUniforms) == 22 * 16, "GpuUniforms layout");
 
 /// binding = 1 (SSBO): Üçgen, küre, disk ya da açık silindir ilkeli.
 /// e1_flags.w (uint):
@@ -83,15 +89,15 @@ struct alignas(16) GpuMaterial {
     Vec4 coatTint_opacity;///< rgb=coatTint, w=opacity
     Vec4 sheenCol_type;   ///< rgb=sheenColor, w=uintBitsToFloat(type: 0=Disney,1=Lambert,2=Glass,3=Mirror)
     Vec4 emit_flags;      ///< rgb=emission, w=uintBitsToFloat(flags: 0:thinWalled,1:boxMap,2:transmitsShadow,
-                          ///<   3:oneSidedEmission, 4:customSheenColor, 5:ek haritalar, 6:specGloss)
+                          ///<   3:oneSidedEmission, 4:customSheenColor, 5:ek haritalar, 6:specGloss, 7:cam içi ortam, 8:ortam saçılıyor)
     Vec4 tex0;            ///< intBitsToFloat: x=albedo, y=rough, z=metal, w=normal (-1=yok)
     Vec4 tex1;            ///< x=intBitsToFloat(opacity), yz=doku kaydırması (TextureMatrix tx, ty), w=anisotropic
     Vec4 edge_diffRough;  ///< rgb=metal kenar tonu (F82), w=difüz pürüzlülük (EON)
     Vec4 sheenR_dTrans;   ///< x=sheen pürüzlülüğü (Charlie), y=difüz geçirgenlik, zw=ayrılmış
     Vec4 thinFilm_emitTex;///< x=thinFilmThicknessNm, y=thinFilmIor, z=intBitsToFloat(emissionTex), w=subsurface
     Vec4 flakes;          ///< x=flakeDensity, y=flakeSize, z=flakeRoughness, w=0
-    Vec4 flakeCol_ssScale;///< rgb=flakeColor, w=subsurfaceScale
-    Vec4 ssRad_ssAniso;   ///< rgb=subsurfaceRadius, w=subsurfaceAnisotropy
+    Vec4 flakeCol_ssScale;///< rgb=flakeColor, w=subsurfaceScale; camda rgb=σa, w=saçılma anizotropisi g
+    Vec4 ssRad_ssAniso;   ///< rgb=subsurfaceRadius, w=subsurfaceAnisotropy; camda rgb=σs, w=Abbe sayısı (0 = dispersiyon yok)
     Vec4 labelMeta;       ///< x=uintBitsToFloat(firstLabel), y=uintBitsToFloat(labelCount), z=uintBitsToFloat(baseMatIdx), w=0
     Vec4 texXf;           ///< doku yerleşimi 2×2: m00, m01, m10, m11 (bkz. core/math/texture_placement.h)
     // PBR iş akışları (materials/pbr_maps.h). emit_flags bit 5: tex2/tex3/kabartma/kumaş rengi var; bit 6: Specular/Glossiness.
@@ -106,7 +112,9 @@ static_assert(sizeof(GpuMaterial) == 22 * 16, "GpuMaterial layout");
 
 /// binding = 4 (SSBO): Işık kaynağı. Tür (pos_type.w & 0xFF) ve alanların anlamı:
 ///   0 dikdörtgen: pos = köşe, u/v kenarlar, u.w alan, v.w 1 = tek yüzlü, norm = normal
-///   1 nokta, 2 yönlü, 3 spot, 4 üçgen (mesh ışığı; v.w = uintBitsToFloat(primIdx+1) dokulu emisyon için)
+///   1 nokta, 2 yönlü,
+///   3 spot: u = eksen, u.w = uintBitsToFloat(IES tablosunun yeri + 1; 0 = yok), v.xyz/norm.xyz eksene dik taban
+///   4 üçgen (mesh ışığı; v.w = uintBitsToFloat(primIdx+1) dokulu emisyon için)
 ///   5 disk/elips: pos = merkez, u/v yarı eksenler, u.w alan, v.w 1 = tek yüzlü, norm = normal
 ///   6 küre: pos = merkez, u.x yarıçap, u.w alan
 ///   7 tüp: pos = merkez, u = birim eksen (u.w yan alan), v.xyz/norm.xyz eksene dik taban,
@@ -159,12 +167,12 @@ constexpr uint32_t kGpuPassVec4Stride = 29u;
 struct alignas(16) GpuPathState {
     Vec4 throughput_t;   ///< rgb=throughput, w=rayTime
     Vec4 radiance_pdf;   ///< rgb=radiance, w=lastBsdfPdf
-    Vec4 lastPos_spec;   ///< xyz=lastPoint, w=uintBitsToFloat(flags: bit0=specBounce, bit1=camRay, bit2=inGlass, bits8..15=depth, bits16..23=diffBounces, bits24..31=prevLinkSlot)
+    Vec4 lastPos_spec;   ///< xyz=lastPoint, w=uintBitsToFloat(flags: bit0=specBounce, bit1=camRay, bit2=firstSeg, bits8..15=saçılma sayısı, bits16..23=diffBounces, bits24..31=prevLinkSlot)
     Vec4 lastNorm_rng;   ///< xyz=lastNormal, w=uintBitsToFloat(rngState)
     Vec4 firstLobe0;     ///< rgb=firstLobe[0], w=uintBitsToFloat(pixelIdx)
     Vec4 firstLobe1;     ///< rgb=firstLobe[1], w=uintBitsToFloat(sampleIdx)
     Vec4 firstLobe2;     ///< rgb=firstLobe[2], w=0
-    Vec4 pad;
+    UVec4 media;         ///< x=floatBitsToUint(Rus ruleti η² çarpımı), yz=ortam yığını (4 × 16 bit), w=floatBitsToUint(λ nm; 0 = RGB)
 };
 static_assert(sizeof(GpuPathState) == 128, "GpuPathState layout");
 

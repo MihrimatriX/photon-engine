@@ -2,6 +2,7 @@
 // Donanım RT / 4 aşamalı Wavefront GPU yol izleyici arka ucu.
 #include "engine/vulkan_device.h"
 
+#include "core/color/spectral.h"
 #include "core/image/cryptomatte.h"
 #include "core/math/constants.h"
 #include "core/math/frame.h"
@@ -25,6 +26,7 @@
 #include "materials/microfacet.h"
 #include "materials/mirror.h"
 #include "volumes/grid_volume.h"
+#include "core/platform/path.h"
 
 // Depoda izlenen önceden derlenmiş SPIR-V başlıkları (sıfır Vulkan SDK bağımlılığı).
 #include "engine/shaders/pathtracer_rt_spv.h"
@@ -41,6 +43,7 @@
 #include <numeric>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 #if defined(_WIN32)
@@ -150,6 +153,9 @@ bool loadVulkanDevice(VkDevice device, VulkanApi& api, bool loadRayQuery) {
     VK_DEV_FN(destroyPipelineLayout, vkDestroyPipelineLayout);
     VK_DEV_FN(createComputePipelines, vkCreateComputePipelines);
     VK_DEV_FN(destroyPipeline, vkDestroyPipeline);
+    VK_DEV_FN(createPipelineCache, vkCreatePipelineCache);
+    VK_DEV_FN(destroyPipelineCache, vkDestroyPipelineCache);
+    VK_DEV_FN(getPipelineCacheData, vkGetPipelineCacheData);
     VK_DEV_FN(createDescriptorPool, vkCreateDescriptorPool);
     VK_DEV_FN(destroyDescriptorPool, vkDestroyDescriptorPool);
     VK_DEV_FN(allocateDescriptorSets, vkAllocateDescriptorSets);
@@ -564,6 +570,15 @@ bool VulkanDevice::init(std::string* error) {
     for (uint32_t i = 0; i < m_memProps.memoryHeapCount; ++i)
         if ((m_memProps.memoryHeaps[i].flags & vk::VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
             m_vramBytes = std::max(m_vramBytes, m_memProps.memoryHeaps[i].size);
+    {
+        KernelCacheTarget t;
+        t.vendorId = props.vendorID;
+        t.deviceId = props.deviceID;
+        t.driverVersion = props.driverVersion;
+        static_assert(sizeof(t.uuid) == sizeof(props.pipelineCacheUUID));
+        std::memcpy(t.uuid, props.pipelineCacheUUID, sizeof(t.uuid));
+        m_kernelCache = std::make_unique<KernelCache>(userDataDir() / "gpu_cache", t);
+    }
     m_queueFamily = selectComputeQueueFamily(m_vk, m_phys);
     m_hasRayQuery = queryRayQuerySupport(m_vk, m_phys, props);
 
@@ -677,7 +692,9 @@ bool VulkanDevice::init(std::string* error) {
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightSampBuf);
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightNodeBuf);
     // Disney/OpenPBR katman enerjisi, çoklu saçılma ve sheen tabloları: CPU ile birebir aynı sayılar.
-    const std::vector<float> lut = microfacetEnergyTables();
+    std::vector<float> lut = microfacetEnergyTables();
+    const std::vector<float> lambda = wavelengthSamplingTable(); // dispersiyon (pt_media.glsl LUT_LAMBDA_*)
+    lut.insert(lut.end(), lambda.begin(), lambda.end());
     uploadBuffer(lut.data(), lut.size() * sizeof(float), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_bsdfLutBuf);
     return true;
 }
@@ -948,8 +965,28 @@ bool VulkanDevice::compileComputePipe(const uint32_t* spv, size_t spvBytes,
     pci.stage.module = sm;
     pci.stage.pName = "main";
     pci.layout = pl;
-    const vk::VkResult r = m_vk.createComputePipelines(m_device, vk::VK_NULL_HANDLE, 1, &pci, nullptr, &out);
+    vk::VkPipelineCache cache = vk::VK_NULL_HANDLE;
+    std::vector<uint8_t> stored;
+    if (m_kernelCache && m_vk.createPipelineCache && m_vk.destroyPipelineCache && m_vk.getPipelineCacheData) {
+        stored = m_kernelCache->load(spv, spvBytes);
+        vk::VkPipelineCacheCreateInfo cci{};
+        cci.initialDataSize = stored.size();
+        cci.pInitialData = stored.empty() ? nullptr : stored.data();
+        if (m_vk.createPipelineCache(m_device, &cci, nullptr, &cache) != vk::VK_SUCCESS) cache = vk::VK_NULL_HANDLE;
+    }
+    const vk::VkResult r = m_vk.createComputePipelines(m_device, cache, 1, &pci, nullptr, &out);
     m_vk.destroyShaderModule(m_device, sm, nullptr);
+    if (cache) {
+        size_t size = 0;
+        if (r == vk::VK_SUCCESS && stored.empty() && m_vk.getPipelineCacheData(m_device, cache, &size, nullptr) == vk::VK_SUCCESS && size > 0) {
+            std::vector<uint8_t> data(size);
+            if (m_vk.getPipelineCacheData(m_device, cache, &size, data.data()) == vk::VK_SUCCESS) {
+                data.resize(size);
+                m_kernelCache->store(spv, spvBytes, data);
+            }
+        }
+        m_vk.destroyPipelineCache(m_device, cache, nullptr);
+    }
     return r == vk::VK_SUCCESS;
 }
 
@@ -978,6 +1015,15 @@ bool VulkanDevice::ensureWfPipelines(bool wantRt) {
     return compileComputePipe(shaders::kWfIntersectSpv, shaders::kWfIntersectSpvSize, m_plWf, m_pipeWfIntersect) &&
            compileComputePipe(shaders::kWfShadeSpv, shaders::kWfShadeSpvSize, m_plWf, m_pipeWfShade) &&
            compileComputePipe(shaders::kWfShadowSpv, shaders::kWfShadowSpvSize, m_plWf, m_pipeWfShadow);
+}
+
+void VulkanDevice::prepare(const RenderSettings& settings) {
+    // render() ile aynı seçim; donanım RT'nin kullanılacağı varsayılır (sahnede üçgen yoksa kalan
+    // çekirdekler ilk render'da derlenir).
+    if (settings.gpuMode == GpuMode::Wavefront || (settings.gpuMode == GpuMode::Auto && m_hardware))
+        ensureWfPipelines(m_hasRayQuery);
+    else if (settings.gpuMode == GpuMode::Megakernel || !ensureRtPipeline())
+        ensureComputePipeline();
 }
 
 void VulkanDevice::destroyPipelines() {
@@ -1959,6 +2005,16 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
             gm.sheenCol_type = gpu::Vec4{1.0f, 1.0f, 1.0f, u32ToF32(2u)};
             gm.emit_flags = gpu::Vec4{0.0f, 0.0f, 0.0f, u32ToF32(mf)};
             gm.thinFilm_emitTex = gpu::Vec4{g->thinFilmThickness(), g->ior(), i32ToF32(-1), 0.0f};
+            if (const Medium* med = g->interiorMedium()) {
+                mf |= gpu::kGpuMatMedium | (med->scatters() ? gpu::kGpuMatScatter : 0u);
+                gm.emit_flags.w = u32ToF32(mf);
+                gm.flakeCol_ssScale = makeC4(med->sigmaA, med->g);
+                gm.ssRad_ssAniso = makeC4(med->sigmaS, 0.0f);
+                m_features |= gpu::kGpuFeatureMedia;
+            }
+            gm.ssRad_ssAniso.w = g->thinWalled() ? 0.0f : g->abbe();
+            if (gm.ssRad_ssAniso.w > 0.0f) m_features |= gpu::kGpuFeatureDispersion;
+            m_hasThinWalls = m_hasThinWalls || g->thinWalled();
         } else if (const auto* m = dynamic_cast<const Mirror*>(mptr)) {
             gm.base_metallic = makeC4(m->reflectance(), 1.0f);
             gm.rough_spec_ior_t = gpu::Vec4{0.0f, 1.0f, 1.5f, 0.0f};
@@ -1966,6 +2022,8 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         }
     };
 
+    m_features = 0u;
+    m_hasThinWalls = false;
     for (const Material* mat : m_matMap.ordered) {
         gpu::GpuMaterial gm{};
         if (const auto* lm = dynamic_cast<const LabeledMaterial*>(mat)) {
@@ -2012,6 +2070,8 @@ void VulkanDevice::rebuildLightsAndLinks() {
     const auto& srcLights = m_scene->lights();
     std::vector<gpu::GpuLight> gpuLights;
     std::vector<gpu::GpuLinkEntry> linkTable;
+    std::vector<uint32_t> iesData; // IES profilleri (pt_lights.glsl iesEvaluate)
+    std::unordered_map<const IesProfile*, uint32_t> iesOffsets;
     gpuLights.reserve(srcLights.size());
     linkTable.reserve(srcLights.size());
 
@@ -2073,10 +2133,22 @@ void VulkanDevice::rebuildLightsAndLinks() {
         } else if (const auto* sl = dynamic_cast<const SpotLight*>(l)) {
             type = 3u;
             gl.pos_type = makeV4(sl->position(), 0.0f);
-            gl.u_area = makeV4(sl->direction(), 0.0f);
-            gl.v_cosIn = gpu::Vec4{0, 0, 0, sl->cosInner()};
+            uint32_t iesRef = 0u;
+            if (const IesProfile* pr = sl->profile(); pr && !pr->vertical.empty() && !pr->horizontal.empty()) {
+                // Aynı profili paylaşan armatürler tabloyu da paylaşır.
+                auto [it, fresh] = iesOffsets.try_emplace(pr, static_cast<uint32_t>(iesData.size()) + 1u);
+                if (fresh) {
+                    iesData.push_back(static_cast<uint32_t>(pr->horizontal.size()));
+                    iesData.push_back(static_cast<uint32_t>(pr->vertical.size()));
+                    for (const std::vector<float>* part : {&pr->horizontal, &pr->vertical, &pr->values})
+                        for (const float x : *part) iesData.push_back(f32ToU32(x));
+                }
+                iesRef = it->second;
+            }
+            gl.u_area = makeV4(sl->direction(), u32ToF32(iesRef));
+            gl.v_cosIn = makeV4(sl->frame().s, sl->cosInner());
             gl.rad_cosOut = makeC4(sl->intensity(), sl->cosOuter());
-            gl.norm_power = gpu::Vec4{0, 1, 0, sl->power().luminance()};
+            gl.norm_power = makeV4(sl->frame().t, sl->power().luminance());
         }
         const uint32_t meta = (type & 0xFFu) | ((static_cast<uint32_t>(gIdx) & 0xFFu) << 8u) |
                               ((static_cast<uint32_t>(i) & 0xFFFFu) << 16u);
@@ -2181,6 +2253,14 @@ void VulkanDevice::rebuildLightsAndLinks() {
             m_lightSel[2] = static_cast<uint32_t>(sampler.infiniteCandidates().size());
             m_lightSel[3] = static_cast<uint32_t>(lightNodes.size());
         }
+    }
+    m_iesOffset = static_cast<uint32_t>(lightSamp.size());
+    lightSamp.insert(lightSamp.end(), iesData.begin(), iesData.end());
+    // Gölge yakalayıcı ortamı MIS'siz örnekler: telafisiz dağılım da gerekir.
+    m_envFullOffset = 0xFFFFFFFFu;
+    if (m_envHasDist && m_scene->shadowCatcherShape()) {
+        const uint32_t off = static_cast<uint32_t>(lightSamp.size());
+        if (env->exportFullDistribution(lightSamp, m_envFullScale)) m_envFullOffset = off;
     }
     uploadBuffer(lightSamp.data(), lightSamp.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightSampBuf);
     uploadBuffer(lightNodes.data(), lightNodes.size() * sizeof(gpu::GpuLightNode), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightNodeBuf);
@@ -2487,6 +2567,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     ubo.camEndFwd_p = makeV4(cam1.forward, u32ToF32(bnLog2));
     ubo.lightSel = gpu::UVec4{m_lightSel[0], m_lightSel[1], m_lightSel[2], m_lightSel[3]};
     if (env) ubo.envSamp = gpu::Vec4{env->sunPdfWeight(), env->meanLuminance(), m_envHasDist ? 1.0f : 0.0f, 0.0f};
+    ubo.extra = gpu::UVec4{m_envFullOffset, m_iesOffset, m_features, f32ToU32(m_envFullScale)};
     std::memcpy(m_uboBuf.mapped, &ubo, sizeof(ubo));
 
     // Gönderim boyu: hedef ~0.1 sn. Tahmin yavaş parçada hemen düşer, hızlıda en çok 1.5 kat artar (boş
@@ -2548,7 +2629,9 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
                        vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
 
-            for (uint32_t bounce = 0; bounce <= maxB; ++bounce) {
+            // İnce camdan düz geçiş sekme sayılmaz ama kuyrukta bir tur harcar.
+            const uint32_t rounds = maxB + (m_hasThinWalls ? 8u : 0u);
+            for (uint32_t bounce = 0; bounce <= rounds; ++bounce) {
                 const uint32_t ping = bounce & 1u;
                 pc[0] = bounce;
                 pc[2] = ping;

@@ -21,6 +21,7 @@ public:
     void setScene(std::shared_ptr<const Scene> scene) override;
     void updateScene(std::shared_ptr<const Scene> scene, SceneUpdateKind kind) override;
     bool hasScene() const override { return m_gpu && m_gpu->hasScene() && m_cpu && m_cpu->hasScene(); }
+    void prepare(const RenderSettings& settings) override { if (m_gpu) m_gpu->prepare(settings); }
 
     SampleBatchResult render(const Camera& camera, const RenderSettings& settings, RenderTargets& targets,
                              int firstSample, int count, const std::atomic<bool>* cancel) override;

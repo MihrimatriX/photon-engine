@@ -148,6 +148,8 @@ layout(set = 0, binding = 0, std140) uniform UniformBlock {
     vec4 camEndFwd_p;
     uvec4 lightSel;      // x=kip (pt_lights.glsl), y=lightSamp'ta ışık tablosu, z=sınırsız aday, w=BVH düğümü
     vec4 envSamp;        // x=güneş konisinin payı, y=ortalama parlaklık, z=1: görüntü dağılımı var
+    uvec4 extra;         // x=ortamın telafisiz alias tabloları (0xFFFFFFFF: yok), y=IES tabloları (lightSamp),
+                         // z=özellikler (pt_media.glsl FEAT_*), w=telafisiz pdf ölçeği (floatBits)
 } u;
 
 layout(set = 0, binding = 1, std430) readonly buffer PrimBuf { GpuPrim prims[]; };
@@ -647,6 +649,14 @@ float maxAbs(vec3 v) { return max(abs(v.x), max(abs(v.y), abs(v.z))); }
 // hassasiyetine pay bırakır). Sabit 0.1 mm, küçük ürünlerde camın önündeki etiketi ya da içindeki sıvıyı atlatıyordu.
 float rayError(float magnitude) { return max(magnitude * 4e-6, 2e-6); }
 
+// Üçgende yalnız hatanın normal yönündeki payı gerekir (ray_spawn.h: |n| · pError); kenar boyu ayrıca, çekirdeğin
+// kesişim hatası için küçük bir katsayıyla girer (Binder ve ark. 2021, "Self-Intersection Avoidance").
+// Bileşenlerin toplamı alınsaydı sahnenin 200 katı olan otomatik zeminde ofset santimetrelere çıkar, gölge ışını
+// alan ışığının panelini geçip ona takılırdı.
+float triangleRayError(vec3 n, vec3 p0, vec3 e1, vec3 e2) {
+    return max(dot(abs(n), abs(p0) + abs(e1) + abs(e2)) * 4e-6 + max(maxAbs(e1), maxAbs(e2)) * 6e-7, 2e-6);
+}
+
 SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
     SurfHit sh;
     GpuPrim pr = prims[h.primIdx];
@@ -721,9 +731,9 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
             te2 = we2;
         }
         sh.p = tp0 + te1 * h.u + te2 * h.v;
-        sh.pErr = rayError(maxAbs(tp0) + maxAbs(te1) + maxAbs(te2));
         sh.n = dot(sn, sn) > 1e-12 ? normalize(sn) : normalize(gn);
         sh.ng = dot(gn, gn) > 1e-12 ? normalize(gn) : sh.n;
+        sh.pErr = triangleRayError(sh.ng, tp0, te1, te2);
         sh.tangent = dot(tn, tn) > 1e-12 ? normalize(tn) : vec3(0.0);
         vec2 uv0 = vec2(pr.n0_u0.w, pr.n1_v0.w);
         vec2 uv1 = vec2(pr.n2_u1.w, pr.ng_v1.w);
@@ -966,8 +976,7 @@ vec3 traceShadowTransmittance(vec3 ro, vec3 rd, float tMax, float rayTime, int l
 // EON difüz, GGX speküler (VNDF), F82 metal kenar tonu, Turquin çoklu saçılma telafisi,
 // Kulla–Conty katman enerjisi, Charlie sheen, clearcoat, difüz ve speküler geçirgenlik.
 // Tüm vektörler yerel çerçevede (+z = gölgeleme normali). Enerji tabloları CPU'nunkiyle aynı
-// (binding 20). GPU'da henüz yok: anizotropi (teğet yok, izotrop α = r²), ince film, metalik
-// pullar ve yüzey altı saçılma (payı difüze eklenir).
+// (binding 20).
 const int LUT_N = 32;
 const uint LUT_E = 0u;
 const uint LUT_EA = 1024u;
@@ -2039,6 +2048,21 @@ struct LightSampleGpu {
     int lightIdx;
 };
 
+// Işık örneğine giden gölge ışını. Örnek yüzey noktasına göre ölçüldüğü için ışın, ofsetli başlangıçtan ışıktaki
+// noktaya yeniden yönelir (CPU spawnRayTo); aynı yönde gitseydi yakın ışıkta panelin kendisine çarpardı.
+void shadowRay(SurfHit sh, LightSampleGpu ls, out vec3 o, out vec3 d, out float tMax) {
+    o = offsetOrigin(sh, ls.wi);
+    d = ls.wi;
+    tMax = ls.dist;
+    if (ls.dist >= 1e29) return;
+    vec3 v = sh.p + ls.wi * ls.dist - o;
+    float len = length(v);
+    if (len > 0.0) {
+        d = v / len;
+        tMax = len;
+    }
+}
+
 // Küre ışığının refP'den görülen konisi: 1 − cos θmax (içerideyse 0). Küçük açıda Taylor (PBRT-v4).
 float sphereOneMinusCosMax(vec3 refP, vec3 c, float r, out float sin2Max) {
     vec3 d = c - refP;
@@ -2111,7 +2135,8 @@ float lightPdfHit(uint li, vec3 refP, vec3 hitP) {
     return d2 / (area * cosL);
 }
 
-LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uint rng) {
+// fullEnv: ortam MIS telafisiz dağılımla örneklenir (MIS kullanmayan gölge yakalayıcı için).
+LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, bool fullEnv, inout uint rng) {
     LightSampleGpu ls;
     ls.valid = false;
     ls.delta = false;
@@ -2131,7 +2156,7 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
 
     if (idx >= nExplicit) {
         float dirPdf;
-        ls.wi = sampleEnvDir(u2, refN, dirPdf);
+        ls.wi = sampleEnvDir(u2, fullEnv ? vec3(0.0) : refN, fullEnv, dirPdf);
         if (!(dirPdf > 0.0)) return ls;
         ls.Li = evalEnvironment(ls.wi);
         ls.pdf = pmf * dirPdf;
@@ -2294,17 +2319,8 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
         float d2 = max(dot(d, d), 1e-10);
         float dist = sqrt(d2);
         ls.wi = d / dist;
-        float cosA = dot(-ls.wi, l.u_area.xyz);
-        float cosOut = l.rad_cosOut.w;
-        float cosIn = l.v_cosIn.w;
-        float fall = 1.0;
-        if (cosOut > -1.5) {
-            if (cosA <= cosOut) return ls;
-            if (cosA < cosIn) {
-                float t = (cosA - cosOut) / max(cosIn - cosOut, 1e-6);
-                fall = t * t * (3.0 - 2.0 * t);
-            }
-        }
+        float fall = spotFalloff(l, -ls.wi);
+        if (fall <= 0.0) return ls;
         ls.Li = l.rad_cosOut.rgb * (fall / d2);
         ls.pdf = pmf;
         ls.dist = dist * 0.9995;
@@ -2314,10 +2330,12 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, inout uin
     return ls;
 }
 
+#include "pt_media.glsl"
+
 // BSDF ışını ortama kaçtı: NEE'nin son köşeden (lastP, lastN) aynı yönü bulma pdf'i.
 float envNeePdf(vec3 wi, vec3 lastP, vec3 lastN) {
     if ((u.flags.w & 2u) == 0u) return 0.0;
-    float dirPdf = envDirPdf(wi, lastN);
+    float dirPdf = envDirPdf(wi, lastN, false);
     return dirPdf > 0.0 ? lightPmf(u.counts.z, lastP, lastN) * dirPdf : 0.0;
 }
 

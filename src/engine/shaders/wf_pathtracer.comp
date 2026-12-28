@@ -24,7 +24,8 @@ struct GpuPathState {
     vec4 firstLobe0;
     vec4 firstLobe1;
     vec4 firstLobe2;
-    vec4 pad; // x: Rus ruleti için geçilen kırılmaların η² çarpımı; yzw boş
+    uvec4 media; // x=Rus ruleti için geçilen kırılmaların η² çarpımı (floatBits), yz=ortam yığını (pt_media.glsl),
+                 // w=yolun dalga boyu (floatBits, nm; 0 = RGB)
 };
 
 struct GpuRayWork {
@@ -87,14 +88,14 @@ void main() {
     GpuPathState st;
     st.throughput_t = vec4(1.0, 1.0, 1.0, rayTime);
     st.radiance_pdf = vec4(0.0, 0.0, 0.0, 0.0);
-    // bit0=specBounce(1), bit1=camRay(1), bit2=firstSeg(1)
+    // bit0=specBounce, bit1=camRay, bit2=firstSeg, bit8..15=saçılma sayısı (düz geçiş sayılmaz)
     uint flags = 1u | 2u | 4u;
     st.lastPos_spec = vec4(ro, uintBitsToFloat(flags));
     st.lastNorm_rng = vec4(0.0, 1.0, 0.0, uintBitsToFloat(rng));
     st.firstLobe0 = vec4(1.0, 1.0, 1.0, uintBitsToFloat(idx));
     st.firstLobe1 = vec4(0.0, 0.0, 0.0, uintBitsToFloat(pc.sampleIdx));
     st.firstLobe2 = vec4(0.0, 0.0, 0.0, 0.0);
-    st.pad = vec4(1.0, 0.0, 0.0, 0.0); // x: Rus ruleti η² çarpımı (rrEta)
+    st.media = uvec4(floatBitsToUint(1.0), 0u, 0u, 0u);
     wfPaths[idx] = st;
 
     GpuRayWork rw;
@@ -138,24 +139,11 @@ void main() {
     uint stFlags = floatBitsToUint(wfPaths[pIdx].lastPos_spec.w);
     bool camRay = (stFlags & 2u) != 0u;
 
-    vec3 ro = rw.origin_tMin.xyz, rd = rw.dir_tMax.xyz;
-    HitInfo hi = traceScene(ro, rd, rw.origin_tMin.w, rw.dir_tMax.w, rayTime, visMask, camRay);
-
-    // Opaklık kesiği (yaprak, delikli sac, baskı maskesi): ışın saydam noktadan geçer. Gölgelendirme aynı ışının
-    // başlangıcını kullanır, bu yüzden uzaklık ilk başlangıçtan ölçülür.
-    if (hi.hit && primHasCutout(hi.primIdx)) {
-        uint rng = floatBitsToUint(wfPaths[pIdx].lastNorm_rng.w);
-        vec3 o = ro;
-        for (int skip = 0; hi.hit && skip < 16 && primHasCutout(hi.primIdx); ++skip) {
-            SurfHit s = resolveHit(hi, o, rd, rayTime);
-            float op = evalMaterialOpacity(s.matIdx, s);
-            if (op >= 0.999 || rand1(rng) < op) break;
-            o = offsetOrigin(s, rd);
-            hi = traceScene(o, rd, 0.0, INF_T, rayTime, visMask, camRay);
-        }
-        wfPaths[pIdx].lastNorm_rng.w = uintBitsToFloat(rng);
-        hi.t += dot(o - ro, rd);
-    }
+    // Opaklık kesiklerinden geçilir; uzaklık ışının başından ölçülür (gölgelendirme aynı ışını kullanır).
+    uint rng = floatBitsToUint(wfPaths[pIdx].lastNorm_rng.w);
+    uint rng0 = rng;
+    HitInfo hi = traceSurface(rw.origin_tMin.xyz, rw.dir_tMax.xyz, rayTime, visMask, camRay, rng);
+    if (rng != rng0) wfPaths[pIdx].lastNorm_rng.w = uintBitsToFloat(rng);
 
     GpuHitWork hw;
     hw.tuv_prim = vec4(hi.t, hi.u, hi.v, uintBitsToFloat(hi.primIdx));
@@ -204,10 +192,15 @@ void main() {
     bool specBounce = (stFlags & 1u) != 0u;
     bool camRay = (stFlags & 2u) != 0u;
     bool firstSeg = (stFlags & 4u) != 0u;
+    uint depth = (stFlags >> 8u) & 0xFFu; // ince duvardan düz geçiş kuyrukta bir tur harcar ama sekme değildir
     uint diffBounces = (stFlags >> 16u) & 0xFFu;
     uint prevSlot = (stFlags >> 24u) & 0xFFu;
     vec3 lastNormal = st.lastNorm_rng.xyz;
     uint rng = floatBitsToUint(st.lastNorm_rng.w);
+    float rrEta = uintBitsToFloat(st.media.x);
+    uvec2 mediumStack = st.media.yz;
+    float lambda = uintBitsToFloat(st.media.w);
+    uint rayVis = rw.meta.y;
 
     bool wantAovs = u.flags.x != 0u;
     bool wantPasses = u.flags.y == 1u;
@@ -219,10 +212,31 @@ void main() {
     uint totalLights = nExplicit + (hasEnv ? 1u : 0u);
     uint passBase = pixIdx * PASS_STRIDE;
 
+    HitInfo hi;
+    hi.hit = hw.meta.y != 0u;
+    hi.t = hw.tuv_prim.x;
+    hi.u = hw.tuv_prim.y;
+    hi.v = hw.tuv_prim.z;
+    hi.primIdx = floatBitsToUint(hw.tuv_prim.w);
+    if (pc.bounce == 0u) outBeauty[pixIdx].w += 1.0;
+
+    // Cismin içindeki ortam (renkli cam, sıvı, süt)
+    if ((u.extra.z & FEAT_MEDIA) != 0u) {
+        uint events;
+        if (!traverseMedium(mediumStack, ro, rd, hi, rayTime, rrEta, rng, throughput, events)) return;
+        if (events > 0u) {
+            specBounce = true;
+            camRay = false;
+            prevSlot = 0u;
+            rayVis = VIS_DIFFUSE;
+            diffBounces = min(diffBounces + events, 255u);
+        }
+    }
+
     // Heterojen ızgara hacimleri: delta izleme + emisyon + saçılma
     uint volCount = floatBitsToUint(u.camEndVert_p.w);
     if (volCount > 0u) {
-        float segT = (hw.meta.y != 0u) ? hw.tuv_prim.x : INF_T;
+        float segT = hi.hit ? hi.t : INF_T;
         int hitVolIdx;
         float volT;
         vec3 volEmit;
@@ -236,9 +250,9 @@ void main() {
             if (isFiniteVec3(c)) {
                 outBeauty[pixIdx].rgb += c;
                 if (wantPasses) {
-                    if (pc.bounce == 0u) outPasses[passBase + 6u].rgb += c;
+                    if (depth == 0u) outPasses[passBase + 6u].rgb += c;
                     else {
-                        bool dir = (pc.bounce == 1u);
+                        bool dir = (depth == 1u);
                         outPasses[passBase + (dir ? 0u : 1u)].rgb += c * st.firstLobe0.rgb;
                         outPasses[passBase + (dir ? 2u : 3u)].rgb += c * st.firstLobe1.rgb;
                         outPasses[passBase + (dir ? 4u : 5u)].rgb += c * st.firstLobe2.rgb;
@@ -248,8 +262,7 @@ void main() {
             }
         }
         if (hitVolIdx >= 0) {
-            if (pc.bounce == 0u) outBeauty[pixIdx].w += 1.0;
-            if (pc.bounce >= u.counts.w) return;
+            if (depth >= u.counts.w) return;
             GpuVolume hv = volumes[hitVolIdx];
             vec3 vAlb = hv.albedo_emitStr.rgb;
             if (max(vAlb.r, max(vAlb.g, vAlb.b)) <= 0.0) return;
@@ -264,7 +277,7 @@ void main() {
                 }
             }
             if (totalLights > 0u) {
-                LightSampleGpu ls = sampleOneLight(vp, vec3(0.0), 0u, rng);
+                LightSampleGpu ls = sampleOneLight(vp, vec3(0.0), 0u, false, rng);
                 if (ls.valid) {
                     float phase = henyeyGreenstein(dot(rd, ls.wi), vg);
                     if (phase > 0.0) {
@@ -282,7 +295,7 @@ void main() {
                             uint lIdxP1 = uint(ls.lightIdx + 1);
                             uint meta = (ls.groupIdx & 0xFFu) | ((lIdxP1 & 0xFFFFu) << 8u);
                             sw.contrib_group = vec4(c, uintBitsToFloat(meta));
-                            sw.meta = uvec4(pixIdx, pc.bounce == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
+                            sw.meta = uvec4(pixIdx, depth == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
                             wfShadows[slot] = sw;
                         }
                     }
@@ -290,21 +303,21 @@ void main() {
             }
             vec3 wiV = sampleHenyeyGreenstein(rd, vg, rand2(rng));
             float phasePdf = henyeyGreenstein(dot(rd, wiV), vg);
-            if (wantPasses && pc.bounce == 0u) {
+            if (wantPasses && depth == 0u) {
                 st.firstLobe0.rgb = vec3(1.0);
                 st.firstLobe1.rgb = vec3(0.0);
                 st.firstLobe2.rgb = vec3(0.0);
             }
             throughput *= vAlb;
             if (!isFiniteVec3(throughput)) return;
-            if (pc.bounce >= 3u) {
-                float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)) * st.pad.x, 0.05, 0.99);
+            if (depth >= 3u) {
+                float pRR = clamp(maxComp(throughput) * rrEta, 0.05, 0.99);
                 if (rand1(rng) >= pRR) return;
                 throughput /= pRR;
             }
             st.throughput_t = vec4(throughput, rayTime);
             st.radiance_pdf.w = phasePdf;
-            uint newFlags = (firstSeg ? 4u : 0u) | (((diffBounces + 1u) & 0xFFu) << 16u);
+            uint newFlags = (firstSeg ? 4u : 0u) | (min(depth + 1u, 255u) << 8u) | (min(diffBounces + 1u, 255u) << 16u);
             st.lastPos_spec = vec4(vp, uintBitsToFloat(newFlags));
             st.lastNorm_rng = vec4(0.0, 0.0, 0.0, uintBitsToFloat(rng));
             wfPaths[pixIdx] = st;
@@ -321,12 +334,15 @@ void main() {
         }
     }
 
-    if (hw.meta.y == 0u) {
+    if (!hi.hit) {
         if (firstSeg && wantAovs) {
             vec3 bg = bgMode == 1u ? u.bgColor_filter.rgb : evalEnvironment(rd);
             outAovs[pixIdx * 3u + 0u].rgb += clamp(bg, vec3(0.0), vec3(1.0));
         }
-        if (pc.bounce == 0u && bgMode != 0u) {
+        if (depth == 0u && bgMode != 0u) {
+            // Kameradan (ince camdan da) görünen fon: düz renk ya da şeffaf. Şeffafta ince camın kapsaması,
+            // geçirmediği orandır.
+            if (bgMode == 2u && !firstSeg && wantAovs) outAovs[pixIdx * 3u + 0u].w -= min(luminance(throughput), 1.0);
             if (bgMode == 1u) {
                 vec3 c = throughput * u.bgColor_filter.rgb;
                 if (isFiniteVec3(c)) {
@@ -350,9 +366,9 @@ void main() {
             if (isFiniteVec3(c)) {
                 outBeauty[pixIdx].rgb += c;
                 if (wantPasses) {
-                    if (pc.bounce == 0u) outPasses[passBase + 7u].rgb += c;
+                    if (depth == 0u) outPasses[passBase + 7u].rgb += c;
                     else {
-                        bool dir = (pc.bounce == 1u);
+                        bool dir = (depth == 1u);
                         outPasses[passBase + (dir ? 0u : 1u)].rgb += c * st.firstLobe0.rgb;
                         outPasses[passBase + (dir ? 2u : 3u)].rgb += c * st.firstLobe1.rgb;
                         outPasses[passBase + (dir ? 4u : 5u)].rgb += c * st.firstLobe2.rgb;
@@ -361,20 +377,41 @@ void main() {
                 if (nGroups > 0u) outPasses[groupSlot(pixIdx, u.envInfo.w)].rgb += c;
             }
         }
-        if (pc.bounce == 0u) outBeauty[pixIdx].w += 1.0;
         return;
     }
 
-    if (pc.bounce == 0u) outBeauty[pixIdx].w += 1.0;
-
-    HitInfo hi;
-    hi.hit = true;
-    hi.t = hw.tuv_prim.x;
-    hi.u = hw.tuv_prim.y;
-    hi.v = hw.tuv_prim.z;
-    hi.primIdx = floatBitsToUint(hw.tuv_prim.w);
     vec3 wo = -rd;
     SurfHit sh = resolveHit(hi, ro, rd, rayTime);
+
+    // Gölge yakalayıcı: kamera zemini değil fonu görür, üstüne düşen gölgeyle.
+    if (camRay && sh.shadowCatcher) {
+        vec3 bg = shadowCatcherBackground(rd);
+        float ratio = shadowCatcherRatio(sh, rayTime, rng);
+        float alpha = bgMode == 2u ? 1.0 - ratio : 1.0;
+        if (firstSeg) {
+            if (wantAovs) {
+                outAovs[pixIdx * 3u + 0u] += vec4(clamp(bg, vec3(0.0), vec3(1.0)), alpha);
+                outAovs[pixIdx * 3u + 1u] += vec4(sh.n, hi.t);
+                outAovs[pixIdx * 3u + 2u] += vec4(sh.p, 0.0);
+            }
+            if (wantPasses) {
+                outPasses[passBase + 24u].rgb += sh.objColor;
+                outPasses[passBase + 24u].w = uintBitsToFloat(sh.matIdHash);
+                insertCryptoGlobal(passBase + 25u, sh.cryptoObj);
+                insertCryptoGlobal(passBase + 27u, sh.cryptoMat);
+            }
+        } else if (depth == 0u && wantAovs) {
+            outAovs[pixIdx * 3u + 0u].w += alpha - 1.0;
+        }
+        vec3 c = throughput * bg * ratio;
+        if (isFiniteVec3(c)) {
+            outBeauty[pixIdx].rgb += c;
+            if (wantPasses) outPasses[passBase + 7u].rgb += c;
+            if (nGroups > 0u) outPasses[groupSlot(pixIdx, visibleBackgroundGroup())].rgb += c;
+        }
+        return;
+    }
+
     ResolvedMat rm = resolveMaterial(sh.matIdx, sh, wo);
 
     if (firstSeg) {
@@ -394,7 +431,7 @@ void main() {
 
     // Yayıcı isabeti
     if (max(rm.emission.r, max(rm.emission.g, rm.emission.b)) > 0.0) {
-        bool linked = (pc.bounce == 0u) || (sh.emitterIdx < 0) || isLightLinked(uint(sh.emitterIdx), prevSlot);
+        bool linked = (depth == 0u) || (sh.emitterIdx < 0) || isLightLinked(uint(sh.emitterIdx), prevSlot);
         if (linked) {
             float w = 1.0;
             if (!specBounce && sh.emitterIdx >= 0) {
@@ -410,9 +447,9 @@ void main() {
             if (isFiniteVec3(c)) {
                 outBeauty[pixIdx].rgb += c;
                 if (wantPasses) {
-                    if (pc.bounce == 0u) outPasses[passBase + 6u].rgb += c;
+                    if (depth == 0u) outPasses[passBase + 6u].rgb += c;
                     else {
-                        bool dir = (pc.bounce == 1u);
+                        bool dir = (depth == 1u);
                         outPasses[passBase + (dir ? 0u : 1u)].rgb += c * st.firstLobe0.rgb;
                         outPasses[passBase + (dir ? 2u : 3u)].rgb += c * st.firstLobe1.rgb;
                         outPasses[passBase + (dir ? 4u : 5u)].rgb += c * st.firstLobe2.rgb;
@@ -427,12 +464,13 @@ void main() {
         }
     }
 
-    if (pc.bounce >= u.counts.w) return;
+    if (depth >= u.counts.w) return;
+    applyDispersion(sh.matIdx, rm, lambda, throughput, rng);
 
     // NEE gölge ışınını ShadowQueue'ya it
     bool deltaMat = isMatDelta(rm);
     if (totalLights > 0u && !deltaMat) {
-        LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, rng);
+        LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, false, rng);
         if (ls.valid) {
             vec3 fT, fd, fsp, ftr;
             float bPdf;
@@ -448,12 +486,15 @@ void main() {
                 if (isFiniteVec3(c) && max(c.r, max(c.g, c.b)) > 0.0) {
                     uint slot = atomicAdd(wfCounters[2], 1u);
                     GpuShadowWork sw;
-                    sw.origin_tMin = vec4(offsetOrigin(sh, ls.wi), 0.0);
-                    sw.dir_tMax = vec4(ls.wi, ls.dist);
+                    vec3 so, sd;
+                    float stMax;
+                    shadowRay(sh, ls, so, sd, stMax);
+                    sw.origin_tMin = vec4(so, 0.0);
+                    sw.dir_tMax = vec4(sd, stMax);
                     uint lIdxP1 = uint(ls.lightIdx + 1);
                     uint meta = (ls.groupIdx & 0xFFu) | ((lIdxP1 & 0xFFFFu) << 8u);
                     sw.contrib_group = vec4(c, uintBitsToFloat(meta));
-                    sw.meta = uvec4(pixIdx, pc.bounce == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
+                    sw.meta = uvec4(pixIdx, depth == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
                     wfShadows[slot] = sw;
                 }
             }
@@ -465,7 +506,7 @@ void main() {
     if (!bs.valid) return;
 
     if (bs.subsurface) {
-        if (wantPasses && pc.bounce == 0u) {
+        if (wantPasses && depth == 0u) {
             st.firstLobe0.rgb = vec3(1.0);
             st.firstLobe1.rgb = vec3(0.0);
             st.firstLobe2.rgb = vec3(0.0);
@@ -475,7 +516,7 @@ void main() {
         if (!randomWalkSubsurfaceGpu(sh, bs.wi, rm.baseColor, rayTime, rng, throughput)) return;
         // Çıkış köşesinde beyaz Lambert NEE + sonraki sekme
         if (totalLights > 0u) {
-            LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, rng);
+            LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, false, rng);
             if (ls.valid) {
                 float cosL = dot(ls.wi, sh.n);
                 if (cosL > 0.0) {
@@ -485,12 +526,15 @@ void main() {
                     if (isFiniteVec3(c) && max(c.r, max(c.g, c.b)) > 0.0) {
                         uint slot = u.dims.x * u.dims.y + atomicAdd(wfCounters[3], 1u);
                         GpuShadowWork sw;
-                        sw.origin_tMin = vec4(offsetOrigin(sh, ls.wi), 0.0);
-                        sw.dir_tMax = vec4(ls.wi, ls.dist);
+                        vec3 so, sd;
+                        float stMax;
+                        shadowRay(sh, ls, so, sd, stMax);
+                        sw.origin_tMin = vec4(so, 0.0);
+                        sw.dir_tMax = vec4(sd, stMax);
                         uint lIdxP1 = uint(ls.lightIdx + 1);
                         uint meta = (ls.groupIdx & 0xFFu) | ((lIdxP1 & 0xFFFFu) << 8u);
                         sw.contrib_group = vec4(c, uintBitsToFloat(meta));
-                        sw.meta = uvec4(pixIdx, pc.bounce == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
+                        sw.meta = uvec4(pixIdx, depth == 0u ? 1u : 0u, floatBitsToUint(rayTime), 0u);
                         wfShadows[slot] = sw;
                     }
                 }
@@ -505,6 +549,7 @@ void main() {
         lastNormal = sh.n;
         prevSlot = sh.linkSlot;
         specBounce = false;
+        ++depth;
         ++diffBounces;
         camRay = false;
         bs.wi = wiExit;
@@ -517,7 +562,7 @@ void main() {
         throughput *= bs.f * (abs(dot(bs.wi, sh.n)) / bs.pdf);
         if (!isFiniteVec3(throughput)) return;
     } else {
-        if (wantPasses && pc.bounce == 0u) {
+        if (wantPasses && depth == 0u) {
             st.firstLobe0.rgb = bs.lobeFrac0;
             st.firstLobe1.rgb = bs.lobeFrac1;
             st.firstLobe2.rgb = bs.lobeFrac2;
@@ -525,7 +570,9 @@ void main() {
         float cosT = abs(dot(bs.wi, sh.n));
         throughput *= bs.f * (cosT / bs.pdf);
         if (!isFiniteVec3(throughput)) return;
-        st.pad.x *= bs.etaScale;
+        rrEta *= bs.etaScale;
+        crossMediumBoundary(mediumStack, sh, wo, bs.wi);
+        ++depth;
         lastBsdfPdf = bs.pdf;
         lastPoint = sh.p;
         lastNormal = sh.n;
@@ -535,21 +582,22 @@ void main() {
         camRay = camRay && bs.delta && bs.refracted;
     }
 
-    if (pc.bounce >= 3u) {
-        float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)) * st.pad.x, 0.05, 0.99);
+    if (depth >= 4u) {
+        float pRR = clamp(maxComp(throughput) * rrEta, 0.05, 0.99);
         if (rand1(rng) >= pRR) return;
         throughput /= pRR;
     }
 
     uint nextVis = VIS_DIFFUSE;
-    if (bs.passThrough) nextVis = rw.meta.y;
+    if (bs.passThrough) nextVis = rayVis;
     else if (bs.refracted) nextVis = VIS_TRANSMISSION;
     else if (bs.delta || luminance(bs.lobeFrac1) > luminance(bs.lobeFrac0)) nextVis = VIS_GLOSSY;
 
     st.throughput_t = vec4(throughput, rayTime);
     st.radiance_pdf.w = lastBsdfPdf;
     uint newFlags = (specBounce ? 1u : 0u) | (camRay ? 2u : 0u) | (firstSeg ? 4u : 0u) |
-                    ((diffBounces & 0xFFu) << 16u) | ((prevSlot & 0xFFu) << 24u);
+                    (min(depth, 255u) << 8u) | (min(diffBounces, 255u) << 16u) | ((prevSlot & 0xFFu) << 24u);
+    st.media = uvec4(floatBitsToUint(rrEta), mediumStack, floatBitsToUint(lambda));
     st.lastPos_spec = vec4(lastPoint, uintBitsToFloat(newFlags));
     st.lastNorm_rng = vec4(lastNormal, uintBitsToFloat(rng));
     wfPaths[pixIdx] = st;

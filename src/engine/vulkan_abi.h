@@ -101,6 +101,7 @@ enum VkStructureType : int32_t {
     VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8,
     VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12,
     VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO = 16,
+    VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO = 17,
     VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO = 18,
     VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO = 29,
     VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO = 30,
@@ -399,6 +400,14 @@ struct VkBufferCopy {
     VkDeviceSize srcOffset = 0;
     VkDeviceSize dstOffset = 0;
     VkDeviceSize size = 0;
+};
+
+struct VkPipelineCacheCreateInfo {
+    VkStructureType sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    const void* pNext = nullptr;
+    VkFlags flags = 0;
+    size_t initialDataSize = 0;
+    const void* pInitialData = nullptr;
 };
 
 struct VkShaderModuleCreateInfo {
@@ -715,6 +724,9 @@ using PFN_vkDestroyDescriptorSetLayout = void(PHOTON_VKAPI*)(VkDevice, VkDescrip
 using PFN_vkCreatePipelineLayout = VkResult(PHOTON_VKAPI*)(VkDevice, const VkPipelineLayoutCreateInfo*, const void*, VkPipelineLayout*);
 using PFN_vkDestroyPipelineLayout = void(PHOTON_VKAPI*)(VkDevice, VkPipelineLayout, const void*);
 using PFN_vkCreateComputePipelines = VkResult(PHOTON_VKAPI*)(VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo*, const void*, VkPipeline*);
+using PFN_vkCreatePipelineCache = VkResult(PHOTON_VKAPI*)(VkDevice, const VkPipelineCacheCreateInfo*, const void*, VkPipelineCache*);
+using PFN_vkDestroyPipelineCache = void(PHOTON_VKAPI*)(VkDevice, VkPipelineCache, const void*);
+using PFN_vkGetPipelineCacheData = VkResult(PHOTON_VKAPI*)(VkDevice, VkPipelineCache, size_t*, void*);
 using PFN_vkDestroyPipeline = void(PHOTON_VKAPI*)(VkDevice, VkPipeline, const void*);
 using PFN_vkCreateDescriptorPool = VkResult(PHOTON_VKAPI*)(VkDevice, const VkDescriptorPoolCreateInfo*, const void*, VkDescriptorPool*);
 using PFN_vkDestroyDescriptorPool = void(PHOTON_VKAPI*)(VkDevice, VkDescriptorPool, const void*);
@@ -783,6 +795,9 @@ struct VulkanApi {
     PFN_vkDestroyPipelineLayout destroyPipelineLayout = nullptr;
     PFN_vkCreateComputePipelines createComputePipelines = nullptr;
     PFN_vkDestroyPipeline destroyPipeline = nullptr;
+    PFN_vkCreatePipelineCache createPipelineCache = nullptr;
+    PFN_vkDestroyPipelineCache destroyPipelineCache = nullptr;
+    PFN_vkGetPipelineCacheData getPipelineCacheData = nullptr;
     PFN_vkCreateDescriptorPool createDescriptorPool = nullptr;
     PFN_vkDestroyDescriptorPool destroyDescriptorPool = nullptr;
     PFN_vkAllocateDescriptorSets allocateDescriptorSets = nullptr;

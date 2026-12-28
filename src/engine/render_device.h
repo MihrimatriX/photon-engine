@@ -79,6 +79,12 @@ public:
     }
     virtual bool hasScene() const = 0;
 
+    /// @p settings ile ilk render'dan önce yapılacak uzun hazırlığı (GPU çekirdeklerinin sürücüde
+    /// derlenmesi) şimdi yapar; bitene kadar bekletir. Sürücü sonucu sakladığı için yalnız ilk
+    /// kullanımda (ve sürücü güncellenince) uzun sürer. Başka bir iş parçacığından çağrılabilir;
+    /// o sırada cihaz başka işte kullanılmaz. Çağrılmazsa aynı iş ilk render()'da yapılır.
+    virtual void prepare(const RenderSettings& /*settings*/) {}
+
     /// Her piksele [firstSample, firstSample + count) örnekleri ekler. Hedeflerin boyutu
     /// beauty filminden alınır. İptal edilirse completed = false.
     virtual SampleBatchResult render(const Camera& camera, const RenderSettings& settings, RenderTargets& targets,
@@ -97,8 +103,7 @@ std::unique_ptr<RenderDevice> createDevice(const std::string& id = "auto", std::
 const DeviceInfo& autoDeviceInfo();
 
 /// Sahnenin istediği bir özelliği desteklemeyen cihaz isteğini CPU'ya çevirir. Bugün yalnız CPU'da
-/// olanlar (Scene::cpuOnlyFeature): saç/kürk, gölge yakalayıcı, IES profili, cam içi ortam, dispersiyon.
-/// İstek bir
+/// olanlar (Scene::cpuOnlyFeature): saç/kürk ve cam içi ortamın iki seyrek birleşimi. İstek bir
 /// GPU'ya gidecekken çevrildiyse @p note kullanıcıya gösterilecek nedeni alır.
 std::string deviceForScene(const std::string& requested, const Scene* scene, std::string* note = nullptr);
 

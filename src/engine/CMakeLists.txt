@@ -4,6 +4,7 @@ add_library(photon_engine STATIC
     render_session.cpp
     gpu_probe.cpp
     vulkan_device.cpp
+    vulkan_kernel_cache.cpp
     hybrid_device.cpp
     denoiser.cpp
 )

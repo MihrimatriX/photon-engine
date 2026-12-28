@@ -25,9 +25,11 @@
 #include "geometry/sphere.h"
 #include "lights/area_light.h"
 #include "lights/environment_light.h"
+#include "lights/ies.h"
 #include "lights/light_sampler.h"
 #include "lights/point_light.h"
 #include "lights/shape_lights.h"
+#include "lights/spot_light.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
 #include "materials/label.h"
@@ -1214,6 +1216,212 @@ TEST(VulkanV2, Stage1MaterialsMatchCpu) {
         scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 0.35f));
         scene->buildAccelerator();
         runCase("subsurface_sss", scene, true, 0.08, 0.10);
+    }
+}
+
+// Ürün çekimlerinin özellikleri: gölge yakalayıcı, cam içi soğurma ve saçılma, dispersiyon, IES profili ve
+// ince camın arkasındaki fon. Eskiden bu sahneler CPU'ya düşerdi; üç GPU çekirdeği de CPU ile aynı olmalı.
+class VulkanProduct : public ::testing::Test {
+protected:
+    void SetUp() override {
+        if (!hasVulkanDevice()) GTEST_SKIP() << "Vulkan cihazı bulunamadı";
+        std::string err;
+        gpu = sharedVulkanDevice(&err);
+        ASSERT_NE(gpu, nullptr) << err;
+        cpu = createDevice("cpu");
+        ASSERT_NE(cpu, nullptr);
+        rs.width = 24;
+        rs.height = 24;
+        rs.samplesPerPixel = 512;
+        rs.maxBounces = 10;
+        rs.denoiseEnabled = false;
+        rs.filter = PixelFilter{PixelFilterType::Box, 1.0f};
+    }
+
+    double meanAlpha(const AovFilms& a) const {
+        double s = 0.0;
+        for (int y = 0; y < rs.height; ++y)
+            for (int x = 0; x < rs.width; ++x) s += a.alpha.resolvedPixel(x, y).r;
+        return s / (rs.width * rs.height);
+    }
+
+    // Kapsama yalnız şeffaf fonda karşılaştırılır.
+    void runCase(const char* name, const std::shared_ptr<Scene>& scene, double maxMean, double maxMse) {
+        SCOPED_TRACE(name);
+        ASSERT_EQ(scene->cpuOnlyFeature(), nullptr);
+        const PerspectiveCamera cam(Vec3f(0.0f, 1.3f, 3.6f), Vec3f(0.0f, 0.35f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 36.0f, 1.0f);
+        const bool wantAlpha = scene->background().mode == Background::Mode::Transparent;
+        AovFilms aCpu, aGpu;
+        cpu->setScene(scene);
+        const Image ref = renderOn(*cpu, cam, rs, &aCpu);
+        gpu->setScene(scene);
+        std::vector<std::pair<const char*, GpuMode>> modes = {{"megakernel", GpuMode::Megakernel}, {"wavefront", GpuMode::Wavefront}};
+        if (gpu->info().hardwareRayTracing) modes.push_back({"rayquery", GpuMode::RayQuery});
+        for (const auto& [modeName, mode] : modes) {
+            SCOPED_TRACE(modeName);
+            rs.gpuMode = mode;
+            verifyParity(renderOn(*gpu, cam, rs, &aGpu), ref, maxMean, maxMse);
+            if (wantAlpha) EXPECT_NEAR(meanAlpha(aGpu), meanAlpha(aCpu), 0.012);
+        }
+    }
+
+    static std::shared_ptr<TriangleMesh> floorQuad(const Material* m) {
+        return makeQuad(Vec3f(-4, 0, -4), Vec3f(-4, 0, 4), Vec3f(4, 0, 4), Vec3f(4, 0, -4), m);
+    }
+    // Parlak pencereli bir oda: MIS telafisi açılır, gölge yakalayıcı telafisiz dağılımı kullanmalıdır.
+    static std::shared_ptr<Image> studioHdri() {
+        auto img = std::make_shared<Image>(32, 16);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 32; ++x)
+                img->setPixel(x, y, (y >= 3 && y < 7 && x >= 5 && x < 9) ? Color3f(18.0f, 17.0f, 15.0f)
+                                                                        : Color3f(0.25f, 0.3f, 0.4f));
+        return img;
+    }
+    static std::shared_ptr<Scene> litScene() {
+        auto scene = std::make_shared<Scene>();
+        auto floorMat = std::make_shared<Lambertian>(Color3f(0.7f));
+        scene->retainMaterial(floorMat);
+        scene->addShape(floorQuad(floorMat.get()));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(nullptr, 0.0f, 1.0f));
+        return scene;
+    }
+
+    RenderDevice* gpu = nullptr;
+    std::unique_ptr<RenderDevice> cpu;
+    RenderSettings rs;
+};
+
+// Gölge yakalayıcı: düz renk fon, şeffaf fon ve HDRI
+TEST_F(VulkanProduct, ShadowCatcher) {
+    for (const auto mode : {Background::Mode::Color, Background::Mode::Transparent, Background::Mode::Environment}) {
+        auto scene = std::make_shared<Scene>();
+        auto floorMat = std::make_shared<Lambertian>(Color3f(0.8f));
+        auto red = std::make_shared<DisneyMaterial>(Color3f(0.75f, 0.1f, 0.08f), 0.0f, 0.4f, 0.5f);
+        scene->retainMaterial(floorMat);
+        scene->retainMaterial(red);
+        auto floor = floorQuad(floorMat.get());
+        scene->addShape(floor);
+        scene->setShadowCatcher(floor.get());
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.5f, 0.0f), 0.5f, red.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.6f, 2.4f, 0.6f), Vec3f(1.0f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.0f), Color3f(9.0f)));
+        auto env = std::make_shared<EnvironmentLight>(studioHdri(), 0.4f, 0.8f);
+        ASSERT_TRUE(env->misCompensated());
+        scene->setEnvironment(env);
+        Background bg;
+        bg.mode = mode;
+        bg.color = Color3f(0.9f, 0.92f, 0.95f);
+        scene->setBackground(bg);
+        scene->buildAccelerator();
+        runCase(mode == Background::Mode::Color ? "catcher_color"
+                : mode == Background::Mode::Transparent ? "catcher_alpha" : "catcher_hdri", scene, 0.012, 0.002);
+    }
+}
+
+// Otomatik zemin sahnenin 200 katıdır: ışın ofseti zeminin boyuyla büyüseydi gölge ışını alan ışığının paneline
+// takılır, zemin karanlık kalırdı. Eğik dev düzlem kendi kendini de gölgelememeli.
+TEST_F(VulkanProduct, HugeGroundIsLitByAreaLights) {
+    for (const float tilt : {0.0f, 0.3f}) {
+        auto scene = std::make_shared<Scene>();
+        auto floorMat = std::make_shared<Lambertian>(Color3f(0.7f));
+        auto ballMat = std::make_shared<Lambertian>(Color3f(0.6f, 0.3f, 0.2f));
+        scene->retainMaterial(floorMat);
+        scene->retainMaterial(ballMat);
+        const float s = 700.0f, z = s * tilt;
+        scene->addShape(makeQuad(Vec3f(-s, -z, -s), Vec3f(-s, -z, s), Vec3f(s, z, s), Vec3f(s, z, -s), floorMat.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.5f, 0.0f), 0.5f, ballMat.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-1.6f, 2.4f, 0.6f), Vec3f(1.0f, 0.0f, 0.0f),
+                                                    Vec3f(0.0f, 0.0f, 1.0f), Color3f(9.0f)));
+        scene->buildAccelerator();
+        runCase(tilt > 0.0f ? "huge_ground_tilted" : "huge_ground", scene, 0.01, 0.002);
+    }
+}
+
+// Renkli cam ve içindeki sıvı (iç içe iki ortam)
+TEST_F(VulkanProduct, TintedGlassAndLiquid) {
+    auto scene = litScene();
+    auto amber = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+    amber->setAbsorption(Color3f(0.85f, 0.45f, 0.1f), 0.5f);
+    auto wine = std::make_shared<Dielectric>(1.33f, Color3f(1.0f), 0.2f);
+    wine->setAbsorption(Color3f(0.6f, 0.05f, 0.1f), 0.3f);
+    scene->retainMaterial(amber);
+    scene->retainMaterial(wine);
+    scene->addShape(std::make_shared<Sphere>(Vec3f(-0.6f, 0.5f, 0.0f), 0.5f, amber.get()));
+    scene->addShape(std::make_shared<Sphere>(Vec3f(0.6f, 0.55f, 0.0f), 0.55f, amber.get()));
+    scene->addShape(std::make_shared<Sphere>(Vec3f(0.6f, 0.55f, 0.0f), 0.35f, wine.get()));
+    scene->buildAccelerator();
+    runCase("tinted_glass", scene, 0.01, 0.002);
+}
+
+// Saçan ortam: süt ve bulanık renkli cam (kanaldan kanala değişen σt, ileri saçılma)
+TEST_F(VulkanProduct, ScatteringGlass) {
+    auto scene = litScene();
+    auto milk = std::make_shared<Dielectric>(1.35f, Color3f(1.0f), 0.0f);
+    milk->setScattering(12.0f, Color3f(0.98f, 0.96f, 0.9f), 0.0f);
+    auto opal = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+    opal->setAbsorption(Color3f(0.3f, 0.7f, 0.9f), 0.5f);
+    opal->setScattering(3.0f, Color3f(0.9f), 0.6f);
+    scene->retainMaterial(milk);
+    scene->retainMaterial(opal);
+    scene->addShape(std::make_shared<Sphere>(Vec3f(-0.6f, 0.5f, 0.0f), 0.5f, milk.get()));
+    scene->addShape(std::make_shared<Sphere>(Vec3f(0.6f, 0.5f, 0.0f), 0.5f, opal.get()));
+    scene->buildAccelerator();
+    runCase("scattering_glass", scene, 0.01, 0.003);
+}
+
+// Dispersiyon: güçlü ayrışan kırıcı
+TEST_F(VulkanProduct, Dispersion) {
+    auto scene = litScene();
+    auto gem = std::make_shared<Dielectric>(2.0f, Color3f(1.0f), 0.0f);
+    gem->setAbbe(12.0f);
+    scene->retainMaterial(gem);
+    scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.6f, 0.0f), 0.6f, gem.get()));
+    scene->setEnvironment(std::make_shared<EnvironmentLight>(studioHdri(), 0.4f, 0.8f));
+    scene->buildAccelerator();
+    runCase("dispersion", scene, 0.015, 0.02);
+}
+
+// IES: eksenel simetrik olmayan profil (0–90° dilimi), iki farklı eksen
+TEST_F(VulkanProduct, IesProfile) {
+    std::string err;
+    const std::string ies = "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 5 3 1 2 0 0 0\n1 1 50\n"
+                            "0 20 40 60 90\n0 45 90\n1000 900 400 50 0\n1000 600 900 100 0\n1000 200 700 300 0\n";
+    auto profile = parseIes(ies, &err);
+    ASSERT_NE(profile, nullptr) << err;
+    auto scene = std::make_shared<Scene>();
+    auto wall = std::make_shared<Lambertian>(Color3f(0.7f));
+    scene->retainMaterial(wall);
+    scene->addShape(floorQuad(wall.get()));
+    scene->addShape(makeQuad(Vec3f(-4, 0, -1.2f), Vec3f(4, 0, -1.2f), Vec3f(4, 4, -1.2f), Vec3f(-4, 4, -1.2f), wall.get()));
+    scene->addLight(std::make_shared<SpotLight>(Vec3f(-0.7f, 1.7f, -0.4f), Vec3f(0.0f, -1.0f, 0.0f), Color3f(4.0f), 180.0f, 0.0f, profile));
+    scene->addLight(std::make_shared<SpotLight>(Vec3f(0.8f, 1.6f, 0.3f), Vec3f(0.1f, -0.8f, -0.6f), Color3f(3.0f, 2.5f, 2.0f), 110.0f, 0.5f, profile));
+    scene->buildAccelerator();
+    runCase("ies", scene, 0.006, 0.0005);
+}
+
+// İnce cam (pencere): arkasında ortam değil seçilen fon görünür, düz geçiş sekme sayılmaz
+TEST_F(VulkanProduct, ThinPaneBackground) {
+    for (const auto mode : {Background::Mode::Color, Background::Mode::Transparent}) {
+        auto scene = std::make_shared<Scene>();
+        auto pane = std::make_shared<Dielectric>(1.5f, Color3f(0.7f, 0.85f, 0.8f), 0.0f);
+        pane->setThinWalled(true);
+        auto clay = std::make_shared<Lambertian>(Color3f(0.6f, 0.4f, 0.3f));
+        scene->retainMaterial(pane);
+        scene->retainMaterial(clay);
+        for (int k = 0; k < 3; ++k) {
+            const float z = 1.0f + 0.2f * static_cast<float>(k);
+            scene->addShape(makeQuad(Vec3f(-0.9f, 0.0f, z), Vec3f(0.6f, 0.0f, z), Vec3f(0.6f, 1.4f, z), Vec3f(-0.9f, 1.4f, z), pane.get()));
+        }
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.3f, 0.4f, 0.0f), 0.4f, clay.get()));
+        scene->setEnvironment(std::make_shared<EnvironmentLight>(studioHdri(), 0.4f, 0.8f));
+        Background bg;
+        bg.mode = mode;
+        bg.color = Color3f(0.2f, 0.5f, 0.9f);
+        scene->setBackground(bg);
+        scene->buildAccelerator();
+        rs.maxBounces = 3; // üç cam katı + bir difüz sekme: düz geçişler sekme harcasaydı bilye kararırdı
+        runCase(mode == Background::Mode::Color ? "thin_pane_color" : "thin_pane_alpha", scene, 0.012, 0.003);
+        rs.maxBounces = 10;
     }
 }
 
