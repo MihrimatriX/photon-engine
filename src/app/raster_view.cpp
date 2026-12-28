@@ -1286,6 +1286,7 @@ in vec2 vNdc;
 out vec4 oColor;
 uniform sampler2D tHdr;
 uniform int uTmo;
+uniform int uClip;
 uniform float uExposure;
 
 float srgbEncode1(float x) {
@@ -1363,6 +1364,12 @@ void main() {
         srgb = srgbEncode3(clamp(pbrNeutral(c), 0.0, 1.0));
     } else {
         srgb = srgbEncode3(clamp(c, 0.0, 1.0));
+    }
+
+    if (uClip != 0 && px.a > 0.0) { // eşikler core/image/histogram.h ile aynı
+        float peak = max(srgb.r, max(srgb.g, srgb.b));
+        if (peak >= 253.5 / 255.0) srgb = vec3(1.0, 0.1, 0.1);
+        else if (peak <= 1.5 / 255.0) srgb = vec3(0.15, 0.35, 1.0);
     }
 
     vec2 fc = floor(gl_FragCoord.xy);
@@ -2711,7 +2718,7 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
     }
 }
 
-unsigned int RasterView::tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV) {
+unsigned int RasterView::tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV, bool showClipping) {
     if (!canTonemap() || !rgbaFloat || w <= 0 || h <= 0) return 0;
     if (w != m_tonemapW || h != m_tonemapH || !m_tonemapSrcTex || !m_tonemapFbo || !m_tonemapOutTex) {
         if (m_tonemapFbo) gl_glDeleteFramebuffers(1, &m_tonemapFbo);
@@ -2756,10 +2763,10 @@ unsigned int RasterView::tonemapHdr(const float* rgbaFloat, int w, int h, ToneMa
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_FLOAT, rgbaFloat);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
-    return retonemapHdr(tmo, exposureEV);
+    return retonemapHdr(tmo, exposureEV, showClipping);
 }
 
-unsigned int RasterView::retonemapHdr(ToneMapOperator tmo, float exposureEV) {
+unsigned int RasterView::retonemapHdr(ToneMapOperator tmo, float exposureEV, bool showClipping) {
     if (!canTonemap() || !m_tonemapFbo || !m_tonemapSrcTex || !m_tonemapOutTex || m_tonemapW <= 0 || m_tonemapH <= 0)
         return 0;
     gl_glBindFramebuffer(kFramebuffer, m_tonemapFbo);
@@ -2775,6 +2782,7 @@ unsigned int RasterView::retonemapHdr(ToneMapOperator tmo, float exposureEV) {
     set1i(m_progTonemap, "tHdr", 0);
     set1i(m_progTonemap, "uTmo", static_cast<int>(tmo));
     set1f(m_progTonemap, "uExposure", exposureEV);
+    set1i(m_progTonemap, "uClip", showClipping ? 1 : 0);
     gl_glBindVertexArray(m_emptyVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     gl_glBindVertexArray(0);

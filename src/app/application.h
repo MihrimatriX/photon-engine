@@ -11,6 +11,7 @@
 
 #include "ui/theme.h"
 #include "app/app_state.h"
+#include "core/platform/path.h"
 #include "app/file_watcher.h"
 #include "app/live_link.h"
 #include "app/gl_texture.h"
@@ -93,6 +94,7 @@ private:
     bool m_useGpuViewTex = false;
     ToneMapOperator m_lastGpuTmo = ToneMapOperator::PBRNeutral;
     float m_lastGpuEv = 0.0f;
+    bool m_lastGpuClip = false;
     ImVec2 m_vpOrigin{0.0f, 0.0f}; ///< Son karede viewport'un ekran dikdörtgeni (dosya bırakma hedefi)
     ImVec2 m_vpSize{0.0f, 0.0f};
     int m_viewTexW = 0;
@@ -244,13 +246,42 @@ private:
     void drawSnapshotCards(float height);
     /// Ekrandaki görüntüyü geçmişe ekler.
     void takeSnapshot();
-    void addSnapshot(const std::string& name, const std::string& info, TexturePtr tex, const OrbitCamera& cam, bool final);
+    /// Geçmişin başına ekler ve arka planda diske yazar. @p name boşsa sıradaki "Görüntü N".
+    void addSnapshot(const std::string& name, const std::string& info, std::vector<uint8_t> px, int w, int h, const OrbitCamera& cam, bool final);
+    /// Önceki oturumların görüntülerini (küçük resimleriyle) arka planda okur.
+    void loadHistory();
+    /// Tam görüntü; diskten gelmişse ilk istenişte okunur.
+    const TexturePtr& snapshotTexture(AppState::Snapshot& s);
+    void saveSnapshotName(AppState::Snapshot& s);
+    void removeSnapshots(const std::vector<int>& ids);
+    bool inCompare(int id) const;
     /// Biten son render'ı geçmişe ekler (ana döngüden).
     void tickFinalSnapshot();
-    const AppState::Snapshot* findSnapshot(int id) const;
+    AppState::Snapshot* findSnapshot(int id);
     void toggleCompare();
+    void setCompareQuad(bool quad);
     void drawCompareImages(const ImVec2& origin, const ImVec2& size);
     void drawCompareControls(const ImVec2& origin, const ImVec2& size);
+
+    RenderHistory m_history{userDataDir() / "history"};
+    bool m_historyOnDisk = true; ///< duman testlerinde kapalı: önceki koşunun görüntüleri sayılmasın
+
+    // ── ui_region.cpp: bölge render ──
+    bool m_regionDragging = false;
+    ImVec2 m_regionAnchor;
+    float m_toolStripRight = 0.0f; ///< araç şeridinin sağ kenarı (ekran x'i): geniş çubuklar altına girmesin
+    std::vector<std::pair<std::string, ImVec2>> m_viewWidgets; ///< görüntünün üstündeki tutamaçlar (duman testleri tutar)
+    void toggleRegion();
+    /// Bölge çizme kipi; açıkken true döner (kamera ve seçim beklemede).
+    bool handleRegionDraw(const ImVec2& origin, const ImVec2& size, bool hovered);
+    void drawRegion(const ImVec2& origin, const ImVec2& size);
+
+    // ── ui_histogram.cpp ──
+    std::shared_ptr<const ImageHistogram> m_histogram; ///< ekrandaki karenin
+    ImVec2 m_histogramWidget;                          ///< kırpılma düğmesinin yeri (duman testi)
+    void toggleHistogram();
+    /// Kartı sağ üst köşesi @p topRight olacak şekilde çizer; alt kenarının y'sini döndürür.
+    float drawHistogram(const ImVec2& topRight);
 
     // ── ui_viewcube.cpp: yön küpü ──
     struct CameraTurn {

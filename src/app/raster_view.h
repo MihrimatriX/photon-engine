@@ -152,9 +152,10 @@ public:
     bool canTonemap() const { return m_ready && m_progTonemap != 0 && m_emptyVao != 0; }
     /// Doğrusal HDR RGBA32F tamponunu GPU'ya yükler, seçili ton eğrisi + sRGB + TPDF titreşim uygular
     /// ve RGBA8 çıktı dokusunun GL kimliğini döndürür (satır 0 = üst; ImGui varsayılan UV ile uyumlu).
-    unsigned int tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV);
+    /// @p showClipping: beyaza dayanan pikseller kırmızı, siyaha dayananlar mavi (histogram.h eşikleri).
+    unsigned int tonemapHdr(const float* rgbaFloat, int w, int h, ToneMapOperator tmo, float exposureEV, bool showClipping = false);
     /// Önceden yüklenmiş HDR dokuyu yeniden yüklemeden yeni ton eğrisi / pozlamayla ton eşler.
-    unsigned int retonemapHdr(ToneMapOperator tmo, float exposureEV);
+    unsigned int retonemapHdr(ToneMapOperator tmo, float exposureEV, bool showClipping = false);
 
 private:
     struct GpuMesh {

@@ -164,8 +164,19 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
      Depth.Z, Position, Normal, DiffCol (albedo), ObjectID, MaterialID, A (alfa)
   Işık katmanlarının toplamı ana görüntüye (RGB) eşittir: yansımaları ya da difüzü ayrı
   ayarlayıp toplayarak görüntüyü yeniden kurabilirsiniz. ID katmanları maske içindir.
-  Render penceresi > Kalite > Cihaz: "Otomatik" en hızlı cihazı seçer ve adını yazar. Ekran kartının henüz
-  desteklemediği sahneler (IES, gölge yakalayıcı, cam hacmi, dispersiyon, saç) işlemcide render edilir.
+  Render penceresi > Kalite > Cihaz: "Otomatik" en hızlı cihazı seçer ve adını yazar. Yalnız saç ve kürk
+  işlemcide render edilir. Ekran kartı ilk kullanımda yarım dakika kadar hazırlanır; bu sırada
+  görüntüyü işlemci çizer, sonraki açılışlarda beklenmez.
+
+  BÖLGE RENDER (B): viewport'ta bir dikdörtgen çizin, yalnız orası render edilir. Kenarlarından
+  boyutlandırın, başlığından taşıyın; B ya da çarpı kapatır. Render penceresindeki "Yalnız bölge"
+  aynı alanı son renderda da kullanır: "Kırpılmış" yalnız o parçayı, "Tam kare" görüntünün
+  tamamını yazar (bölge dışı saydam).
+  HİSTOGRAM (J): parlaklık dağılımı. Kontrast düğmesi beyaza dayanan yerleri kırmızı, siyaha
+  dayananları mavi boyar.
+  GEÇMİŞ (K): görüntüyü saklar. Son 60 görüntü diskte durur; uygulama kapanınca silinmez.
+  KARŞILAŞTIR (X): iki görüntüyü çizgiyle böler; çubuktaki dörtlü düğmesi A, B, C, D'yi birlikte gösterir.
+
   Render penceresi > Kalite > Piksel filtresi: Blackman-Harris / Gauss kenarları ve ince desenleri
   (moiré) yumuşatır; Kutu en keskin olanıdır (eski projeler Kutu ile açılır).
 
@@ -179,7 +190,8 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
   Z / Shift+Z: görüntü modu ileri / geri
   Ctrl+C / Ctrl+V: malzeme kopyala/yapıştır   Ctrl+Z / Ctrl+Y: geri al/yinele
   U: UV ve doku   D: dokuyu elle kaydır   P: damlalık   M: ölçüler   S: yüzeye oturarak taşı   Tab: paneller
-  C: çekimler   Ctrl+1…9: çekime sakla   Shift+1…9: çekime geç   K: geçmişe sakla   X: A/B karşılaştır
+  C: çekimler   Ctrl+1…9: çekime sakla   Shift+1…9: çekime geç   K: geçmişe sakla   X: karşılaştır
+  B: bölge render   J: histogram
   Ctrl+K: her şeyi ara   Ctrl+O: model   Ctrl+S: kaydet   Ctrl+P: render   Ctrl+E: viewport görüntüsü   F5: yeniden başlat
 
 Lisanslar: lisanslar\ klasörü. HDRI ve dokular Poly Haven (CC0).

@@ -154,12 +154,27 @@ void Application::drawRenderDialog() {
             out.height = static_cast<int>(std::lround(out.width * static_cast<double>(m_s.viewportPxH) / m_s.viewportPxW));
         out.width = std::clamp(out.width, 16, 16384);
         out.height = std::clamp(out.height, 16, 16384);
+        if (m_s.region.on && ui::BeginProps("rg")) {
+            ui::Prop("Yalnız bölge", "Viewport'ta çizdiğiniz bölgeyi (B) tam kareyle aynı ölçekte render eder: büyük bir "
+                                     "görüntünün tek köşesini yeniden almak için");
+            ui::Toggle("ro", &out.regionOnly);
+            if (out.regionOnly) {
+                ui::Prop("Dosya", "Kırpılmış: dosya bölge kadar. Tam kare: dosya bütün kare boyunda, bölgenin dışı şeffaf; "
+                                  "eski render'ın üstüne katman olarak oturur (PNG, EXR)");
+                int full = out.regionFullFrame ? 1 : 0;
+                const char* kinds[] = {"Kırpılmış", "Tam kare"};
+                if (ui::Segmented("rf", &full, kinds, 2)) out.regionFullFrame = full == 1;
+            }
+            ui::EndProps();
+        }
     }
+    const PixelRect region = out.regionOnly ? regionPixels(m_s.region, out.width, out.height) : PixelRect{};
+    const double outPixels = region.empty() ? static_cast<double>(out.width) * out.height : static_cast<double>(region.w) * region.h;
     // Tahmin: viewport'un ölçülen pass süresinden piksel oranıyla. 0 = henüz ölçüm yok.
     const ViewportStats st = m_s.viewport.stats();
     const auto estimate = [&](int spp) {
         if (st.passMs <= 0 || st.width <= 0 || st.interactive) return 0.0;
-        const double perPassMs = st.passMs * (static_cast<double>(out.width) * out.height) / (static_cast<double>(st.width) * st.height);
+        const double perPassMs = st.passMs * outPixels / (static_cast<double>(st.width) * st.height);
         const double secs = perPassMs * spp / 1000.0;
         return out.maxSeconds > 0 ? std::min(secs, static_cast<double>(out.maxSeconds)) : secs;
     };
@@ -228,7 +243,7 @@ void Application::drawRenderDialog() {
             ImGui::EndDisabled();
             ui::EndProps();
         }
-        const double mp = static_cast<double>(out.width) * out.height / 1e6;
+        const double mp = outPixels / 1e6;
         if (const double secs = estimate(out.spp); secs > 0.0)
             ImGui::TextColored(pal.textDim, ICON_TIMER "  Tahmini süre: ~%s  (%.1f MP)", ui::formatDuration(secs).c_str(), mp);
     }
@@ -240,7 +255,7 @@ void Application::drawRenderDialog() {
             ui::Toggle("pg", &m_s.settings.pathGuiding);
             ui::Prop("Mavi gürültü", "Örnekleri pikseller arasında Morton sırasıyla paylaştırır (Ahmed-Wonka 2020): "
                                      "gürültü ince taneli olur, aynı örnek sayısında görüntü daha temiz görünür ve "
-                                     "gürültü giderici daha az ayrıntı kaybeder. Kapalı: piksel başına Owen-Sobol. Yalnız CPU");
+                                     "gürültü giderici daha az ayrıntı kaybeder. Kapalı: piksel başına Owen-Sobol");
             {
                 bool blue = m_s.settings.samplingPattern == SamplingPattern::BlueNoise;
                 if (ui::Toggle("bn", &blue))
@@ -407,7 +422,12 @@ void Application::drawRenderDialog() {
         const unsigned int view = raster ? m_rasterTex : m_useGpuViewTex && m_gpuViewTex ? m_gpuViewTex : m_viewTex;
         std::string note;
         if (result) {
-            dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(gPreviewTex)), i0, i1);
+            // Bölge render'ının oranı çıktınınkinden farklı olabilir: kendi oranıyla sığdırılır.
+            const float maxW = box.x - 24.0f, maxH = box.y - 16.0f - caption;
+            const float k = std::min(maxW / static_cast<float>(std::max(1, gPreviewW)), maxH / static_cast<float>(std::max(1, gPreviewH)));
+            const ImVec2 half(static_cast<float>(gPreviewW) * k * 0.5f, static_cast<float>(gPreviewH) * k * 0.5f);
+            const ImVec2 c((i0.x + i1.x) * 0.5f, (i0.y + i1.y) * 0.5f);
+            dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(gPreviewTex)), ImVec2(c.x - half.x, c.y - half.y), ImVec2(c.x + half.x, c.y + half.y));
             note = busy ? "Render sürüyor" : "Son render";
         } else if (view && m_s.viewportPxH > 0) {
             // Dikey görüş açısı ortak: ekrandaki görüntü yanlardan kırpılır ya da yanları boş kalır.
@@ -418,6 +438,18 @@ void Application::drawRenderDialog() {
             dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(view)), a, b, ImVec2(0.5f - shown * 0.5f, raster ? 1.0f : 0.0f),
                          ImVec2(0.5f + shown * 0.5f, raster ? 0.0f : 1.0f));
             note = fill < 0.99f ? "Çıktının kadrajı: boş yanlar da render'a girer" : "Çıktının kadrajı";
+            if (!region.empty()) {
+                const float k = ih / static_cast<float>(out.height);
+                const ImVec2 r0(i0.x + static_cast<float>(region.x) * k, i0.y + static_cast<float>(region.y) * k);
+                const ImVec2 r1(r0.x + static_cast<float>(region.w) * k, r0.y + static_cast<float>(region.h) * k);
+                const ImU32 dim = IM_COL32(0, 0, 0, 130);
+                dl->AddRectFilled(i0, ImVec2(i1.x, r0.y), dim);
+                dl->AddRectFilled(ImVec2(i0.x, r1.y), i1, dim);
+                dl->AddRectFilled(ImVec2(i0.x, r0.y), ImVec2(r0.x, r1.y), dim);
+                dl->AddRectFilled(ImVec2(r1.x, r0.y), ImVec2(i1.x, r1.y), dim);
+                dl->AddRect(r0, r1, IM_COL32(255, 255, 255, 235), 0.0f, 0, 1.5f);
+                note = "Render edilecek bölge: " + std::to_string(region.w) + " × " + std::to_string(region.h);
+            }
         }
         dl->AddRect(i0, i1, ui::col(pal.border));
         char dims[96];

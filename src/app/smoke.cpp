@@ -4,6 +4,7 @@
 // sonuncu geçerlidir).
 #include "app/application.h"
 #include "app/viewport_math.h"
+#include "core/image/image_io.h"
 #include "core/platform/path.h"
 #include "materials/disney.h"
 #include "scene/placement.h"
@@ -26,7 +27,7 @@ namespace photon {
 bool isSmokeUi(const std::string& ui) {
     for (const char* s : {"surfacedrag", "reimport", "pivot", "texdrag", "quickbar", "matdrag", "snapdrag", "lightmix", "shots",
                           "compare", "styles", "uvhandles", "shotbatch", "chrome", "snapmenu", "cammenu",
-                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube"})
+                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history"})
         if (ui == s) return true;
     return false;
 }
@@ -538,6 +539,154 @@ bool Application::smokeScript() {
             });
             s.run([=, this] { check("viewcube-drag", std::abs(m_s.camera.phi - 1.0f) > 0.1f && m_s.selNodes.size() == 1, text("%.2f", m_s.camera.phi)); });
             s.wait(6);
+        } else if (ui == "region") {
+            // B ile bölge çizilir, kenarından büyütülür, başlığından taşınır; histogram ve kırpılma; bölge dosyası.
+            auto handle = [this](const char* id, float dx = 0.0f, float dy = 0.0f) {
+                return [this, id = std::string(id), dx, dy](ImVec2& p) {
+                    for (const auto& [name, at] : m_viewWidgets)
+                        if (name == id) {
+                            p = ImVec2(at.x + dx * m_vpSize.x, at.y + dy * m_vpSize.y);
+                            return true;
+                        }
+                    return false;
+                };
+            };
+            auto shown = [this] {
+                std::shared_ptr<const Image> hdr, alpha;
+                m_s.viewport.lastImages(hdr, alpha);
+                return hdr;
+            };
+            s.then([=] { return spp() >= 8; });
+            s.key(ImGuiKey_B);
+            s.run([=, this] {
+                check("region-draw", m_s.regionDraw && !m_s.region.on);
+                mem.cam = m_s.camera;
+                mem.spp = m_s.viewport.stats().width;
+            });
+            s.drag(view(0.35f, 0.40f), view(0.65f, 0.80f));
+            s.run([=, this] {
+                const RenderRegion& r = m_s.region;
+                const float aspect = m_vpSize.x / m_vpSize.y;
+                check("region-rect", r.on && !m_s.regionDraw && std::abs(r.y0 - 0.40f) < 0.01f && std::abs(r.y1 - 0.80f) < 0.01f &&
+                                         std::abs(r.x0 + 0.15f * aspect) < 0.01f && std::abs(r.x1 - 0.15f * aspect) < 0.01f && sameView(m_s.camera, mem.cam),
+                      text("%.3f %.3f %.3f %.3f", r.x0, r.y0, r.x1, r.y1));
+            });
+            s.then([=, this] { return spp() >= 16 && m_s.viewport.stats().width < mem.spp; });
+            s.run([=, this] {
+                const ViewportStats st = m_s.viewport.stats();
+                const auto full = shown();
+                check("region-size", std::abs(st.width - 0.30f * static_cast<float>(mem.spp)) < 3.0f && full && full->width() == mem.spp && meanLuma(full) > 0.02,
+                      text("bölge %d, kare %d piksel", st.width, full ? full->width() : 0));
+                mem.f = m_s.region.x1;
+            });
+            s.drag(handle("e"), handle("e", 0.10f, 0.0f));
+            s.run([=, this] {
+                const float grown = m_s.region.x1 - mem.f, want = 0.10f * m_vpSize.x / m_vpSize.y;
+                check("region-resize", std::abs(grown - want) < 0.02f && sameView(m_s.camera, mem.cam), text("%.3f, beklenen %.3f", grown, want));
+                mem.f = m_s.region.y0;
+            });
+            s.drag(handle("move"), handle("move", 0.0f, 0.08f));
+            s.run([=, this] {
+                check("region-move", std::abs(m_s.region.y0 - mem.f - 0.08f) < 0.01f && std::abs(m_s.region.y1 - m_s.region.y0 - 0.40f) < 0.01f &&
+                                         sameView(m_s.camera, mem.cam), text("%.3f", m_s.region.y0 - mem.f));
+            });
+            s.key(ImGuiKey_J);
+            s.then([=, this] { return m_histogram && m_histogram->pixels > 1000; });
+            s.click([this](ImVec2& p) {
+                p = m_histogramWidget;
+                return p.x > 0.0f;
+            });
+            s.run([=, this] {
+                const ImageHistogram& h = *m_histogram;
+                uint64_t sum = 0;
+                for (const uint32_t n : h.luma) sum += n;
+                check("histogram", m_s.showHistogram && m_s.showClipping && sum == h.pixels,
+                      text("%.0f piksel, ortanca %d", static_cast<double>(h.pixels), h.percentile(0.5f)));
+            });
+            // Son render: bölge, tam kare boyunda ve dışı şeffaf.
+            s.run([=, this] {
+                m_s.output.width = 320;
+                m_s.output.height = 180;
+                m_s.output.spp = 4;
+                m_s.output.format = 0;
+                m_s.output.regionOnly = m_s.output.regionFullFrame = true;
+                m_s.output.path = pathToUtf8(std::filesystem::temp_directory_path() / "photon_region_smoke.png");
+                startFinalRender();
+            });
+            s.then([=, this] { return !m_s.finalJob.active && !m_finalPending && m_jobs.empty(); });
+            s.run([=, this] {
+                std::vector<uint8_t> px;
+                int w = 0, h = 0;
+                const bool ok = loadRGBA8(m_s.output.path, px, w, h);
+                const PixelRect r = regionPixels(m_s.region, 320, 180);
+                size_t inside = 0, outside = 0;
+                for (int y = 0; ok && y < h; ++y)
+                    for (int x = 0; x < w; ++x) {
+                        if (px[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4 + 3] == 0) continue;
+                        const bool in = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+                        ++(in ? inside : outside);
+                    }
+                std::error_code ec;
+                std::filesystem::remove(pathFromUtf8(m_s.output.path), ec);
+                check("region-final", ok && w == 320 && h == 180 && outside == 0 && inside == static_cast<size_t>(r.w) * static_cast<size_t>(r.h),
+                      text("%zu dolu piksel, dışarıda %zu", inside, outside));
+                mem.f = 0.0f;
+            });
+            s.wait(20);
+        } else if (ui == "history") {
+            // Saklanan görüntü diske yazılır; liste boşaltılıp yeniden okununca (program yeniden açılmış gibi) geri gelir.
+            s.then([=, this] { return m_jobs.empty() && spp() >= 8; });
+            s.run([=, this] {
+                std::vector<int> all;
+                for (const auto& o : m_s.snapshots) all.push_back(o.id);
+                removeSnapshots(all); // önceki koşudan kalanlar
+            });
+            for (int i = 0; i < 3; ++i) {
+                s.run([=, this] { m_s.camera.phi += 0.5f; });
+                s.wait(10);
+                s.then([=] { return spp() >= 4; });
+                s.key(ImGuiKey_K);
+                s.then([=, this] { return m_s.snapshots.size() == static_cast<size_t>(i + 1) && m_jobs.empty() && !m_s.snapshots.front().disk.id.empty(); });
+            }
+            s.run([=, this] {
+                mem.cam = m_s.snapshots.back().cam;
+                m_s.snapshots.back().name = "İlk görüntü";
+                saveSnapshotName(m_s.snapshots.back());
+                m_s.snapshots.clear();
+                loadHistory();
+            });
+            s.then([=, this] { return m_jobs.empty(); });
+            s.run([=, this] {
+                const bool ok = m_s.snapshots.size() == 3 && m_s.snapshots.back().name == "İlk görüntü" && sameView(m_s.snapshots.back().cam, mem.cam) &&
+                                m_s.snapshots.back().thumb && !m_s.snapshots.back().tex;
+                check("history-reload", ok, text("%zu görüntü", m_s.snapshots.size()));
+                m_s.showShots = true;
+                m_s.shotsTab = 1;
+            });
+            s.wait(4);
+            s.key(ImGuiKey_X);
+            s.wait(2);
+            s.click([this](ImVec2& p) {
+                for (const auto& [name, at] : m_viewWidgets)
+                    if (name == "quad") {
+                        p = at;
+                        return true;
+                    }
+                return false;
+            });
+            s.run([=, this] {
+                const auto& c = m_s.compare;
+                const AppState::Snapshot* a = findSnapshot(c.a);
+                check("compare-quad", c.on && c.quad && c.d == 0 && inCompare(c.b) && inCompare(c.c) && c.a != c.b && c.b != c.c && c.a != c.c && a && a->tex &&
+                                          a->tex->w > a->thumb->w,
+                      text("A %d, B %d, C %d, D %d", c.a, c.b, c.c, c.d));
+            });
+            s.drag(view(0.5f, 0.5f), view(0.62f, 0.4f));
+            s.run([=, this] {
+                check("compare-cross", std::abs(m_s.compare.split - 0.62f) < 0.02f && std::abs(m_s.compare.splitY - 0.4f) < 0.02f,
+                      text("%.3f, %.3f", m_s.compare.split, m_s.compare.splitY));
+            });
+            s.wait(10);
         } else if (ui == "shotbatch") {
             // 2 varyasyon × 2 çekim = 4 dosya; hepsi geçmişe düşmeli, sahne ve kamera değişmemeli.
             s.run([=, this] {

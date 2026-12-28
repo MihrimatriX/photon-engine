@@ -37,6 +37,9 @@ add_executable(photon_app WIN32
     ui_viewcube.cpp
     ui_styles.cpp
     ui_home.cpp
+    ui_region.cpp
+    ui_histogram.cpp
+    render_history.cpp
 )
 
 target_link_libraries(photon_app PRIVATE

@@ -14,6 +14,7 @@ target_sources(photon_core PRIVATE
     color/color_management.cpp
     color/spectral.cpp
     image/film.cpp
+    image/histogram.cpp
     image/image.cpp
     image/image_io.cpp
     image/cryptomatte.cpp

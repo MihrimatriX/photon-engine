@@ -9,7 +9,9 @@
 #include "app/gl_texture.h"
 #include "app/render_controller.h"
 #include "app/raster_view.h"
+#include "app/render_history.h"
 #include "app/thumbnails.h"
+#include "camera/render_region.h"
 #include "scene/scene_graph.h"
 #include "scene/material_library.h"
 #include "scene/document.h"
@@ -65,6 +67,8 @@ struct OutputSettings {
     bool denoise = true;
     bool passes = false;           ///< EXR: render geçişleri tek dosyada (çok katmanlı)
     std::string device = "auto";   ///< Render cihazı kimliği (enumerateDevices): "auto", "cpu", "cuda:0"
+    bool regionOnly = false;       ///< bölge çizilmişse yalnız onu render et
+    bool regionFullFrame = false;  ///< bölge dosyası tam kare boyutunda, dışı şeffaf (kapalı: bölgeye kırpılmış)
     int turntableFrames = 36;
     int turntableSpp = 32;
 };
@@ -131,6 +135,10 @@ struct AppState {
     bool showGrid = false;
     ViewMode viewMode = ViewMode::Render; ///< Render/Kil: ışın izleme; Katı/Tel kafes/Normaller: GPU
     bool wireOverlay = false;             ///< Render ve Kil'in üstüne tel kafes bindir
+    RenderRegion region;                  ///< bölge render (B); yalnız bu oturumda
+    bool regionDraw = false;              ///< bir sonraki sürükleme yeni bölgeyi çizer
+    bool showHistogram = false;           ///< histogram kartı (J)
+    bool showClipping = false;            ///< beyaza ve siyaha dayanan pikselleri işaretle
     bool lightMix = false;                ///< canlı ışık karışımı açık (scene/light_mix.h; projeyle saklanır)
     int lightMixSolo = -1;                ///< yalnız bu kanal görünür (-1 = hepsi); yalnız viewport'u etkiler
 
@@ -153,9 +161,11 @@ struct AppState {
         int id = 0;
         std::string name;
         std::string info;       ///< "1920 × 1080 · 256 örnek · 12 sn"
-        TexturePtr tex;
+        TexturePtr thumb;       ///< karttaki küçük resim
+        TexturePtr tex;         ///< tam görüntü; diskten gelenlerde ilk gösterimde yüklenir (snapshotTexture)
         OrbitCamera cam;
         bool final = false;     ///< son render (viewport görüntüsü değil)
+        HistoryEntry disk;      ///< dosyaları (render_history.h); henüz yazılmadıysa adı boş
     };
     std::vector<Snapshot> snapshots;       ///< en yenisi başta
     int nextSnapshotId = 1;
@@ -163,8 +173,11 @@ struct AppState {
         bool on = false;
         int a = 0;              ///< sol / üst taraf (Snapshot::id)
         int b = 0;              ///< sağ / alt taraf; 0 = canlı görüntü
+        int c = 0, d = 0;       ///< dörtlü düzen: sol alt ve sağ alt; 0 = canlı görüntü
         float split = 0.5f;
+        float splitY = 0.5f;    ///< dörtlü düzende yatay çizginin yeri
         bool horizontal = false; ///< çizgi yatay: A üstte, B altta
+        bool quad = false;      ///< dört görüntü, kesişen iki çizgi
     } compare;
 
     // ── Varyasyonlar (renk seçenekleri, model setleri; projeyle saklanır, look.h) ──

@@ -303,6 +303,14 @@ void Application::drawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_IMAGE_PLUS "  Görüntüyü geçmişe sakla", "K")) takeSnapshot();
         if (ImGui::MenuItem(ICON_COLUMNS_2 "  A/B karşılaştır", "X", m_s.compare.on)) toggleCompare();
+        ImGui::Separator();
+        if (ImGui::MenuItem(ICON_CROP "  Bölge render", "B", m_s.region.on)) toggleRegion();
+        if (ImGui::MenuItem(ICON_AREA_CHART "  Histogram", "J", m_s.showHistogram)) toggleHistogram();
+        if (ImGui::MenuItem("      Patlayan ve kararan yerleri işaretle", nullptr, m_s.showClipping)) {
+            m_s.showClipping = !m_s.showClipping;
+            m_s.showHistogram = m_s.showHistogram || m_s.showClipping;
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem(ICON_SLIDERS_VERTICAL "  Işık karışımı (LightMix)", nullptr, m_s.lightMix)) {
             setLightMix(!m_s.lightMix);
             m_mixReveal = true;
@@ -563,7 +571,8 @@ void Application::drawAboutWindows() {
                                   {"M", "Ölçüleri göster"}, {"Ctrl+D", "Çoğalt"}, {"Del", "Sil"}, {"Ctrl+G", "Grupla"}, {"Ctrl+Shift+G", "Grubu çöz"}}},
                  {"Malzeme ve doku", {{"P", "Damlalık"}, {"Ctrl+C  Ctrl+V", "Malzemeyi kopyala, yapıştır"}, {"U", "UV ve doku penceresi"}, {"D", "Dokuyu elle kaydır"}}}},
                 {{"Görüntü", {{"Z  /  Shift+Z", "Görüntü modu"}, {"Tab", "Panelleri gizle, göster"}, {"C", "Çekimler ve geçmiş"}, {"Ctrl+1 … 9", "Görünümü çekime sakla"},
-                              {"Shift+1 … 9", "Çekime geç"}, {"K", "Görüntüyü geçmişe sakla"}, {"X", "A/B karşılaştır"}, {"F5", "Önizlemeyi baştan başlat"}}},
+                              {"Shift+1 … 9", "Çekime geç"}, {"K", "Görüntüyü geçmişe sakla"}, {"X", "A/B karşılaştır"},
+                              {"B", "Bölge render"}, {"J", "Histogram"}, {"F5", "Önizlemeyi baştan başlat"}}},
                  {"Dosya ve render", {{"Ctrl+K", "Her şeyi ara"}, {"Ctrl+O", "Model içe aktar"}, {"Ctrl+Shift+O", "Proje aç"}, {"Ctrl+S", "Kaydet"},
                                       {"Ctrl+Z  Ctrl+Y", "Geri al, yinele"}, {"Ctrl+P", "Render"}, {"Ctrl+E", "Görüntüyü dosyaya kaydet"}, {"F1", "Bu pencere"}}}}};
             const ui::Palette& pal = ui::palette();

@@ -247,7 +247,7 @@ Nasıl okunur:
 - [x] **F4.36** (2026-12-28) Yerleştirme (`scene/arrange.*`, `ui_arrange`) ve doku yerleşimi (`core/math/texture_placement.h`, `geometry/uv_projection.*`, `uv_editor`). Kanıt: `test_arrange`, `test_texture_placement`; duman testleri `quickbar`, `snapdrag`, `texdrag`, `uvhandles`.
 - [x] **F4.37** (2026-12-28) LightMix (`scene/light_mix.*`), çekimler ve karşılaştırma (`ui_shots`), stiller (`scene/image_styles.*`), kalite basamakları (`engine/quality_preset.h`). Kanıt: `test_light_mix`, `test_image_styles`; duman testleri `lightmix`, `shots`, `compare`, `styles`, `shotbatch`.
 - [x] **F4.38** (2026-12-28) Kendi malzemeleri: `materials/pbr_maps.*` (CPU = Vulkan = gerçek zamanlı), atölye (`ui_material_studio`), doku seti tanıma (`scene/texture_set.*`), `.photonmat` (`scene/material_package.*`), MaterialX dışa aktarma (`io/mtlx_exporter`). Kanıt: `test_pbr_workflow`, `Stage4Interop.MaterialXExportKeepsPbrSettings`; duman testleri `studiomake`, `studiosave`, `texsetmake`, `mappick`.
-- [ ] **F4.39** Bölge render, histogram, görüntü geçmişini diske yazma, dörtlü karşılaştırma.
+- [x] **F4.39** (2026-12-28) Bölge render (`camera/crop_camera.h`, `camera/render_region.h`, `ui_region`), histogram ve patlama gösterimi (`core/image/histogram.*`, `ui_histogram`), diskte geçmiş (`render_history`), dörtlü karşılaştırma. Kanıt: `test_render_region` (bölge = tam karenin aynı parçası, CPU ve GPU); duman testleri `region`, `history`.
 - [ ] **F4.40** Kullanıcı malzemelerinde UDIM; serbest malzeme düğüm grafiği.
 
 **Kod**
@@ -361,9 +361,9 @@ Nasıl okunur:
 - [x] **F9.10** (2026-11-28) GPU malzeme eşitliği: GLSL Disney/OpenPBR BSDF, CPU `DisneyMaterial`'ın karşılığı (EON, F82, Turquin çoklu saçılma, Kulla–Conty katmanları, Charlie sheen, specular ağırlığı, difüz/speküler geçirgenlik, VNDF). Enerji tabloları `microfacetEnergyTables()` ile binding 20'ye. Kanıt: `VulkanV2.DisneyLobesMatchCpu`, 15 malzeme; eski modelde fark %27'ye (pürüzlü metal), %18'e (EON) ve %14'e (vernik) çıkıyordu, şimdi 1024 örnekte %0,5'in altında.
 - [x] **F9.11** (2026-12-14: GLSL anizotropi, normal haritası, ince film, Voronoi pullar ve rastgele yürüyüş SSS eklendi, SPIR-V yeniden derlendi, Mesa `llvmpipe` üzerinde doğrulandı; `b6a65ae`) GPU'da kalan malzeme özellikleri: anizotropi (GpuPrim'e teğet), normal haritası, ince film, metalik pullar, yüzey altı saçılma (rastgele yürüyüş).
 - [~] **F9.9** (2026-12-16: OIDN CUDA tamam, 4K'da 2.5 sn → 0.18 sn. Kalan: OptiX, isteğe bağlı) RTX gelince OptiX 9.x ve OIDN CUDA cihazı. (2026-11-27: kullanıcı donanımı yükseltecek; yol haritası Adım 3'te Vulkan RT ana yol, OptiX isteğe bağlı arka uç.)
-- [ ] **F9.12** GPU'da cam içi ortam (soğurma, saçılma) ve dispersiyon. Bugün `Scene::cpuOnlyFeature` bu sahneleri CPU'ya yönlendirir; kütüphanedeki renkli cam, sıvı ve mücevherler bunu kullanır. Kanıt: `materials_volume` CPU–GPU ortalaması %0.5 içinde.
-- [ ] **F9.13** GPU'da gölge yakalayıcı (bayrak yükleniyor, shader okumuyor). Kanıt: `sky_shadow_catcher`.
-- [ ] **F9.14** GPU'da IES ışık profili. Kanıt: `spot_ies`.
+- [x] **F9.12** (2026-12-28) GPU'da cam içi ortam (soğurma, saçılma) ve dispersiyon: `shaders/pt_media.glsl`. Kanıt: `VulkanProduct.*`; `materials_volume` 960×540, 64 örnek: ortalama 0.3519 / 0.3518, 13 kat hızlı.
+- [x] **F9.13** (2026-12-28) GPU'da gölge yakalayıcı. Kanıt: `VulkanProduct.*`; `sky_shadow_catcher` 0.4788 / 0.4787, 22 kat hızlı.
+- [x] **F9.14** (2026-12-28) GPU'da IES ışık profili. Kanıt: `VulkanProduct.*`; `spot_ies` 0.0724 / 0.0721, 16 kat hızlı.
 - [ ] **F9.15** GPU'da uyarlamalı örnekleme.
 - **Öğrenme:** CUDA Programming Guide; "Accelerated Ray Tracing in One Weekend in CUDA"; Laine 2013; Ylitie 2017.
 

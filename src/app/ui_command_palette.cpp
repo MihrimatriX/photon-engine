@@ -249,6 +249,12 @@ void Application::drawCommandPalette() {
         });
     add("Görüntü", ICON_IMAGE_PLUS, "Görüntüyü Geçmişe Sakla", "snapshot history store sakla", "K", [this] { takeSnapshot(); });
     add("Görüntü", ICON_COLUMNS_2, "A/B Karşılaştır", "compare split before after once sonra", "X", [this] { toggleCompare(); });
+    add("Görüntü", ICON_LAYOUT_GRID, "Dört Görüntüyü Karşılaştır", "compare quad abcd dortlu", "", [this] {
+        if (!m_s.compare.on) toggleCompare();
+        if (m_s.compare.on) setCompareQuad(true);
+    });
+    add("Render", ICON_CROP, m_s.region.on ? "Bölge Render: Kapat" : "Bölge Render", "region crop area bolge kirp", "B", [this] { toggleRegion(); });
+    add("Görüntü", ICON_AREA_CHART, "Histogram", "histogram exposure clipping pozlama", "J", [this] { toggleHistogram(); });
     for (int i = 0; i < static_cast<int>(m_styles.size()); ++i)
         add("Görüntü", ICON_PALETTE, "Görüntü Stili: " + m_styles[static_cast<size_t>(i)].name, "image style look filter stil renk", "",
             [this, i] { applyImageStyle(m_styles[static_cast<size_t>(i)]); });

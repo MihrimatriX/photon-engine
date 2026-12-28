@@ -123,10 +123,11 @@ void Application::drawViewport() {
 
     drawSelectionOutline(origin, size);
     if (m_s.explodeUi.showGuides) drawExplodeGuides(origin, size);
-    const bool labelGizmoBusy = handleLabelGizmo(origin, size, hovered);
+    const bool regionDrawing = handleRegionDraw(origin, size, hovered);
+    const bool labelGizmoBusy = !regionDrawing && handleLabelGizmo(origin, size, hovered);
     if (!ImGuizmo::IsUsing()) m_snapLines.clear(); // sürüklerken fare dursa da kılavuz kalır
-    if (!m_s.materialPick) drawGizmo(origin, size);
-    const bool gizmoBusy = labelGizmoBusy || ImGuizmo::IsUsing() || ImGuizmo::IsOver();
+    if (!m_s.materialPick && !regionDrawing) drawGizmo(origin, size);
+    const bool gizmoBusy = regionDrawing || labelGizmoBusy || ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 
     const bool textureDragging = handleTextureDrag(origin, size, hovered, gizmoBusy);
     const bool surfaceDragging = textureDragging || handleSurfaceDrag(origin, size, hovered, gizmoBusy);
@@ -332,6 +333,7 @@ void Application::drawViewport() {
         m_overlayButtons.clear();
         drawWelcome(origin, size);
     } else {
+        drawRegion(origin, size);
         drawCompareControls(origin, size); // çizgi araç çubuklarının altından geçer
         drawViewportOverlay(origin, size);
         drawViewCube(origin, size);
@@ -1343,7 +1345,7 @@ void Application::drawToolStrip(const ImVec2& at, float maxHeight) {
         } else if (t.id == 5) toggleMaterialPicker();
         else m_s.showDimensions = !m_s.showDimensions;
     }
-    ui::EndOverlay("##tools");
+    m_toolStripRight = ui::EndOverlay("##tools").z;
 }
 
 // Görüntünün üstündeki sabit araçlar: sol üstte nasıl bakıldığı (mod, kamera, yapışma), sol kenarda araçlar,
@@ -1444,6 +1446,14 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
     ImGui::SameLine();
     if (ui::ToolButton(ICON_IMAGES, labels ? "Çekimler" : nullptr, "Kayıtlı kameralar ve görüntü geçmişi (C)", m_s.showShots, btn)) m_s.showShots = !m_s.showShots;
     ImGui::SameLine();
+    if (!raster) {
+        if (ui::ToolButton(ICON_CROP, nullptr, "Bölge: yalnız çizdiğiniz dikdörtgeni render eder (B)", m_s.region.on || m_s.regionDraw, btn)) toggleRegion();
+        remember("#bölge");
+        ImGui::SameLine();
+        if (ui::ToolButton(ICON_AREA_CHART, nullptr, "Histogram: parlaklık dağılımı, patlayan ve kararan yerler (J)", m_s.showHistogram, btn)) toggleHistogram();
+        remember("#histogram");
+        ImGui::SameLine();
+    }
     {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         // Genişlik en az üç haneli sayıya göre: örnek arttıkça düğmeler yerinden oynamasın.
@@ -1477,17 +1487,31 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
         ImGui::EndPopup();
     }
 
-    // İstenen cihaz kullanılamadıysa (açılamadı ya da sahnede GPU'nun desteklemediği hacim var) neden.
-    if (!raster && !st.deviceNote.empty()) {
+    // İstenen cihaz kullanılamadıysa (açılamadı ya da sahnede GPU'nun desteklemediği bir özellik var) nedeni;
+    // ekran kartı ilk kullanıma hazırlanıyorsa bilgi.
+    // Karşılaştırma çubuğu aynı yükseklikte ortada durur: kart ve notlar onun altına iner.
+    const float compareBar = m_s.compare.on ? ImGui::GetFrameHeight() + 14.0f : 0.0f;
+    const float underBar = drawHistogram(ImVec2(right.z, right.w + 8.0f + compareBar));
+    if (!raster && st.devicePreparing && st.devicePreparingSeconds > 2.0) {
+        char prep[160];
+        std::snprintf(prep, sizeof(prep), "Ekran kartı ilk kullanıma hazırlanıyor (%d sn), şimdilik işlemci çiziyor",
+                      static_cast<int>(st.devicePreparingSeconds));
+        const ImVec2 tn = ImGui::CalcTextSize(prep);
+        const ImVec2 np(origin.x + size.x - tn.x - 20.0f, underBar + 12.0f);
+        dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 4.0f), ImVec2(np.x + tn.x + 8.0f, np.y + tn.y + 4.0f), ui::col(pal.bg1, 0.95f), 6.0f);
+        dl->AddText(np, ui::col(pal.textDim), prep);
+    } else if (!raster && !st.deviceNote.empty()) {
         const ImVec2 tn = ImGui::CalcTextSize(st.deviceNote.c_str());
-        const ImVec2 np(origin.x + size.x - tn.x - 20.0f, right.w + 12.0f);
+        const ImVec2 np(origin.x + size.x - tn.x - 20.0f, underBar + 12.0f);
         dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 4.0f), ImVec2(np.x + tn.x + 8.0f, np.y + tn.y + 4.0f), ui::col(pal.bg1, 0.95f), 6.0f);
         dl->AddText(np, ui::col(pal.warning), st.deviceNote.c_str());
     }
 
     // Odak / yansıma / etiket seçme modu ipucu.
-    if (m_s.pickFocus || m_s.pickHighlight || m_s.pickPivot || m_s.placingLabel >= 0) {
-        const char* msg = m_s.pickPivot
+    if (m_s.pickFocus || m_s.pickHighlight || m_s.pickPivot || m_s.placingLabel >= 0 || m_s.regionDraw) {
+        const char* msg = m_s.regionDraw
+                              ? ICON_CROP "  Render edilecek bölgeyi köşeden köşeye sürükleyin  (Esc: vazgeç)"
+                          : m_s.pickPivot
                               ? ICON_CROSSHAIR "  Pivotun olacağı noktaya tıklayın  (Esc: vazgeç)"
                           : m_s.placingLabel >= 0
                               ? ICON_TAG "  Etiketin merkezine tıklayın  (Shift: devam, Esc: vazgeç)"

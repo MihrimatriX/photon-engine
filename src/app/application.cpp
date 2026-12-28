@@ -187,6 +187,8 @@ void Application::addRecent(const std::string& path) {
 }
 
 Application::~Application() {
+    // Ekran kartı hazırlığı ya da süren bir kayıt kapanışı uzatabilir: pencere hemen kaybolsun.
+    if (m_window) glfwHideWindow(m_window);
     for (AsyncJob& job : m_jobs) job.result.wait(); // yazılmakta olan otomatik kayıt geride kalmasın
     if (m_cleanExit) discardRecovery();
     m_liveLink.stop();
@@ -369,6 +371,8 @@ void Application::loadAssets() {
     loadImageStyles();
     scanEnvironments();
     scanFolderAssets();
+    m_historyOnDisk = m_opts.screenshotPath.empty() || m_opts.uiState == "history";
+    loadHistory();
 
     std::string studioHdr;
     for (const auto& e : m_s.environments)
@@ -540,7 +544,9 @@ void Application::handleShortcuts() {
     if (pressed(ImGuiKey_A) && shift) frameAll();
     if (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)) deleteSelection();
     if (pressed(ImGuiKey_Escape)) {
-        if (m_s.pickHighlight || m_s.pickFocus || m_s.pickPivot || m_s.placingLabel >= 0) {
+        if (m_s.regionDraw) {
+            m_s.regionDraw = m_regionDragging = false;
+        } else if (m_s.pickHighlight || m_s.pickFocus || m_s.pickPivot || m_s.placingLabel >= 0) {
             m_s.pickHighlight = m_s.pickFocus = m_s.pickPivot = false;
             m_s.placingLabel = -1;
         } else if (m_s.materialPick || m_s.textureTool || m_s.showArray) {
@@ -577,6 +583,8 @@ void Application::handleShortcuts() {
     if (pressed(ImGuiKey_C)) m_s.showShots = !m_s.showShots;
     if (pressed(ImGuiKey_K)) takeSnapshot();
     if (pressed(ImGuiKey_X)) toggleCompare();
+    if (pressed(ImGuiKey_B)) toggleRegion();
+    if (pressed(ImGuiKey_J)) toggleHistogram();
     if (shift) return; // Shift + rakam: çekimler
     if (pressed(ImGuiKey_1)) applyCameraPreset("front");
     if (pressed(ImGuiKey_2)) applyCameraPreset("side");
@@ -591,24 +599,27 @@ void Application::uploadViewportFrame() {
         if (m_useGpuViewTex && m_gpuViewTex && m_raster.canTonemap() && !isOcioToneMap(m_s.settings.tmo) &&
             m_s.imager.isIdentity()) {
             const float ev = m_s.settings.displayEV();
-            if (m_s.settings.tmo != m_lastGpuTmo || ev != m_lastGpuEv) {
-                const unsigned int tex = m_raster.retonemapHdr(m_s.settings.tmo, ev);
+            if (m_s.settings.tmo != m_lastGpuTmo || ev != m_lastGpuEv || m_s.showClipping != m_lastGpuClip) {
+                const unsigned int tex = m_raster.retonemapHdr(m_s.settings.tmo, ev, m_s.showClipping);
                 if (tex) {
                     m_gpuViewTex = tex;
                     m_lastGpuTmo = m_s.settings.tmo;
                     m_lastGpuEv = ev;
+                    m_lastGpuClip = m_s.showClipping;
                 }
             }
         }
         return;
     }
+    m_histogram = f.histogram;
     if (!f.hdrRgba.empty() && m_rasterOk && m_raster.canTonemap()) {
-        const unsigned int tex = m_raster.tonemapHdr(f.hdrRgba.data(), f.width, f.height, f.tmo, f.exposure);
+        const unsigned int tex = m_raster.tonemapHdr(f.hdrRgba.data(), f.width, f.height, f.tmo, f.exposure, f.showClipping);
         if (tex) {
             m_gpuViewTex = tex;
             m_useGpuViewTex = true;
             m_lastGpuTmo = f.tmo;
             m_lastGpuEv = f.exposure;
+            m_lastGpuClip = f.showClipping;
             m_viewHasAlpha = f.hasAlpha;
             return;
         }
@@ -708,6 +719,8 @@ void Application::frame(float dt) {
     m_s.viewport.setSettings(m_s.settings);
     m_s.viewport.setDenoise(m_s.denoise);
     m_s.viewport.setTargetSpp(m_s.previewSpp);
+    m_s.viewport.setRegion(m_s.region);
+    m_s.viewport.setInspect(m_s.showHistogram, m_s.showClipping);
     m_s.viewport.setDevice(m_s.output.device);
     m_s.viewport.setTransparentPreview(m_s.environment.background.mode == Background::Mode::Transparent);
     // GPU modlarında ışın izleyici durur (CPU boşa yanmasın); sahne yine derlenir (seçim ışınları için).

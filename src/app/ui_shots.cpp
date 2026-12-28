@@ -3,8 +3,9 @@
 // Çekim = kayıtlı kamera + küçük resim (Lumion ve Twinmotion'ın çekim şeridi, KeyShot'ın kamera listesi).
 // Küçük resimler gerçek zamanlı GPU görünümüyle, çıktının en-boy oranında çizilir: sahne değişince
 // kendiliğinden tazelenir, render'ı bekletmez. Geçmiş, saklanan viewport görüntülerini ve biten son
-// render'ları tutar (yalnız bu oturumda); seçilen görüntü canlı görüntüyle ya da bir başkasıyla
-// sürüklenen bir çizgiyle karşılaştırılır (Corona ve V-Ray'in kare penceresi gibi).
+// render'ları tutar ve kullanıcı klasörüne yazar (render_history.h): program kapanıp açılınca durur. Seçilen
+// görüntü canlı görüntüyle ya da bir başkasıyla sürüklenen bir çizgiyle, istenirse dördü birden kesişen iki
+// çizgiyle karşılaştırılır (Corona ve V-Ray'in kare penceresi gibi).
 #include "app/application.h"
 #include "app/ui_common.h"
 #include "core/color/transfer.h"
@@ -25,7 +26,6 @@ namespace photon {
 
 namespace {
 
-constexpr size_t kMaxSnapshots = 16;
 constexpr const char* kPayloadShot = "PHOTON_SHOT";
 
 uint64_t hashBytes(uint64_t h, const void* data, size_t n) {
@@ -290,28 +290,115 @@ void Application::drawShots() {
 
 // ── Görüntü geçmişi ──────────────────────────────────────────────────────
 
-const AppState::Snapshot* Application::findSnapshot(int id) const {
-    for (const AppState::Snapshot& s : m_s.snapshots)
+AppState::Snapshot* Application::findSnapshot(int id) {
+    for (AppState::Snapshot& s : m_s.snapshots)
         if (s.id == id) return &s;
     return nullptr;
 }
 
-void Application::addSnapshot(const std::string& name, const std::string& info, TexturePtr tex, const OrbitCamera& cam, bool final) {
+bool Application::inCompare(int id) const {
+    const AppState::Compare& c = m_s.compare;
+    return c.on && (id == c.a || id == c.b || (c.quad && (id == c.c || id == c.d)));
+}
+
+void Application::addSnapshot(const std::string& name, const std::string& info, std::vector<uint8_t> px, int w, int h, const OrbitCamera& cam, bool final) {
     AppState::Snapshot s;
     s.id = m_s.nextSnapshotId++;
-    s.name = name.empty() ? "Görüntü " + std::to_string(s.id) : name;
+    s.name = name;
+    for (int n = 1; s.name.empty(); ++n) {
+        const std::string candidate = "Görüntü " + std::to_string(n);
+        if (std::none_of(m_s.snapshots.begin(), m_s.snapshots.end(), [&](const AppState::Snapshot& o) { return o.name == candidate; })) s.name = candidate;
+    }
     s.info = info;
-    s.tex = std::move(tex);
+    s.tex = makeTexture(px, w, h);
+    int tw = 0, th = 0;
+    const std::vector<uint8_t> small = RenderHistory::thumbnail(px, w, h, tw, th);
+    s.thumb = makeTexture(small, tw, th);
     s.cam = cam;
     s.final = final;
+    const int id = s.id;
+    HistoryEntry e;
+    e.id = m_history.newId();
+    e.name = s.name;
+    e.info = s.info;
+    e.project = m_s.projectPath.empty() ? std::string() : ui::fileName(m_s.projectPath);
+    e.final = final;
+    e.camera = cameraJson(cam);
     m_s.snapshots.insert(m_s.snapshots.begin(), std::move(s));
-    // En eskiler düşer; karşılaştırılanlar kalır.
-    while (m_s.snapshots.size() > kMaxSnapshots) {
-        auto it = std::find_if(m_s.snapshots.rbegin(), m_s.snapshots.rend(), [&](const AppState::Snapshot& o) {
-            return !m_s.compare.on || (o.id != m_s.compare.a && o.id != m_s.compare.b);
-        });
+    // En eskiler düşer (diskten de); karşılaştırılanlar kalır.
+    while (m_s.snapshots.size() > RenderHistory::kMaxEntries) {
+        auto it = std::find_if(m_s.snapshots.rbegin(), m_s.snapshots.rend(), [&](const AppState::Snapshot& o) { return !inCompare(o.id); });
+        if (it == m_s.snapshots.rend()) break;
         m_s.snapshots.erase(std::next(it).base());
     }
+    if (!m_historyOnDisk) return;
+    runAsync("Geçmişe yazılıyor…", [this, e, id, w, h, px = std::move(px)]() -> std::function<void()> {
+        const bool ok = m_history.save(e, px, w, h);
+        return [this, e, id, ok] {
+            const auto it = std::find_if(m_s.snapshots.begin(), m_s.snapshots.end(), [&](const AppState::Snapshot& o) { return o.id == id; });
+            if (it == m_s.snapshots.end()) { // yazılırken silindi
+                m_history.remove(e.id);
+            } else if (ok) {
+                it->disk = e;
+                if (it->name != e.name) saveSnapshotName(*it); // yazılırken adı değişti
+            } else {
+                setStatus("Görüntü geçmiş klasörüne yazılamadı; program kapanınca silinecek", true);
+            }
+        };
+    });
+}
+
+void Application::loadHistory() {
+    if (!m_historyOnDisk) return;
+    runAsync("Geçmiş okunuyor…", [this]() -> std::function<void()> {
+        struct Item { HistoryEntry e; std::vector<uint8_t> px; int w = 0, h = 0; };
+        auto items = std::make_shared<std::vector<Item>>();
+        for (HistoryEntry& e : m_history.list()) {
+            Item it;
+            if (!loadRGBA8(m_history.thumbPath(e.id), it.px, it.w, it.h)) continue;
+            it.e = std::move(e);
+            items->push_back(std::move(it));
+        }
+        return [this, items] {
+            for (Item& it : *items) {
+                AppState::Snapshot s;
+                s.id = m_s.nextSnapshotId++;
+                s.name = it.e.name;
+                s.info = it.e.info;
+                s.final = it.e.final;
+                s.thumb = makeTexture(it.px, it.w, it.h);
+                try {
+                    if (it.e.camera.is_object()) readCamera(it.e.camera, s.cam);
+                } catch (const nlohmann::json::exception&) {
+                    s.cam = m_s.camera;
+                }
+                s.disk = std::move(it.e);
+                m_s.snapshots.push_back(std::move(s));
+            }
+        };
+    });
+}
+
+const TexturePtr& Application::snapshotTexture(AppState::Snapshot& s) {
+    if (s.tex) return s.tex;
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    if (!s.disk.id.empty() && loadRGBA8(m_history.imagePath(s.disk.id), px, w, h)) s.tex = makeTexture(px, w, h);
+    else s.tex = s.thumb; // dosya elle silinmiş: küçük resimle idare et
+    return s.tex;
+}
+
+void Application::saveSnapshotName(AppState::Snapshot& s) {
+    s.disk.name = s.name;
+    if (!s.disk.id.empty()) m_history.writeInfo(s.disk);
+}
+
+void Application::removeSnapshots(const std::vector<int>& ids) {
+    std::erase_if(m_s.snapshots, [&](const AppState::Snapshot& s) {
+        if (std::find(ids.begin(), ids.end(), s.id) == ids.end()) return false;
+        if (!s.disk.id.empty()) m_history.remove(s.disk.id);
+        return true;
+    });
 }
 
 void Application::takeSnapshot() {
@@ -325,7 +412,7 @@ void Application::takeSnapshot() {
         if (px.empty()) return;
         for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
         addSnapshot({}, std::string(viewModeName(m_s.viewMode)) + "  ·  " + std::to_string(w) + " × " + std::to_string(h),
-                    makeTexture(px, w, h), cam, false);
+                    std::move(px), w, h, cam, false);
         setStatus(done);
         return;
     }
@@ -344,13 +431,16 @@ void Application::takeSnapshot() {
         int w = 0, h = 0;
         std::vector<uint8_t> px = encodeForScreen(*hdr, alpha.get(), imager, tmo, ev, 1920, w, h);
         return [this, px = std::move(px), w, h, info, cam, done] {
-            addSnapshot({}, info, makeTexture(px, w, h), cam, false);
+            addSnapshot({}, info, px, w, h, cam, false);
             setStatus(done);
         };
     });
 }
 
 void Application::tickFinalSnapshot() {
+    // Karşılaştırılmayan görüntülerin tam boyu bellekte durmaz; dosyası varsa gerekince yine okunur.
+    for (AppState::Snapshot& s : m_s.snapshots)
+        if (s.tex && !s.disk.id.empty() && !inCompare(s.id)) s.tex.reset();
     FinalRenderJob& job = m_s.finalJob;
     if (!m_finalPending || job.active) return;
     const FinalPending f = std::move(*m_finalPending);
@@ -368,7 +458,7 @@ void Application::tickFinalSnapshot() {
         int w = 0, h = 0;
         // Görüntüleyici render sırasında uygulandı: burada yalnız ton eğrisi.
         std::vector<uint8_t> px = encodeForScreen(*shown, alpha.get(), ImagerSettings{}, f.tmo, f.ev, 1920, w, h);
-        return [this, px = std::move(px), w, h, info, f] { addSnapshot(f.name, info, makeTexture(px, w, h), f.cam, true); };
+        return [this, px = std::move(px), w, h, info, f] { addSnapshot(f.name, info, px, w, h, f.cam, true); };
     });
 }
 
@@ -376,21 +466,22 @@ void Application::drawSnapshotCards(float height) {
     const ui::Palette& pal = ui::palette();
     if (m_s.snapshots.empty()) {
         ui::Hint("K ile viewport'taki görüntüyü saklayın, bir şeyi değiştirin, X ile ikisini yan yana karşılaştırın. Biten son "
-                 "render'lar buraya kendiliğinden eklenir. Geçmiş program kapanınca silinir; saklamak için sağ tık → PNG.");
+                 "render'lar buraya kendiliğinden eklenir. Son 60 görüntü program kapanınca da durur.");
         return;
     }
-    int remove = 0;
+    std::vector<int> remove;
     AppState::Compare& cmp = m_s.compare;
     for (size_t i = 0; i < m_s.snapshots.size(); ++i) {
         AppState::Snapshot& s = m_s.snapshots[i];
         if (i) ImGui::SameLine(0, 8);
         ImGui::PushID(s.id);
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float w = height * std::clamp(static_cast<float>(s.tex->w) / static_cast<float>(std::max(1, s.tex->h)), 0.5f, 2.4f);
-        const bool isA = cmp.on && cmp.a == s.id, isB = cmp.on && cmp.b == s.id;
-        if (ui::ThumbCard("snap", s.tex->id, s.name.c_str(), ImVec2(w, height), isA || isB, pal.bg3)) {
+        const float w = height * std::clamp(static_cast<float>(s.thumb->w) / static_cast<float>(std::max(1, s.thumb->h)), 0.5f, 2.4f);
+        const char* side = !inCompare(s.id) ? nullptr : cmp.a == s.id ? "A" : cmp.b == s.id ? "B" : cmp.c == s.id ? "C" : "D";
+        if (ui::ThumbCard("snap", s.thumb->id, s.name.c_str(), ImVec2(w, height), side != nullptr, pal.bg3)) {
+            for (int* other : {&cmp.b, &cmp.c, &cmp.d})
+                if (*other == s.id) *other = 0;
             cmp.a = s.id;
-            if (cmp.b == s.id) cmp.b = 0;
             cmp.on = true;
         }
         const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -398,14 +489,20 @@ void Application::drawSnapshotCards(float height) {
         if (ImGui::BeginPopupContextItem("snapctx")) {
             ImGui::SetNextItemWidth(220.0f);
             ImGui::InputText("##snapname", &s.name);
+            if (ImGui::IsItemDeactivatedAfterEdit()) saveSnapshotName(s);
             ImGui::TextColored(pal.textDim, "%s", s.info.c_str());
+            if (!s.disk.project.empty()) ImGui::TextColored(pal.textDim, "Proje: %s", s.disk.project.c_str());
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_COLUMNS_2 "  Canlı görüntüyle karşılaştır")) {
                 cmp.on = true;
                 cmp.a = s.id;
                 cmp.b = 0;
             }
-            if (ImGui::MenuItem("      Karşılaştırmada B tarafına koy", nullptr, isB, cmp.on && !isA)) cmp.b = s.id;
+            if (ImGui::MenuItem("      Karşılaştırmada B tarafına koy", nullptr, cmp.on && cmp.b == s.id, cmp.on && cmp.a != s.id)) cmp.b = s.id;
+            if (cmp.on && cmp.quad && cmp.a != s.id) {
+                if (ImGui::MenuItem("      C tarafına koy", nullptr, cmp.c == s.id)) cmp.c = s.id;
+                if (ImGui::MenuItem("      D tarafına koy", nullptr, cmp.d == s.id)) cmp.d = s.id;
+            }
             if (ImGui::MenuItem(ICON_CAMERA "  Kamerasına dön")) {
                 m_s.camera = s.cam;
                 m_s.camera.turntable = false;
@@ -415,22 +512,27 @@ void Application::drawSnapshotCards(float height) {
                 FileDialogFilter f[] = {{"PNG", "*.png"}};
                 if (showFileDialog(path, FileDialogMode::Save, "Görüntüyü kaydet", f, 1)) {
                     int tw = 0, th = 0;
-                    const std::vector<uint8_t> px = readTexture(s.tex->id, tw, th, false);
+                    const std::vector<uint8_t> px = readTexture(snapshotTexture(s)->id, tw, th, false);
                     const bool ok = saveRGBA8PNG(px.data(), tw, th, path, false);
                     setStatus(ok ? "Kaydedildi: " + path : "Kaydedilemedi: " + path, !ok);
                 }
             }
             ImGui::Separator();
-            if (ImGui::MenuItem(ICON_TRASH_2 "  Sil")) remove = s.id;
+            if (ImGui::MenuItem(ICON_TRASH_2 "  Sil")) remove.push_back(s.id);
+            if (ImGui::BeginMenu("      Geçmişi temizle")) {
+                if (ImGui::MenuItem(("Evet, " + std::to_string(m_s.snapshots.size()) + " görüntüyü de sil").c_str()))
+                    for (const AppState::Snapshot& o : m_s.snapshots) remove.push_back(o.id);
+                ImGui::EndMenu();
+            }
             ImGui::EndPopup();
         }
         ui::Tooltip((s.info + "\nTık: karşılaştır.  Sağ tık: ad, kamera, kaydet, sil").c_str());
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        if (isA || isB) tag(dl, ImVec2(at.x + 5.0f, at.y + 5.0f), isA ? "A" : "B", ui::col(pal.accent), ui::col(pal.onAccent));
+        if (side) tag(dl, ImVec2(at.x + 5.0f, at.y + 5.0f), side, ui::col(pal.accent), ui::col(pal.onAccent));
         else if (s.final) tag(dl, ImVec2(at.x + 5.0f, at.y + 5.0f), ICON_CLAPPERBOARD, IM_COL32(0, 0, 0, 150), IM_COL32(255, 255, 255, 230));
         ImGui::PopID();
     }
-    if (remove) std::erase_if(m_s.snapshots, [&](const AppState::Snapshot& s) { return s.id == remove; });
+    if (!remove.empty()) removeSnapshots(remove);
 }
 
 // ── A/B karşılaştırma ────────────────────────────────────────────────────
@@ -450,30 +552,52 @@ void Application::toggleCompare() {
     c.on = true;
 }
 
+void Application::setCompareQuad(bool quad) {
+    AppState::Compare& c = m_s.compare;
+    c.quad = quad;
+    if (!quad) return;
+    // Boş köşeler: canlı görüntü sağ altta kalır, ötekiler en yeni görüntülerle dolar.
+    std::vector<int> next;
+    for (const AppState::Snapshot& s : m_s.snapshots)
+        if (s.id != c.a && s.id != c.b) next.push_back(s.id);
+    size_t i = 0;
+    for (int* slot : {&c.b, &c.c})
+        if (!findSnapshot(*slot) || *slot == c.a || (slot == &c.c && *slot == c.b)) *slot = i < next.size() ? next[i++] : 0;
+    if (!findSnapshot(c.d) || c.d == c.a || c.d == c.b || c.d == c.c) c.d = 0;
+}
+
 void Application::drawCompareImages(const ImVec2& origin, const ImVec2& size) {
     AppState::Compare& c = m_s.compare;
     if (!c.on) return;
-    const AppState::Snapshot* a = findSnapshot(c.a);
+    AppState::Snapshot* a = findSnapshot(c.a);
     if (!a) { // silinmiş
         c.on = false;
         return;
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 end(origin.x + size.x, origin.y + size.y);
-    const ImVec2 at(origin.x + size.x * c.split, origin.y + size.y * c.split);
-    auto draw = [&](const AppState::Snapshot& s, const ImVec2& c0, const ImVec2& c1) {
+    const ImVec2 at(origin.x + size.x * c.split, origin.y + size.y * (c.quad ? c.splitY : c.split));
+    auto draw = [&](AppState::Snapshot& s, const ImVec2& c0, const ImVec2& c1) {
+        const TexturePtr& tex = snapshotTexture(s);
         // Kamera dikey görüş açısını korur: yükseklikler ortak, genişlik görüntünün oranından gelir.
-        const float w = size.y * static_cast<float>(s.tex->w) / static_cast<float>(std::max(1, s.tex->h));
+        const float w = size.y * static_cast<float>(tex->w) / static_cast<float>(std::max(1, tex->h));
         const ImVec2 p0(origin.x + (size.x - w) * 0.5f, origin.y), p1(p0.x + w, end.y);
         dl->PushClipRect(c0, c1, true);
         dl->AddRectFilled(c0, c1, ui::col(ui::palette().bg0));
         if (m_checkerTex)
             dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(m_checkerTex)), p0, p1, ImVec2(0, 0), ImVec2(w / 16.0f, size.y / 16.0f));
-        dl->AddImage(s.tex->im(), p0, p1);
+        dl->AddImage(tex->im(), p0, p1);
         dl->PopClipRect();
     };
+    if (c.quad) {
+        draw(*a, origin, at);
+        if (AppState::Snapshot* s = findSnapshot(c.b)) draw(*s, ImVec2(at.x, origin.y), ImVec2(end.x, at.y));
+        if (AppState::Snapshot* s = findSnapshot(c.c)) draw(*s, ImVec2(origin.x, at.y), ImVec2(at.x, end.y));
+        if (AppState::Snapshot* s = findSnapshot(c.d)) draw(*s, at, end);
+        return;
+    }
     draw(*a, origin, c.horizontal ? ImVec2(end.x, at.y) : ImVec2(at.x, end.y));
-    if (const AppState::Snapshot* b = c.b ? findSnapshot(c.b) : nullptr)
+    if (AppState::Snapshot* b = findSnapshot(c.b))
         draw(*b, c.horizontal ? ImVec2(origin.x, at.y) : ImVec2(at.x, origin.y), end);
 }
 
@@ -484,34 +608,69 @@ void Application::drawCompareControls(const ImVec2& origin, const ImVec2& size) 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 end(origin.x + size.x, origin.y + size.y);
 
-    // Bölme çizgisi: tutulan şerit çizgiden geniş.
-    const float grab = 7.0f;
-    const ImVec2 at(origin.x + size.x * c.split, origin.y + size.y * c.split);
-    ImGui::SetCursorScreenPos(c.horizontal ? ImVec2(origin.x, at.y - grab) : ImVec2(at.x - grab, origin.y));
-    ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("##split", c.horizontal ? ImVec2(size.x, grab * 2.0f) : ImVec2(grab * 2.0f, size.y));
-    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
-    if (hot) ImGui::SetMouseCursor(c.horizontal ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_ResizeEW);
-    if (ImGui::IsItemActive()) {
-        const ImVec2 m = ImGui::GetIO().MousePos;
-        c.split = std::clamp(c.horizontal ? (m.y - origin.y) / size.y : (m.x - origin.x) / size.x, 0.02f, 0.98f);
+    // Bölme çizgileri: tutulan şerit çizgiden geniş. Dörtlü düzende iki çizgi ve kesiştikleri düğme.
+    const float grab = 7.0f, knob = 11.0f;
+    const ImVec2 at(origin.x + size.x * c.split, origin.y + size.y * (c.quad ? c.splitY : c.split));
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const float mx = std::clamp((mouse.x - origin.x) / size.x, 0.02f, 0.98f), my = std::clamp((mouse.y - origin.y) / size.y, 0.02f, 0.98f);
+    const bool vertical = c.quad || !c.horizontal, horizontal = c.quad || c.horizontal;
+    bool hotX = false, hotY = false;
+    if (c.quad) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x - knob, at.y - knob));
+        ImGui::InvisibleButton("##splitxy", ImVec2(knob * 2.0f, knob * 2.0f));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+            hotX = hotY = true;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        }
+        if (ImGui::IsItemActive()) c.split = mx, c.splitY = my;
     }
-    const ImVec2 l0 = c.horizontal ? ImVec2(origin.x, at.y) : ImVec2(at.x, origin.y);
-    const ImVec2 l1 = c.horizontal ? ImVec2(end.x, at.y) : ImVec2(at.x, end.y);
-    dl->AddLine(l0, l1, IM_COL32(0, 0, 0, 110), 4.0f);
-    dl->AddLine(l0, l1, hot ? ui::col(pal.accent) : IM_COL32(255, 255, 255, 230), 1.5f);
-    const ImVec2 mid = c.horizontal ? ImVec2(origin.x + size.x * 0.5f, at.y) : ImVec2(at.x, origin.y + size.y * 0.5f);
-    dl->AddCircleFilled(mid, 9.0f, hot ? ui::col(pal.accent) : IM_COL32(255, 255, 255, 235), 24);
+    if (vertical) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x - grab, origin.y));
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##split", ImVec2(grab * 2.0f, size.y));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+            hotX = true;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        }
+        if (ImGui::IsItemActive()) c.split = mx;
+    }
+    if (horizontal) {
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, at.y - grab));
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##splith", ImVec2(size.x, grab * 2.0f));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+            hotY = true;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        }
+        if (ImGui::IsItemActive()) (c.quad ? c.splitY : c.split) = my;
+    }
+    const auto drawLine = [&](const ImVec2& l0, const ImVec2& l1, bool hot) {
+        dl->AddLine(l0, l1, IM_COL32(0, 0, 0, 110), 4.0f);
+        dl->AddLine(l0, l1, hot ? ui::col(pal.accent) : IM_COL32(255, 255, 255, 230), 1.5f);
+    };
+    if (vertical) drawLine(ImVec2(at.x, origin.y), ImVec2(at.x, end.y), hotX);
+    if (horizontal) drawLine(ImVec2(origin.x, at.y), ImVec2(end.x, at.y), hotY);
+    const ImVec2 mid = c.quad ? at : c.horizontal ? ImVec2(origin.x + size.x * 0.5f, at.y) : ImVec2(at.x, origin.y + size.y * 0.5f);
+    dl->AddCircleFilled(mid, 9.0f, hotX || hotY ? ui::col(pal.accent) : IM_COL32(255, 255, 255, 235), 24);
     const float fh = ImGui::GetFontSize();
     const ImU32 fg = ui::col(pal.onAccent), bg = ui::col(pal.accent);
-    tag(dl, c.horizontal ? ImVec2(mid.x - 8.0f, mid.y - fh - 16.0f) : ImVec2(mid.x - fh - 20.0f, mid.y - fh * 0.5f - 1.0f), "A", bg, fg);
-    tag(dl, c.horizontal ? ImVec2(mid.x - 8.0f, mid.y + 13.0f) : ImVec2(mid.x + 14.0f, mid.y - fh * 0.5f - 1.0f), "B", bg, fg);
+    if (c.quad) {
+        tag(dl, ImVec2(mid.x - fh - 20.0f, mid.y - fh - 16.0f), "A", bg, fg);
+        tag(dl, ImVec2(mid.x + 14.0f, mid.y - fh - 16.0f), "B", bg, fg);
+        tag(dl, ImVec2(mid.x - fh - 20.0f, mid.y + 13.0f), "C", bg, fg);
+        tag(dl, ImVec2(mid.x + 14.0f, mid.y + 13.0f), "D", bg, fg);
+    } else {
+        tag(dl, c.horizontal ? ImVec2(mid.x - 8.0f, mid.y - fh - 16.0f) : ImVec2(mid.x - fh - 20.0f, mid.y - fh * 0.5f - 1.0f), "A", bg, fg);
+        tag(dl, c.horizontal ? ImVec2(mid.x - 8.0f, mid.y + 13.0f) : ImVec2(mid.x + 14.0f, mid.y - fh * 0.5f - 1.0f), "B", bg, fg);
+    }
 
-    // Seçim çubuğu: A | yön | B | kapat (araç çubuğunun altında, ortada).
+    // Seçim çubuğu: taraflar | yön ya da dörtlü düzen | kapat (araç çubuğunun altında, ortada).
     const float btn = ImGui::GetFrameHeight();
-    const float combo = std::clamp((size.x - 190.0f) * 0.5f, 70.0f, 190.0f);
-    const float barW = combo * 2.0f + btn * 2.0f + 72.0f;
-    const ImVec2 p(origin.x + std::max(6.0f, (size.x - barW) * 0.5f), origin.y + 58.0f);
+    const float sides = c.quad ? 4.0f : 2.0f, letter = ImGui::CalcTextSize("D").x + 12.0f, buttons = c.quad ? 2.0f : 3.0f;
+    const float left = std::max(origin.x + 6.0f, m_toolStripRight + 8.0f), room = end.x - 10.0f - left;
+    const float combo = std::clamp((room - 14.0f - buttons * (btn + 6.0f)) / sides - letter, 56.0f, 190.0f);
+    const float barW = (combo + letter) * sides + buttons * (btn + 6.0f) + 14.0f;
+    const ImVec2 p(std::max(left, std::min(origin.x + (size.x - barW) * 0.5f, end.x - 10.0f - barW)), origin.y + 58.0f);
     dl->AddRectFilled(p, ImVec2(p.x + barW, p.y + btn + 10.0f), ui::col(pal.bg1, 0.94f), 8.0f);
     dl->AddRect(p, ImVec2(p.x + barW, p.y + btn + 10.0f), ui::col(pal.border), 8.0f);
     ImGui::SetCursorScreenPos(ImVec2(p.x + 10.0f, p.y + 5.0f));
@@ -530,16 +689,24 @@ void Application::drawCompareControls(const ImVec2& origin, const ImVec2& size) 
             ImGui::EndCombo();
         }
     };
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(pal.accent, "A");
-    ImGui::SameLine(0, 6);
-    side("##cmpa", c.a, false);
-    ImGui::SameLine(0, 6);
-    if (ui::IconButton(ICON_ROTATE_CW, c.horizontal ? "Çizgiyi dikey yap" : "Çizgiyi yatay yap", false, btn)) c.horizontal = !c.horizontal;
-    ImGui::SameLine(0, 6);
-    ImGui::TextColored(pal.accent, "B");
-    ImGui::SameLine(0, 6);
-    side("##cmpb", c.b, true);
+    const auto slot = [&](const char* name, const char* id, int& value, bool live) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(pal.accent, "%s", name);
+        ImGui::SameLine(0, 6);
+        side(id, value, live);
+        ImGui::SameLine(0, 6);
+    };
+    slot("A", "##cmpa", c.a, false);
+    slot("B", "##cmpb", c.b, true);
+    if (c.quad) {
+        slot("C", "##cmpc", c.c, true);
+        slot("D", "##cmpd", c.d, true);
+    } else {
+        if (ui::IconButton(ICON_ROTATE_CW, c.horizontal ? "Çizgiyi dikey yap" : "Çizgiyi yatay yap", false, btn)) c.horizontal = !c.horizontal;
+        ImGui::SameLine(0, 6);
+    }
+    if (ui::IconButton(ICON_LAYOUT_GRID, c.quad ? "İki görüntüye dön" : "Dört görüntüyü birden karşılaştır", c.quad, btn)) setCompareQuad(!c.quad);
+    m_viewWidgets.emplace_back("quad", ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f));
     ImGui::SameLine(0, 6);
     if (ui::IconButton(ICON_X, "Karşılaştırmayı kapat (X ya da Esc)", false, btn)) c.on = false;
     ImGui::EndGroup();

@@ -230,6 +230,18 @@ Render, seçilen RenderDevice üzerinde Etkileşimli modlu bir RenderSession ile
 değiştiğinde yüklenir (sürüm sayacı): kamera hareketi bir GPU cihazında yeniden yükleme
 gerektirmez.
 
+### `src/app/render_history.cpp`
+
+render_history.cpp — Geçmiş dosyalarının yazılması, listelenmesi ve silinmesi.
+
+### `src/app/render_history.h`
+
+render_history.h — Görüntü geçmişinin diskteki hâli (kullanıcı klasörü / history).
+
+Her görüntü üç dosyadır: <kimlik>.png (tam), <kimlik>_t.png (kart için küçük) ve <kimlik>.json (ad,
+bilgi, kamera, proje). JSON en son yazılır: yarım kalan bir kayıt listede görünmez. Sınıf GL ya da
+ImGui bilmez; çağrıları arka planda yapılabilir.
+
 ### `src/app/scene_ops.cpp`
 
 scene_ops.cpp — Belge üzerindeki tüm işlemler: sahne derleme, geri al/yinele,
@@ -288,6 +300,13 @@ ui_common.cpp — Panel başlığı, küçük resim kartı ve TRS ayrıştırma/
 ui_common.h — Panellerin paylaştığı küçük yardımcılar: küçük
 resim kartı, dönüşümü konum/dönüş/ölçeğe ayırma ve geri birleştirme.
 
+### `src/app/ui_histogram.cpp`
+
+ui_histogram.cpp — Viewport'un sağ üstünde histogram kartı ve kırpılma göstergesi.
+
+Değerler ekranda görülen (ton eşlenmiş) görüntünündür: pozlama ya da ton eğrisi değişince kart da
+değişir. Hesap render iş parçacığında, kareyle birlikte yapılır (render_controller.cpp).
+
 ### `src/app/ui_home.cpp`
 
 ui_home.cpp — Başlangıç ekranı (yeni iş, örnek sahneler, son kullanılanlar) ve Hakkında penceresi.
@@ -341,6 +360,13 @@ Düzenleme kuralları:
   * Işık/ortam/dönüşüm değişiklikleri belgeyi değiştirir; sahne yeniden derlenir.
   * Geri al: sürekli düzenlemeler (kaydırıcı sürükleme) tek adımda birleşir.
 
+### `src/app/ui_region.cpp`
+
+ui_region.cpp — Bölge render: viewport'ta dikdörtgen çizme, taşıma, boyutlandırma.
+
+Bölge açıkken örnekler yalnız dikdörtgenin içinde birikir; dışarıda hızlı bir taslak (ya da bölge
+çizilmeden önceki görüntü) kalır. Aynı dikdörtgen son render'da da kullanılabilir (ui_render.cpp).
+
 ### `src/app/ui_render.cpp`
 
 ui_render.cpp — "Render" penceresi: çıktı çözünürlüğü, kalite, biçim, dosya yolu,
@@ -370,8 +396,9 @@ ui_shots.cpp — Çekim şeridi, görüntü geçmişi ve A/B karşılaştırma.
 Çekim = kayıtlı kamera + küçük resim (Lumion ve Twinmotion'ın çekim şeridi, KeyShot'ın kamera listesi).
 Küçük resimler gerçek zamanlı GPU görünümüyle, çıktının en-boy oranında çizilir: sahne değişince
 kendiliğinden tazelenir, render'ı bekletmez. Geçmiş, saklanan viewport görüntülerini ve biten son
-render'ları tutar (yalnız bu oturumda); seçilen görüntü canlı görüntüyle ya da bir başkasıyla
-sürüklenen bir çizgiyle karşılaştırılır (Corona ve V-Ray'in kare penceresi gibi).
+render'ları tutar ve kullanıcı klasörüne yazar (render_history.h): program kapanıp açılınca durur. Seçilen
+görüntü canlı görüntüyle ya da bir başkasıyla sürüklenen bir çizgiyle, istenirse dördü birden kesişen iki
+çizgiyle karşılaştırılır (Corona ve V-Ray'in kare penceresi gibi).
 
 ### `src/app/ui_styles.cpp`
 
@@ -427,6 +454,14 @@ camera.h — Soyut kamera arayüzü: ekran koordinatı (u, v) → dünya uzayın
 Hareket bulanıklığı (Motion Blur) için enstantane sonu pozu (setShutterEnd) ve GPU/ışın konisi
 (Ray Cone) parametre tanımları (describeGpu, pixelConeSpread, pixelConeWidth) de buradadır.
 
+### `src/camera/crop_camera.h`
+
+crop_camera.h — Kadraj penceresi: tam karenin bir dikdörtgenini tek başına çizen kamera.
+
+Bölge render'ı motorun hiçbir yerini değiştirmeden sağlar: cihazlar (CPU, GPU, hibrit), AOV'ler,
+geçişler ve gürültü giderme küçük bir kare görür. Bölgenin (x, y) pikseli, tam karenin
+(rect.x + x, rect.y + y) pikseliyle aynı ışınları gönderir (ışın konisi ve filtre boyu dahil).
+
 ### `src/camera/orthographic_camera.cpp`
 
 orthographic_camera.cpp — Ortografik kamera: tüm ışınlar paralel, kökenleri değişir.
@@ -447,6 +482,14 @@ düzlemi" ile yapılır (Shirley, "Ray Tracing in One Weekend" kamera kurgusu).
 
 perspective_camera.h — İdeal iğne deliği perspektif kamera (alan derinliği yok).
 Açıklık > 0 ise renderer bunun yerine ThinLensCamera kullanır.
+
+### `src/camera/render_region.h`
+
+render_region.h — Bölge render'ın dikdörtgeni.
+
+Kamera dikey görüş açısını korur: ekran ile son render'ın en-boy oranı farklı olsa da yükseklikleri
+ortaktır. Bu yüzden bölge, yüksekliği 1 olan bir düzlemde saklanır: x merkezden sağa (birim: kare
+yüksekliği), y üstten aşağı. Ekranda çizilen bölge çıktıda aynı nesneleri gösterir.
 
 ### `src/camera/thin_lens_camera.cpp`
 
@@ -561,6 +604,14 @@ film.h — Film: örnek biriktirici (fiziksel kameradaki film/sensörün karşı
 Her piksel için radyans toplamı ve örnek sayısı tutulur; piksel değeri = toplam / sayı,
 yani Monte Carlo tahmincisinin ortalaması. resolve() bu ortalamayı Image'a çevirir.
 
+### `src/core/image/histogram.cpp`
+
+histogram.cpp — Ekran görüntüsünün histogramı.
+
+### `src/core/image/histogram.h`
+
+histogram.h — Ekrandaki (ton eşlenmiş, sRGB) görüntünün parlaklık dağılımı ve kırpılma ölçüsü.
+
 ### `src/core/image/image.cpp`
 
 image.cpp — Image uygulaması: Float32 ve 8-bit kompakt LUT depolama, bilineer/trilineer
@@ -623,6 +674,10 @@ yerleştirilir ve ağırlık sabit 1 olur (PBRT-v4 FilterSampler, Cycles). Komş
 ağırlık işareti değişmez ve OIDN'in AOV kuralına (aynı alt-piksel konumu) uyulur.
 Filtre ayrılabilir: x ve y ofsetleri aynı 1B tablodan bağımsız çekilir; Sobol'ün ilk iki
 boyutunun tabakalanması ters CDF dönüşümüyle korunur.
+
+### `src/core/image/pixel_rect.h`
+
+pixel_rect.h — Görüntü içinde piksel dikdörtgeni ve onunla çalışan küçük yardımcılar (bölge render).
 
 ### `src/core/image/tone_mapping.cpp`
 
@@ -1051,6 +1106,19 @@ Sıfır Vulkan SDK bağımlılığıyla çalışır (vulkan_abi.h üzerinden din
     (HOST_CACHED) tamponla yapılır; VRAM yetmezse sistem belleğine düşülür.
   * Gönderim: bir parti ~0.1 sn'lik parçalara bölünür. Windows ~2 sn süren tek bir gönderimde ekran
     kartını sıfırlar (TDR); kısa parçalar masaüstünü akıcı tutar ve iptali hızlandırır.
+
+### `src/engine/vulkan_kernel_cache.cpp`
+
+vulkan_kernel_cache.cpp — Çekirdek dosyalarının doğrulanarak okunması ve yazılması.
+
+### `src/engine/vulkan_kernel_cache.h`
+
+vulkan_kernel_cache.h — Sürücünün derlediği GPU çekirdeklerinin diskte saklanması.
+
+Büyük yüzey çekirdeğinin derlenmesi sürücüde 20-50 saniye sürer. Sürücülerin kendi önbelleği programa
+bağlıdır (uygulama güncellenince boşalır) ve silinebilir; bu yüzden sonuç kullanıcı klasöründe de
+durur (gpu_cache). Her çekirdek ayrı dosyadır; adı çekirdeğin kodunu, kartı ve sürücüyü içerir:
+biri değişirse eski dosya kullanılmaz. Uygulama, komut satırı ve eklentiler aynı dosyaları paylaşır.
 
 ### `src/geometry/bvh.cpp`
 

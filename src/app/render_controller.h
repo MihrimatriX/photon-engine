@@ -22,6 +22,8 @@
 #include "engine/denoiser.h"
 #include "engine/render_settings.h"
 #include "core/image/imager.h"
+#include "camera/render_region.h"
+#include "core/image/histogram.h"
 #include "core/image/image.h"
 #include "core/math/vec.h"
 
@@ -83,10 +85,14 @@ struct ViewportStats {
     std::string deviceKind;   ///< "CPU", "Vulkan", "Hibrit"... (rozet için kısa ad)
     std::string gpuModeLabel; ///< "RT", "Wavefront", "Compute" vb.
     std::string deviceNote;   ///< İstenen cihaz açılamadıysa nedeni (CPU'ya düşüldü)
+    bool devicePreparing = false; ///< Ekran kartı arka planda hazırlanıyor; bu sırada işlemci çiziyor
+    double devicePreparingSeconds = 0.0; ///< hazırlık ne zamandır sürüyor
 };
 
 /// UI'a verilen hazır kare.
 struct DisplayFrame {
+    std::shared_ptr<const ImageHistogram> histogram; ///< istenmişse (setInspect)
+    bool showClipping = false;  ///< kırpılan pikseller işaretlenecek (GPU ton eşleme; CPU yolunda işaretlenmiş gelir)
     std::vector<uint8_t> rgba;  ///< CPU ton eşlenmiş, sRGB, satır 0 = üst (OCIO veya GPU yoksa)
     std::vector<float> hdrRgba; ///< GPU ton eşleme için doğrusal HDR (RGBA32F, düz alfa, satır 0 = üst, F3.5)
     ToneMapOperator tmo = ToneMapOperator::PBRNeutral;
@@ -125,6 +131,10 @@ public:
     void setTransparentPreview(bool transparent);
     /// Analitik ton eşleme eğrilerini CPU yerine OpenGL GPU gölgelendiricisinde çalıştır (F3.5).
     void setGpuTonemap(bool enabled);
+    /// Bölge render: hareket durunca yalnız bölge birikir; dışında hızlı bir taslak kalır.
+    void setRegion(const RenderRegion& region);
+    /// Karelerle birlikte histogram hesapla; kırpılan pikselleri (beyaz kırmızı, siyah mavi) işaretle.
+    void setInspect(bool histogram, bool clipping);
     /// Render cihazı ("auto", "cpu", "vulkan:0", "hybrid"). Açılamazsa CPU'ya düşülür; stats().deviceNote nedenini söyler.
     void setDevice(const std::string& id);
     void restart(bool interactive = false);
@@ -152,7 +162,27 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
 
+    /// Arka planda açılıp hazırlanan GPU cihazı. Çekirdeklerin ilk derlenmesi sürücüde onlarca saniye
+    /// alabilir; render thread'i bunu beklemez.
+    struct PendingDevice {
+        std::string key;              ///< deviceKey(): cihaz + GPU kipi
+        std::thread thread;
+        std::unique_ptr<RenderDevice> device; ///< done olunca okunur; açılamadıysa boş
+        std::string error;
+        Clock::time_point start{};
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done = false;
+        /// En çok @p budget kadar bekler; hazırsa true.
+        bool wait(std::chrono::milliseconds budget);
+        ~PendingDevice() { if (thread.joinable()) thread.join(); }
+    };
+
     void threadMain();
+    /// @p id bir GPU cihazıysa ve başka hazırlık sürmüyorsa arka planda hazırlamaya başlar.
+    void beginPrepare(const std::string& id, const RenderSettings& rs);
+    /// Bölge birikirken: taslağın üstüne @p region yerleştirilmiş tam kare. Bölge yoksa görüntünün kendisi.
+    std::shared_ptr<const Image> compose(Image&& region, const Image* base) const;
     void publish(const Image& hdr, const Image* alpha, bool denoised);
     void retonemapLocked();
 
@@ -175,6 +205,10 @@ private:
     bool m_retonemap = false;
     bool m_transparent = false;
     bool m_gpuTonemap = false;
+    bool m_histogram = false;
+    bool m_clipping = false;
+    RenderRegion m_region;
+    bool m_regionDirty = false;       ///< yalnız bölge değişti: ekrandaki görüntü bölgenin dışında kalır
     std::string m_deviceId = "auto";
     ToneMapOperator m_tmo = ToneMapOperator::PBRNeutral;
     float m_exposure = 0.0f;
@@ -196,12 +230,17 @@ private:
 
     // ── yalnız render thread'i ──
     std::unique_ptr<RenderDevice> m_device;
-    std::string m_activeDeviceId;     ///< m_device hangi istekle açıldı
+    std::string m_activeDeviceKey;    ///< m_device hangi istekle açıldı (cihaz + GPU kipi)
+    std::unique_ptr<PendingDevice> m_pending; ///< hazırlanan GPU cihazı (yoksa boş)
+    bool m_awaitingGpu = false;       ///< m_pending beklenirken işlemci çiziyor
     std::unique_ptr<RenderSession> m_session;
     uint64_t m_uploadedVersion = 0;   ///< cihazdaki sahnenin sürümü
     const Scene* m_uploadedScene = nullptr;
     bool m_needBegin = true;          ///< yeni birikim (boyut/kamera/ayar değişti)
-    int m_beginW = 0, m_beginH = 0;
+    int m_beginW = 0, m_beginH = 0;   ///< tam karenin boyutu
+    PixelRect m_regionRect;           ///< birikimin bölgesi (boş = tam kare)
+    bool m_basePass = false;          ///< bölgeden önce: dışında kalacak taslak için tek örneklik tam kare
+    std::shared_ptr<const Image> m_base, m_baseAlpha; ///< o taslak, tam kare boyutunda
     Denoiser m_denoiser;
     int m_spp = 0;
     bool m_converged = false;
@@ -213,6 +252,7 @@ private:
     mutable std::mutex m_frameMutex;
     DisplayFrame m_frame;
     bool m_frameNew = false;
+    Clock::time_point m_prepareStart{}; ///< m_stats.devicePreparing iken hazırlığın başlangıcı
     ViewportStats m_stats;
     std::shared_ptr<const Image> m_lastHdr;
     std::shared_ptr<const Image> m_lastAlpha;

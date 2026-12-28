@@ -32,15 +32,15 @@ erişime kapalıydı: kullanıcı memnuniyeti hakkında yeterli veri yok.
 | UV'yi ve dokuyu görme, elle yerleştirme | V-Ray, KeyShot | Yapıldı | UV penceresi (U), UV kontrol deseni, dokuyu modelde sürükleme (D), UV'siz parçaya izdüşüm. |
 | Sahneye yerleştirme | Lumion | Yapıldı | Etiketli hızlı çubuk, hizalama, dizi, akıllı kılavuz, ölçü. Yüzeye oturtma vardı. |
 | Işık karışımı (LightMix) | Corona, V-Ray | Yapıldı | Işıklar sekmesinde; örnek birikimi silinmez, sahneye aktarılır. |
-| Görüntü geçmişi ve karşılaştırma | V-Ray, Corona | Yapıldı | K saklar, X iki görüntüyü çizgiyle böler. Dörtlü bölme ve geçmişi diske yazma yok. |
+| Görüntü geçmişi ve karşılaştırma | V-Ray, Corona | Yapıldı | K saklar (son 60 görüntü diskte kalır), X iki ya da dört görüntüyü çizgiyle böler. |
 | Çekim şeridi | Lumion, Twinmotion | Yapıldı | Küçük resimli şerit, Ctrl+1…9 saklar, Shift+1…9 döner; çekim × varyasyon toplu render. |
 | Tek tıkla görüntü stili | KeyShot, Lumion | Yapıldı | 9 stil, kullanıcının kendi görüntüsü üstünde önizlenir; kendi stilini kaydedip değiştirebilir. |
 | Adlandırılmış çıktı boyutu ve kalite | Lumion, V-Ray | Yapıldı | "4K", "Dikey 4:5", "A4"; Taslak, Standart, Yüksek, En yüksek. Elle değişince "Özel". |
 | Ürün gibi ilk izlenim | hepsi | Yapıldı | Kendi pencere başlığı, logo, açılış ekranı, başlangıç ekranı, vitrin sahnesi, yön küpü. |
 | Varyasyon, etiket, malzeme şablonu, patlatma | KeyShot | Vardı | Özellikler → Varyant ve Nesne; Düzen → Malzeme şablonları. |
 | Her şeyi arama | – | Vardı | Ctrl+K. |
-| Bölge render | V-Ray | Açık | Seçilen dikdörtgeni öncelikle temizleme. |
-| Histogram | V-Ray | Açık | Görüntü sekmesinde yalnız ayarlar var. |
+| Bölge render | V-Ray | Yapıldı | B: viewport'ta çizilen alan; son renderda "Yalnız bölge" (kırpılmış ya da tam kare). |
+| Histogram | V-Ray | Yapıldı | J: RGB ve parlaklık; beyaza ve siyaha dayanan pikseller görüntüde boyanır. |
 | Düğüm tabanlı malzeme grafiği | KeyShot | Açık | Katmanlar ve haritalar panelden; serbest düğüm grafiği yok. |
 | UDIM dokular | Marmoset | Açık | Kullanıcı malzemelerinde yok; yalnız USD'li derlemede MaterialX içe aktarmada var. |
 | Bulut malzeme kütüphanesi | KeyShot, Lumion | Açık | Barındırma ve içerik lisansı kararı gerekir. |

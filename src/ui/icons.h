@@ -126,6 +126,7 @@
 #define ICON_ROTATE_CW               "\xEE\x85\x89" // U+E149
 #define ICON_HISTORY                 "\xEE\x87\xB5" // U+E1F5
 #define ICON_COLUMNS_2               "\xEE\x82\x98" // U+E098
+#define ICON_AREA_CHART              "\xEE\x93\x93" // U+E4D3
 #define ICON_CROP                    "\xEE\x82\xAB" // U+E0AB
 #define ICON_BOOKMARK                "\xEE\x81\xA0" // U+E060
 #define ICON_IMAGES                  "\xEE\x97\x84" // U+E5C4

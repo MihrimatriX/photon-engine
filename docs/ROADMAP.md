@@ -36,7 +36,7 @@ flowchart TB
 | --- | --- |
 | Doğruluk | Mitsuba 3 ile görüntü ortalaması %0.01 içinde; pürüzlü cam çoklu saçılma, MikkTSpace, su geçirmez üçgen, MNEE kostik, dokulu emisyon, bulanık ortam NEE, yer değiştirme, saç/kürk ve 4 kanallı hero spektral taşıma doğrulandı |
 | Hız (CPU) | Blender Cycles'a göre eşit sürede 1.2–2.2 kat temiz; Embree 8 ışınlı paket (SIMD) kesişimi, kalıcı iş parçacığı havuzu, kilit-dışı karo-yerel uyarlamalı örnekleme ve artımlı ortam güncellemesi eklendi |
-| Hız (GPU) | Vulkan 1.1 yolunda tüm malzeme lobları (anizotropi, normal haritası, ince film, pullar, SSS), hacimler, etiketler ve mavi gürültü; RTX 3070'te ölçüldü: 140 M örnek/sn (CPU 6.3), CPU ile aynı gürültü, 4K 64 spp + OIDN 4.6 sn (CPU 90 sn). Yalnız CPU'da: IES profili, gölge yakalayıcı, cam içi ortam, dispersiyon, saç (`F9.12`–`F9.14`) |
+| Hız (GPU) | Vulkan 1.1 yolunda tüm malzeme lobları (anizotropi, normal haritası, ince film, pullar, SSS), hacimler, etiketler ve mavi gürültü; RTX 3070'te ölçüldü: 140 M örnek/sn (CPU 6.3), CPU ile aynı gürültü, 4K 64 spp + OIDN 4.6 sn (CPU 90 sn). IES, gölge yakalayıcı, cam içi ortam ve dispersiyon da GPU'da, 13–22 kat hızlı (`F9.12`–`F9.14`). Yalnız CPU'da: saç |
 | Ticari rakipler | V-Ray, Octane, Corona, Arnold, RenderMan ile yan yana ölçüm deneme lisansı bekler |
 | Testler | 496 C++ birim testi (488 geçti, 0 hata, 8 isteğe bağlı kitaplık testi atlandı; Windows, RTX 3070), 21 arayüz duman testi (70 denetim) yeşil |
 | Arayüz | Yeni pencere, başlangıç ekranı, malzeme atölyesi, UV penceresi, LightMix, çekimler ve stiller; rakiplerle madde madde durum [`RAKIP_ARAYUZ_ARASTIRMASI.md`](RAKIP_ARAYUZ_ARASTIRMASI.md) |
@@ -53,9 +53,9 @@ flowchart TB
 | F4.25 | Etiketler GPU'da ve gerçek zamanlı modda | Tamamlandı |
 | F5.16 | Mavi gürültülü örnekleme GPU'da; animasyonda kare başına tohum | Tamamlandı |
 | F9.9 | GPU'da gürültü giderme (OIDN GPU cihazı), isteğe bağlı OptiX arka ucu | OIDN CUDA tamamlandı; OptiX isteğe bağlı, açık |
-| F9.12 | GPU'da cam içi ortam (soğurma, saçılma) ve dispersiyon | Açık (bugün CPU'ya düşer) |
-| F9.13 | GPU'da gölge yakalayıcı | Açık (bugün CPU'ya düşer) |
-| F9.14 | GPU'da IES ışık profili | Açık (bugün CPU'ya düşer) |
+| F9.12 | GPU'da cam içi ortam (soğurma, saçılma) ve dispersiyon | Tamamlandı |
+| F9.13 | GPU'da gölge yakalayıcı | Tamamlandı |
+| F9.14 | GPU'da IES ışık profili | Tamamlandı |
 | F9.15 | GPU'da uyarlamalı örnekleme (`--noise`) | Açık |
 | F2.18 | CPU yolunun vektörleştirilmesi (Embree 8-ışın paket / SIMD) | Tamamlandı |
 | F3.8 | Malzeme, ortam ya da ışık değişince sahnenin baştan kurulmaması | Tamamlandı |
@@ -123,7 +123,7 @@ Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tam
 | F4.36 | Yerleştirme (hızlı çubuk, dizi, hizalama, akıllı kılavuz, ölçü) ve UV penceresi, modelde doku sürükleme | Tamamlandı |
 | F4.37 | LightMix, çekim şeridi, görüntü geçmişi ve A/B karşılaştırma, görüntü stilleri, kalite basamakları | Tamamlandı |
 | F4.38 | Kendi malzemeleri: atölye, iki PBR iş akışı, doku setinden malzeme, `.photonmat`, MaterialX dışa aktarma | Tamamlandı |
-| F4.39 | Bölge render, histogram, geçmişi diske yazma, dörtlü karşılaştırma | Açık |
+| F4.39 | Bölge render, histogram, geçmişi diske yazma, dörtlü karşılaştırma | Tamamlandı |
 | F4.40 | Kullanıcı malzemelerinde UDIM; malzeme düğüm grafiği | Açık |
 
 ## 6. Sağlamlık ve teknik borç

@@ -230,8 +230,11 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   (`VK_KHR_ray_query`) ve GPU + CPU birlikte (hibrit). Malzemeler CPU ile aynı modelle hesaplanır
   (katmanlı Disney/OpenPBR: 15 malzemede fark %0,5'in altında), ışıklar ve HDRI aynı önem örneklemesiyle.
   RTX 3070'te vitrin sahnesi 4K, 64 örnek ve gürültü giderme dahil 4,6 sn (Ryzen 9 5900X: 90 sn; `bench/BASELINE.md`).
-  Gürültü giderme de NVIDIA kartta çalışır (OIDN CUDA; `PHOTON_OIDN_DEVICE=cpu` kapatır). GPU'da henüz yok: IES
-  profili, gölge yakalayıcı, cam içi soğurma/saçılma, dispersiyon, saç; bu sahneler uyarıyla CPU'da render edilir.
+  Gürültü giderme de NVIDIA kartta çalışır (OIDN CUDA; `PHOTON_OIDN_DEVICE=cpu` kapatır). IES profili, gölge
+  yakalayıcı, cam içi soğurma ve saçılma, dispersiyon da GPU'da çalışır (960×540, 64 örnekte CPU'dan 13–22 kat hızlı,
+  ortalama fark %0,5'in altında). Saç hâlâ CPU'dadır; saçlı sahne uyarıyla orada render edilir. Sürücü çekirdekleri
+  ilk kullanımda derler (RTX 3070'te ~27 sn); bu sırada CPU çizer. Derlenen çekirdekler kullanıcı klasöründeki
+  `gpu_cache`'te saklanır, sonraki açılışlarda beklenmez.
   Viewport, son render, turntable ve CLI tek yoldan geçer. Makinedeki GPU'lar donanım bilgisiyle
   listelenir (ör. GTX 1080: sm_61, RT çekirdeği yok). Ayrıntı: `docs/architecture.md` §2b.
 - **Gerçek zamanlı mod (oyun motoru gibi):** viewport'ta OpenGL ile anında PBR — GGX metal/pürüzlülük,
@@ -448,6 +451,9 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    Temel şekilleri Kütüphane → Model'den sürükleyin. **Z** görüntü modunu değiştirir: Render, Kil,
    Katı / Tel kafes / Normaller (GPU, anında) ve Render üstüne tel kafes bindirme.
 5. **Render** (Ctrl+P) → çözünürlük ve kaliteyi seçip başlatın. Çıktı varsayılan olarak `Resimler/PhotonEngine`.
+   Yalnız bir yeri denemek için **B**'ye basıp viewport'ta bir **bölge** çizin; aynı bölge son renderda da
+   alınabilir ("Yalnız bölge"). **J** histogramı açar ve patlayan yerleri kırmızı gösterir. **K** görüntüyü geçmişe
+   saklar (uygulama kapansa da durur), **X** iki ya da dört görüntüyü yan yana karşılaştırır.
 6. Renk seçenekleri için: parçalara malzeme verin, **Özellikler → Varyasyonlar → Şu anki sahneyi kaydet**;
    renkleri ya da görünürlüğü değiştirip yenisini kaydedin. Satıra tıklamak varyasyonu uygular; sağ tık ad ve
    içerik (malzemeler, görünürlük, kamera, ortam) içindir. **Hepsini render et** her birini ayrı dosyaya yazar.

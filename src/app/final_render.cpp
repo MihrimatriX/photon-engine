@@ -7,6 +7,7 @@
 // gürültü giderilir ve seçilen biçimde kaydedilir. Render, CLI ile aynı yoldan geçer:
 // seçilen RenderDevice üzerinde Final modlu bir RenderSession.
 #include "app/application.h"
+#include "camera/crop_camera.h"
 #include "engine/denoiser.h"
 #include "engine/render_session.h"
 #include "core/image/imager.h"
@@ -86,11 +87,18 @@ void Application::startFinalRender() {
     // ve ikinci render ilkinin üstüne kaydediyordu).
     if (out.path.empty()) out.path = defaultRenderPath(out.format);
 
+    // Bölge: motor yalnız o dikdörtgen boyunda bir kare görür (crop_camera.h).
+    const PixelRect region = out.regionOnly ? regionPixels(m_s.region, out.width, out.height) : PixelRect{};
+    if (out.regionOnly && m_s.region.on && region.empty()) {
+        setStatus("Bölge çıktı karesinin dışında kalıyor: bölgeyi taşıyın ya da \"Yalnız bölge\"yi kapatın", true);
+        return;
+    }
+
     auto scene = buildScene(true);
     const CameraParams cam = cameraParams();
     RenderSettings rs = m_s.settings;
-    rs.width = out.width;
-    rs.height = out.height;
+    rs.width = region.empty() ? out.width : region.w;
+    rs.height = region.empty() ? out.height : region.h;
     rs.samplesPerPixel = out.spp;
     rs.numThreads = 0;
     const bool transparent = m_s.environment.background.mode == Background::Mode::Transparent;
@@ -128,7 +136,7 @@ void Application::startFinalRender() {
     }
     job.active = true;
 
-    job.thread = std::thread([this, scene, cam, rs, out, transparent, tmo, ev, imager]() {
+    job.thread = std::thread([this, scene, cam, rs, out, region, transparent, tmo, ev, imager]() {
         FinalRenderJob& j = m_s.finalJob;
         using Clock = std::chrono::steady_clock;
         const auto t0 = Clock::now();
@@ -136,6 +144,15 @@ void Application::startFinalRender() {
             std::string deviceError;
             std::unique_ptr<RenderDevice> device = createDevice(deviceForScene(out.device, scene.get()), &deviceError);
             if (!device) throw std::runtime_error(deviceError);
+            if (device->info().kind != DeviceKind::Cpu) {
+                {
+                    std::lock_guard<std::mutex> lk(j.mutex);
+                    j.status = "Ekran kartı hazırlanıyor (yalnız ilk kullanımda uzun sürer)…";
+                }
+                device->prepare(rs);
+                std::lock_guard<std::mutex> lk(j.mutex);
+                j.status = "Render ediliyor…";
+            }
             device->setScene(scene);
             RenderSession session(*device);
             SessionConfig sc;
@@ -144,7 +161,17 @@ void Application::startFinalRender() {
             sc.timeLimit = out.maxSeconds;
             sc.aovs = true; // alfa (şeffaf PNG) ve gürültü giderme kılavuzları
             sc.passes = out.format == 2 && out.passes;
-            session.begin(makeCamera(cam, static_cast<float>(rs.width) / static_cast<float>(rs.height)), rs, sc);
+            std::shared_ptr<const Camera> camera = makeCamera(cam, static_cast<float>(out.width) / static_cast<float>(out.height));
+            if (!region.empty()) camera = std::make_shared<CropCamera>(camera, region, out.width, out.height);
+            session.begin(camera, rs, sc);
+            // Bölge tam kare dosyası olarak istendiyse dışı şeffaf bir kareye yerleştirilir.
+            const bool pad = !region.empty() && out.regionFullFrame && !sc.passes;
+            const auto place = [&](Image&& im) {
+                if (!pad) return std::move(im);
+                Image full(out.width, out.height);
+                pasteImage(full, im, region.x, region.y);
+                return full;
+            };
             auto lastPreview = t0;
             bool first = true;
             while (!j.cancel && session.advance(&j.cancel)) {
@@ -167,7 +194,7 @@ void Application::startFinalRender() {
                 j.status = "İptal edildi";
             } else {
                 Image img;
-                const Image alpha = session.resolveAlpha();
+                const Image alpha = place(session.resolveAlpha());
                 if (out.denoise) {
                     {
                         std::lock_guard<std::mutex> lk(j.mutex);
@@ -181,6 +208,9 @@ void Application::startFinalRender() {
                 // Görüntüleyici yalnız ekran çıktılarına (PNG/JPEG); EXR sahne-doğrusal ham kalır.
                 Image shown = img;
                 applyImager(shown, imager, ev);
+                shown = place(std::move(shown));
+                img = place(std::move(img));
+                const bool writeAlpha = transparent || (pad && out.format != 1);
                 bool ok;
                 if (session.passes()) {
                     // Çok katmanlı EXR: beauty (gürültüsü giderilmiş) + ham ışık/veri geçişleri + Cryptomatte.
@@ -190,12 +220,12 @@ void Application::startFinalRender() {
                     const auto cryptoMeta = makeExrCryptoMetadata(session.passes());
                     ok = saveMultiLayerEXR(out.path, img, &alpha, layers, cryptoMeta);
                 } else {
-                    ok = saveByFormat(out.format == 2 ? img : shown, &alpha, out.path, out.format, tmo, ev, transparent);
+                    ok = saveByFormat(out.format == 2 ? img : shown, &alpha, out.path, out.format, tmo, ev, writeAlpha);
                 }
                 auto finalImg = std::make_shared<Image>(std::move(shown));
                 std::lock_guard<std::mutex> lk(j.mutex);
                 j.preview = finalImg;
-                if (transparent) j.previewAlpha = std::make_shared<Image>(alpha);
+                if (writeAlpha) j.previewAlpha = std::make_shared<Image>(alpha);
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(Clock::now() - t0).count();
                 j.succeeded = ok;
