@@ -8,6 +8,7 @@
 /// @brief Crack-free mesh subdivision and height/vector displacement mapping in PhotonEngine.
 
 #include "core/image/image.h"
+#include "core/math/texture_placement.h"
 #include "geometry/mesh.h"
 
 #include <memory>
@@ -22,7 +23,7 @@ struct DisplacementParams {
     int subdivLevel = 2;              ///< Alt-bölümleme seviyesi (0..6; her seviye üçgenleri 4'e böler)
     float maxEdgeLength = 0.0f;       ///< > 0: yalnız bu uzunluktan büyük kenarları böl (T-kavşaksız uyarlamalı)
     bool vectorDisplacement = false;  ///< false: normal boyunca skaler; true: teğet uzayı (T, B, N) vektör
-    float texScale = 1.0f;            ///< Doku tekrar çarpanı (DisneyMaterial::textureScale ile uyumlu)
+    TextureMatrix tex;                ///< Yüzey UV'si → doku (DisneyMaterial::textureTransform)
     bool boxMapping = false;          ///< UV yoksa kutu eşleme (triplanar)
     size_t maxTriangles = 500000;     ///< Bellek taşmasını önleyen güvenlik tavanı
 };

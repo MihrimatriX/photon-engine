@@ -217,15 +217,26 @@ bool EnvironmentLight::exportDistribution(std::vector<float>& pdfUv, std::vector
     const float scale = static_cast<float>(m_width) * static_cast<float>(m_height) / m_mis.funcInt;
     pdfUv.reserve(m_mis.func.size());
     for (const float f : m_mis.func) pdfUv.push_back(f * scale);
-    alias.reserve(m_mis.condAlias.size() + m_mis.marginalAlias.size());
+    packAlias(m_mis, alias);
+    return true;
+}
+
+bool EnvironmentLight::exportFullDistribution(std::vector<uint32_t>& alias, float& pdfScale) const {
+    if (!m_misCompensated || !m_full.valid() || m_width <= 0 || m_width > 65536 || m_height > 65536) return false;
+    pdfScale = static_cast<float>(m_width) * static_cast<float>(m_height) / m_full.funcInt;
+    packAlias(m_full, alias);
+    return true;
+}
+
+void EnvironmentLight::packAlias(const Distribution& d, std::vector<uint32_t>& out) {
+    out.reserve(out.size() + d.condAlias.size() + d.marginalAlias.size());
     auto pack = [&](const AliasEntry& e) {
         // Yukarı yuvarlanır: eşiği 0'dan büyük bir öğe hiç seçilemez duruma düşmesin.
         const auto prob = static_cast<uint32_t>(std::ceil(std::clamp(e.prob, 0.0f, 1.0f) * 65535.0f));
-        alias.push_back((prob << 16u) | static_cast<uint32_t>(e.alias));
+        out.push_back((prob << 16u) | static_cast<uint32_t>(e.alias));
     };
-    for (const AliasEntry& e : m_mis.condAlias) pack(e);
-    for (const AliasEntry& e : m_mis.marginalAlias) pack(e);
-    return true;
+    for (const AliasEntry& e : d.condAlias) pack(e);
+    for (const AliasEntry& e : d.marginalAlias) pack(e);
 }
 
 // Işık örnekleme: iki rastgele sayıyla önce satır, sonra sütun O(1) Vose alias ile seçilir.

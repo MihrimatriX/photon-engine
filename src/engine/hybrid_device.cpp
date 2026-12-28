@@ -63,6 +63,7 @@ SampleBatchResult HybridDevice::render(const Camera& camera, const RenderSetting
         cpuTargets.aovs = &cpuAovs;
     }
     if (targets.passes) {
+        cpuPasses.groupsOnly = targets.passes->groupsOnly;
         cpuPasses.resize(w, h);
         if (m_scene) cpuPasses.initLightGroups(w, h, m_scene->lightGroupNames());
         cpuTargets.passes = &cpuPasses;

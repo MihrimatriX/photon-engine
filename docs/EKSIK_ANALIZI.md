@@ -2,7 +2,8 @@
 
 Tarih 2026-10-29. Kıyas noktaları KeyShot 2025, V-Ray 7, Arnold 7, Cycles 4.x, Octane 2025 ve
 Redshift'tir. Her madde için **neden önemli**, **önerilen yol** ve **alternatifler** verilir.
-Bu oturumda kapatılanlar en alttaki tablodadır, ölçümleriyle birlikte.
+Bu oturumda kapatılanlar en alttaki tablodadır, ölçümleriyle birlikte. Bu dosya o tarihin fotoğrafıdır: güncel
+durum [`ROADMAP.md`](ROADMAP.md), arayüz kıyası [`RAKIP_ARAYUZ_ARASTIRMASI.md`](RAKIP_ARAYUZ_ARASTIRMASI.md) dosyasındadır.
 
 ## Öncelik 1: kullanıcının hemen hissedeceği eksikler
 

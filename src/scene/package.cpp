@@ -1,5 +1,6 @@
 // package.cpp — .photonpack yazma ve açma.
 #include "scene/package.h"
+#include "core/image/udim.h"
 #include "core/io/zip.h"
 #include "core/platform/path.h"
 #include "scene/mesh_binary.h"
@@ -73,6 +74,12 @@ bool savePackage(const std::string& path, const SceneGraph& graph, const Project
         const fs::path abs = fs::absolute(pathFromUtf8(p), ec).lexically_normal();
         const std::string key = pathToUtf8(abs);
         if (auto it = assetByPath.find(key); it != assetByPath.end()) return it->second;
+        if (isUdimPattern(p)) { // karolar aynı sıra numarasıyla, desen olarak
+            const std::vector<UdimFile> tiles = udimFiles(p);
+            const std::string name = "assets/" + std::to_string(assets.size() + 1) + "_" + safeFileName(pathFromUtf8(p));
+            for (const UdimFile& t : tiles) assets.push_back({udimTilePath(name, t.number), fs::absolute(pathFromUtf8(t.path), ec)});
+            if (!tiles.empty()) return assetByPath[key] = name;
+        }
         if (!fs::is_regular_file(abs, ec)) {
             if (warnings) warnings->push_back("Bulunamayan dosya pakete alınmadı: " + p);
             return p;

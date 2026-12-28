@@ -2,7 +2,7 @@
 //
 // Varyasyon, sahnenin kaydedilmiş bir hâlidir (renk seçeneği, model seti); Özellikler → Varyasyonlar
 // sekmesinden kaydedilir, tıklanınca uygulanır (geri alınabilir). Toplu render her varyasyonu sırayla
-// ayrı dosyaya yazar: varyasyon yalnız render sahnesi kurulurken (startFinalRender'ın ilk adımı, UI
+// (istenirse her çekimle, bkz. ui_shots.cpp) ayrı dosyaya yazar: varyasyon yalnız render sahnesi kurulurken (startFinalRender'ın ilk adımı, UI
 // thread'inde) geçici olarak uygulanır ve hemen birebir geri alınır; kullanıcının sahnesi render
 // boyunca değişmez.
 #include "app/application.h"
@@ -44,19 +44,18 @@ std::string partsSummary(const Look& l) {
 
 } // namespace
 
-std::string lookBatchSummary(const AppState::LookBatch& b) {
-    if (b.done == b.total) return std::to_string(b.total) + " varyasyon render edildi";
-    return "Toplu render durdu: " + std::to_string(b.done) + " / " + std::to_string(b.total) + " varyasyon render edildi";
+std::string batchSummary(const AppState::RenderBatch& b) {
+    if (b.done == b.total) return std::to_string(b.total) + " görüntü render edildi";
+    return "Toplu render durdu: " + std::to_string(b.done) + " / " + std::to_string(b.total) + " görüntü render edildi";
 }
 
 void Application::resetLooks(std::vector<Look> looks) {
     m_s.looks = std::move(looks);
     m_s.lookRenderPick.assign(m_s.looks.size(), 1);
     m_s.activeLook = -1;
-    // Sıradaki dizinler önceki belgenin varyasyonlarını gösterir: kalanlar render edilmez,
-    // sürmekte olan (yalıtılmış sahnesi kurulmuş) iş biter.
-    m_s.lookBatch.queue.clear();
-    m_s.lookBatch.paths.clear();
+    // Sıradakiler önceki belgenin varyasyonları ve çekimleri: kalanlar render edilmez, sürmekte
+    // olan (yalıtılmış sahnesi kurulmuş) iş biter.
+    m_s.batch.queue.clear();
 }
 
 void Application::addLook() {
@@ -104,87 +103,87 @@ void Application::applyLookAt(int index) {
     setStatus(msg);
 }
 
-void Application::startLookBatch(const std::vector<int>& indices) {
-    if (m_s.finalJob.active || lookBatchActive()) return;
-    AppState::LookBatch& b = m_s.lookBatch;
-    b = AppState::LookBatch{};
-    std::vector<std::string> names;
-    for (int i : indices) {
-        if (i < 0 || i >= static_cast<int>(m_s.looks.size())) continue;
-        b.queue.push_back(i);
-        names.push_back(m_s.looks[static_cast<size_t>(i)].name);
-    }
+void Application::startBatch(const std::vector<int>& looks, const std::vector<int>& shots) {
+    if (m_s.finalJob.active || batchActive()) return;
+    AppState::RenderBatch& b = m_s.batch;
+    b = AppState::RenderBatch{};
+    auto validLook = [&](int i) { return i >= 0 && i < static_cast<int>(m_s.looks.size()); };
+    auto validShot = [&](int i) { return i >= 0 && i < static_cast<int>(m_s.savedCameras.size()); };
+    // Yalnız biri seçiliyse öteki "şu anki hâl"dir (-1); ikisi de seçiliyse her varyasyon her çekimde.
+    const std::vector<int> none = {-1};
+    for (int l : looks.empty() ? none : looks)
+        for (int c : shots.empty() ? none : shots) {
+            AppState::RenderBatch::Item item;
+            if (validLook(l)) item.look = m_s.looks[static_cast<size_t>(l)];
+            if (validShot(c)) item.shot = m_s.savedCameras[static_cast<size_t>(c)].cam;
+            if (!item.look && !item.shot) continue;
+            if (item.look) item.name = item.look->name;
+            if (item.shot) item.name += (item.name.empty() ? "" : " ") + m_s.savedCameras[static_cast<size_t>(c)].name;
+            b.queue.push_back(std::move(item));
+        }
     if (b.queue.empty()) return;
     // Tüm dosyalar aynı adın türevleri: render_<tarih-saat>_Kırmızı.png, ..._Mavi.png.
+    std::vector<std::string> names;
+    for (const auto& item : b.queue) names.push_back(item.name);
     const std::string base = m_s.output.path.empty() ? defaultRenderPath(m_s.output.format) : m_s.output.path;
-    b.paths = lookOutputPaths(base, names);
+    const std::vector<std::string> paths = lookOutputPaths(base, names);
+    for (size_t i = 0; i < paths.size(); ++i) b.queue[i].path = paths[i];
     b.total = static_cast<int>(b.queue.size());
     b.running = true;
-    tickLookBatch();
+    tickBatch();
 }
 
-void Application::cancelLookBatch() {
-    AppState::LookBatch& b = m_s.lookBatch;
-    b.queue.clear();
-    b.paths.clear();
+void Application::cancelBatch() {
+    m_s.batch.queue.clear();
     if (m_s.finalJob.active) cancelFinalRender();
 }
 
-void Application::tickLookBatch() {
-    AppState::LookBatch& b = m_s.lookBatch;
+void Application::tickBatch() {
+    AppState::RenderBatch& b = m_s.batch;
     if (!b.running || m_s.finalJob.active) return;
     if (!b.current.empty()) {
-        // Önceki varyasyon bitti. Hata olduysa sıradakiler de aynı hatayı verir: dur.
+        // Önceki iş bitti. Hata olduysa sıradakiler de aynı hatayı verir: dur.
         bool ok = false;
         {
             std::lock_guard<std::mutex> lk(m_s.finalJob.mutex);
             ok = m_s.finalJob.succeeded;
         }
         b.current.clear();
-        if (ok) {
-            ++b.done;
-        } else {
-            b.queue.clear();
-            b.paths.clear();
-        }
+        if (ok) ++b.done;
+        else b.queue.clear();
     }
     if (b.queue.empty()) {
         b.running = false; // sayaçlar pencerede özet için kalır
-        if (b.started > 0) setStatus(lookBatchSummary(b), b.done < b.total);
+        if (b.started > 0) setStatus(batchSummary(b), b.done < b.total);
         return;
     }
-    const int index = b.queue.front();
-    const std::string path = b.paths.front();
+    const AppState::RenderBatch::Item item = std::move(b.queue.front());
     b.queue.erase(b.queue.begin());
-    b.paths.erase(b.paths.begin());
-    if (index < 0 || index >= static_cast<int>(m_s.looks.size())) return; // bu arada silindi; sonraki karede devam
-    const Look& look = m_s.looks[static_cast<size_t>(index)];
     ++b.started;
-    b.lastOutput = path;
-    b.current = look.name;
+    b.lastOutput = item.path;
+    b.current = item.name;
 
     // Geçici uygula → render sahnesini kur (malzemeler kopyalanır) → birebir geri al.
-    const Look saved = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, {}, look.parts, false);
     const OrbitCamera savedCamera = m_s.camera;
-    const std::string savedPath = m_s.output.path;
-    const int savedW = m_s.output.width;
-    const int savedH = m_s.output.height;
-    const int savedSpp = m_s.output.spp;
-    applyLook(look, *m_s.graph.root(), m_s.lights, m_s.environment, false);
-    if (look.has(Look::Camera)) readCamera(look.camera, m_s.camera);
-    if (look.renderOverride.enabled) {
-        if (look.renderOverride.width >= 16) m_s.output.width = look.renderOverride.width;
-        if (look.renderOverride.height >= 16) m_s.output.height = look.renderOverride.height;
-        if (look.renderOverride.spp >= 1) m_s.output.spp = look.renderOverride.spp;
+    const OutputSettings savedOutput = m_s.output;
+    std::optional<Look> savedLook;
+    if (item.look) {
+        const Look& look = *item.look;
+        savedLook = captureLook(*m_s.graph.root(), m_s.lights, m_s.environment, {}, look.parts, false);
+        applyLook(look, *m_s.graph.root(), m_s.lights, m_s.environment, false);
+        if (look.has(Look::Camera)) readCamera(look.camera, m_s.camera);
+        if (look.renderOverride.enabled) {
+            if (look.renderOverride.width >= 16) m_s.output.width = look.renderOverride.width;
+            if (look.renderOverride.height >= 16) m_s.output.height = look.renderOverride.height;
+            if (look.renderOverride.spp >= 1) m_s.output.spp = look.renderOverride.spp;
+        }
     }
-    m_s.output.path = path;
+    if (item.shot) m_s.camera = *item.shot;
+    m_s.output.path = item.path;
     startFinalRender();
-    m_s.output.path = savedPath;
-    m_s.output.width = savedW;
-    m_s.output.height = savedH;
-    m_s.output.spp = savedSpp;
+    m_s.output = savedOutput;
     m_s.camera = savedCamera;
-    applyLook(saved, *m_s.graph.root(), m_s.lights, m_s.environment, false);
+    if (savedLook) applyLook(*savedLook, *m_s.graph.root(), m_s.lights, m_s.environment, false);
 }
 
 void Application::drawLooksPanel() {
@@ -290,10 +289,10 @@ void Application::drawLooksPanel() {
     if (remove >= 0) deleteLook(remove);
 
     ImGui::Spacing();
-    if (lookBatchActive()) {
-        const AppState::LookBatch& b = m_s.lookBatch;
+    if (batchActive()) {
+        const AppState::RenderBatch& b = m_s.batch;
         ImGui::TextColored(pal.textDim, "Toplu render: %d / %d  %s", b.started, b.total, b.current.c_str());
-        if (ui::GhostButton(ICON_CIRCLE_STOP "  Durdur", ImVec2(w, 0))) cancelLookBatch();
+        if (ui::GhostButton(ICON_CIRCLE_STOP "  Durdur", ImVec2(w, 0))) cancelBatch();
     } else if (ui::GhostButton(ICON_CLAPPERBOARD "  Hepsini render et…", ImVec2(w, 0))) {
         m_s.renderLooks = true;
         m_s.showRenderDialog = true;

@@ -13,6 +13,8 @@
 
 #ifdef PHOTON_HAS_MATERIALX
 #include "io/mtlx_library.h"
+#endif
+#ifdef PHOTON_HAS_USD
 #include "io/usd_loader.h"
 #include "materials/disney.h"
 #endif
@@ -347,6 +349,8 @@ TEST(MaterialXLibrary, GeometricNodesAreReportedNotBaked) {
 }
 
 // ─────────────────────────────── USD ───────────────────────────────
+
+#ifdef PHOTON_HAS_USD
 
 namespace {
 
@@ -777,4 +781,5 @@ def Material "Mat"
     EXPECT_TRUE(d->albedoMap().empty());
 }
 
+#endif // PHOTON_HAS_USD
 #endif // PHOTON_HAS_MATERIALX

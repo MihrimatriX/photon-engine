@@ -9,6 +9,7 @@ add_library(photon_io STATIC
     imported_model.cpp
     fbx_loader.cpp
     mtlx_graph.cpp
+    graph_functions.cpp
     mtlx_exporter.cpp
 )
 
@@ -41,19 +42,23 @@ if(PHOTON_ALEMBIC_FOUND)
     target_compile_definitions(photon_io PUBLIC PHOTON_HAS_ALEMBIC=1)
 endif()
 
+if(PHOTON_MATERIALX_FOUND)
+    target_sources(photon_io PRIVATE mtlx_library.cpp mtlx_loader.cpp)
+    if(TARGET photon_materialx)
+        target_link_libraries(photon_io PRIVATE photon_materialx)
+    else()
+        target_link_libraries(photon_io PRIVATE MaterialXFormat MaterialXCore)
+    endif()
+    target_compile_definitions(photon_io PUBLIC PHOTON_HAS_MATERIALX=1)
+    # Geliştirme derlemesi ve testler için kaynak ağacındaki standart kütüphane (paketlenmiş uygulamada
+    # exe'nin yanındaki materialx/libraries kullanılır).
+    target_compile_definitions(photon_io PRIVATE PHOTON_MTLX_SOURCE_LIBRARIES="${PHOTON_MTLX_LIBRARIES_DIR}")
+endif()
+
 if(PHOTON_USD_FOUND)
     target_sources(photon_io PRIVATE usd_loader.cpp)
     target_link_libraries(photon_io PRIVATE usd_m)
     target_compile_definitions(photon_io PUBLIC PHOTON_HAS_USD=1)
-    if(PHOTON_MATERIALX_FOUND)
-        target_sources(photon_io PRIVATE mtlx_library.cpp)
-        target_link_libraries(photon_io PRIVATE MaterialXFormat MaterialXCore)
-        target_compile_definitions(photon_io PUBLIC PHOTON_HAS_MATERIALX=1)
-        # Geliştirme derlemesi ve testler için kaynak ağacındaki standart kütüphane (paketlenmiş
-        # uygulamada usd/usdMtlx/resources/libraries kullanılır).
-        target_compile_definitions(photon_io PRIVATE
-            PHOTON_MTLX_SOURCE_LIBRARIES="${CMAKE_SOURCE_DIR}/third_party/materialx/libraries")
-    endif()
     if(MSVC)
         # USD başlıkları /W4'te çok sayıda uyarı verir; dosya düzeyinde kapatılır (başlıklar SYSTEM).
         set_source_files_properties(usd_loader.cpp PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4305;/wd4267;/wd4100;/wd4127")

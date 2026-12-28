@@ -162,6 +162,12 @@ public:
 
     // ── Light Groups (EXR LG_* katmanları, buildAccelerator kurar) ──
     const std::vector<std::string>& lightGroupNames() const { return m_lightGroupNames; }
+    /// Grupları bu sırayla baştan ayırır (canlı ışık karışımı: kanal i = grup i). 0. grup hiçbir ışığa
+    /// ait olmayan katkınındır: ışık listesinde olmayan yayıcılar, hacim emisyonu ve düz renk arka plan.
+    /// Boş liste = kapalı (gruplar ışıkların adlarından türetilir). buildAccelerator'dan önce çağrılır.
+    void reserveLightGroups(std::vector<std::string> names) { m_reservedLightGroups = std::move(names); }
+    /// Düz renk arka planın yazıldığı grup: ayrılmış sırada 0, değilse ortamın grubu.
+    int backgroundLightGroupIndex() const { return m_reservedLightGroups.empty() ? m_envLightGroupIndex : 0; }
     int lightGroupIndex(int lightIdx) const;
     int envLightGroupIndex() const { return m_envLightGroupIndex; }
 
@@ -211,6 +217,7 @@ private:
     bool m_hasLightLinks = false;
     bool m_hasShadowLinks = false;
 
+    std::vector<std::string> m_reservedLightGroups;
     std::vector<std::string> m_lightGroupNames;
     std::vector<int> m_lightToGroup;
     int m_envLightGroupIndex = -1;

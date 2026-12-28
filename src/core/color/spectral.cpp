@@ -289,6 +289,18 @@ float sampleWavelength(float u, Color3f& weight) {
     return lambda;
 }
 
+std::vector<float> wavelengthSamplingTable() {
+    static_assert(kBins == static_cast<int>(kLambdaMax - kLambdaMin), "GPU tablosu 1 nm aralık varsayar (pt_media.glsl)");
+    const Tables& t = tables();
+    std::vector<float> out(t.cdf.begin(), t.cdf.end());
+    out.reserve(t.cdf.size() * 4);
+    for (int i = 0; i <= kBins; ++i) {
+        const Color3f c = wavelengthToRGB(kLambdaMin + static_cast<float>(i));
+        out.insert(out.end(), {c.r, c.g, c.b});
+    }
+    return out;
+}
+
 float cauchyIor(float nd, float abbe, float lambdaNm) {
     if (abbe <= 0.0f) return nd;
     // Fraunhofer çizgileri (μm): d = 587.56, F = 486.13, C = 656.27.

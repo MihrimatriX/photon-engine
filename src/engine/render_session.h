@@ -37,6 +37,7 @@ struct SessionConfig {
     double timeLimit = 0.0;     ///< Saniye; 0 = sınır yok
     bool aovs = false;          ///< Albedo, normal, alfa (gürültü giderme kalitesi, şeffaf PNG)
     bool passes = false;        ///< Render geçişleri (çok katmanlı EXR)
+    bool lightGroups = false;   ///< Yalnız ışık grupları (canlı ışık karışımı); passes açıksa onun içindedir
     double batchSeconds = 0.5;  ///< Final: bir partinin hedef süresi (önizleme ve iptal temposu)
     int maxBatch = 64;          ///< Final: bir partideki en çok örnek
 };
@@ -74,9 +75,14 @@ public:
     const AovFilms* aovs() const { return m_config.aovs ? &m_aovs : nullptr; }
     const RenderPassFilms* passes() const { return m_passes.get(); }
 
-    /// Ham beauty (doğrusal HDR ortalama).
-    Image resolve() const { return m_film.resolve(); }
-    /// Beauty, AOV'ler açıksa onlarla birlikte gürültüsü giderilmiş (OIDN yoksa yumuşatma).
+    /// Işık grubu kazançları (grup sırasıyla; eksikler 1). Birikim değişmez: resolve() ve
+    /// resolveDenoised() beauty + Σ (kazanç − 1)·grup döndürür. Hepsi 1 iken sonuç beauty'nin
+    /// kendisidir. Yalnız passes ya da lightGroups açıkken etkilidir.
+    void setGroupGains(std::vector<Color3f> gains) { m_groupGains = std::move(gains); }
+
+    /// Beauty (doğrusal HDR ortalama), kazanç verilmişse ışık karışımı uygulanmış.
+    Image resolve() const;
+    /// resolve(), AOV'ler açıksa onlarla birlikte gürültüsü giderilmiş (OIDN yoksa yumuşatma).
     Image resolveDenoised(Denoiser& denoiser, Denoiser::Quality quality) const;
     /// Kapsama (alfa, r kanalında); AOV'ler kapalıysa her piksel 1.
     Image resolveAlpha() const;
@@ -92,6 +98,7 @@ private:
     Film m_film;
     AovFilms m_aovs;
     std::unique_ptr<RenderPassFilms> m_passes;
+    std::vector<Color3f> m_groupGains;
     std::vector<std::string> m_warnings;
     int m_samples = 0;
     uint64_t m_traced = 0;

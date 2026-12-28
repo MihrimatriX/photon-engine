@@ -1,4 +1,4 @@
-# package.ps1 — Release derlemesinden taşınabilir (kurulum gerektirmeyen) bir paket üretir:
+﻿# package.ps1 — Release derlemesinden taşınabilir (kurulum gerektirmeyen) bir paket üretir:
 #   dist\PhotonEngine-<sürüm>-win64\  ve  dist\PhotonEngine-<sürüm>-win64.zip
 # İçerik: iki exe, DLL'ler, VC++ çalışma zamanı (uygulama yanına, kurulum gerekmez),
 # assets\, örnek proje, 3ds Max / Maya / Blender eklentileri (integrations\), kullanım
@@ -33,6 +33,12 @@ if ($hasUsd) {
     Copy-Item -Recurse (Join-Path $app 'usd') $out
     New-Item -ItemType Directory -Force -Path "$out\plugin" | Out-Null
     Copy-Item -Recurse (Join-Path $app 'plugin\usd') "$out\plugin"
+}
+# MaterialX standart kütüphanesi (düğüm tanımları): .mtlx malzemeleri bununla okunur.
+$hasMtlx = Test-Path (Join-Path $app 'materialx\libraries')
+if ($hasMtlx) {
+    New-Item -ItemType Directory -Force -Path "$out\materialx" | Out-Null
+    Copy-Item -Recurse (Join-Path $app 'materialx\libraries') "$out\materialx"
 }
 # Hydra render delegesi (hdPhoton.dll + plugInfo.json): photon_render --hydra bunu exe'nin yanındaki
 # hydra\ klasöründen yükler; usdview gibi aynı USD derlemesini kullanan uygulamalar PXR_PLUGINPATH_NAME ile.
@@ -72,10 +78,10 @@ Get-ChildItem "$out\integrations" -Recurse -Directory -Filter '__pycache__' | Re
 Copy-Item (Join-Path $repo 'docs\THIRD_PARTY.md') "$out\lisanslar"
 Copy-Item (Join-Path $repo 'third_party\oidn\LICENSE.txt') "$out\lisanslar\oidn.txt"
 Copy-Item (Join-Path $repo 'third_party\embree\LICENSE.txt') "$out\lisanslar\embree.txt"
+# oneTBB (tbb12.dll) USD'siz derlemede OIDN paketinden gelir; lisansı Embree'ninkiyle aynı Apache-2.0 metnidir.
+if (-not $hasUsd -and (Test-Path "$out\tbb12.dll")) { Copy-Item (Join-Path $repo 'third_party\embree\LICENSE.txt') "$out\lisanslar\onetbb.txt" }
 if ($hasUsd) {
     Copy-Item (Join-Path $repo 'third_party\usd\LICENSE.txt') "$out\lisanslar\openusd.txt"
-    $mtlxLicense = Join-Path $repo 'third_party\materialx\LICENSE'
-    if (Test-Path $mtlxLicense) { Copy-Item $mtlxLicense "$out\lisanslar\materialx.txt" }
     Copy-Item (Join-Path $repo 'third_party\tbb\LICENSE.txt') "$out\lisanslar\onetbb.txt"
     # OpenSubdiv usd_ms.dll'in içine statik bağlanır (Hydra'lı USD derlemesi).
     $osdLicense = Join-Path $repo 'third_party\usd\LICENSE-opensubdiv.txt'
@@ -124,6 +130,19 @@ function Copy-License([string]$name, [string[]]$vcpkgNames, [string[]]$fetchDirs
     throw "$name lisans metni bulunamadı (dağıtılan bileşenin lisansı pakete girmeli)"
 }
 Copy-License 'glfw' @('glfw3') @('glfw-src')
+if ($hasMtlx) {
+    # MaterialX (Apache-2.0) ve içindeki pugixml (MIT; metni başlığın sonunda).
+    $mtlxLicense = Join-Path $repo 'third_party\materialx\LICENSE'
+    if (Test-Path $mtlxLicense) { Copy-Item $mtlxLicense "$out\lisanslar\materialx.txt" }
+    else { Copy-License 'materialx' @() @('materialx-src') }
+    $pugi = Join-Path $build '_deps\materialx-src\source\MaterialXFormat\External\PugiXML\pugixml.hpp'
+    if (Test-Path $pugi) {
+        $text = [IO.File]::ReadAllText($pugi)
+        $at = $text.LastIndexOf('/**')
+        if ($at -lt 0 -or $text.IndexOf('Permission is hereby granted', $at) -lt 0) { throw 'pugixml lisans metni bulunamadı' }
+        [IO.File]::WriteAllText("$out\lisanslar\pugixml.txt", $text.Substring($at))
+    }
+}
 Copy-License 'imgui' @('imgui') @('imgui_fc-src')
 Copy-License 'imguizmo' @('imguizmo') @('imguizmo_fc-src')
 Copy-License 'nlohmann-json' @('nlohmann-json') @('nlohmann_json-src')

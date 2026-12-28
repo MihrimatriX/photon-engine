@@ -601,3 +601,101 @@ TEST(Stage4Interop, MaterialX3DProceduralsPorterDuffUdimAndExporter) {
         EXPECT_NE(stdSurf.find("<surfacematerial"), std::string::npos);
     }
 }
+
+// Malzemenin PBR ayarları MaterialX düğümleri olarak yazılır: kanal, aralık, ters, çarpan, tekrar ve döndürme,
+// AO, DirectX normal, Specular/Glossiness. Aynı dokunun aynı okunuşu bir kez yer alır; dokular kopyalanır.
+TEST(Stage4Interop, MaterialXExportKeepsPbrSettings) {
+    namespace fs = std::filesystem;
+    // PHOTON_KEEP_MTLX verilirse dosyalar orada kalır (dış doğrulayıcı için).
+    const char* keep = std::getenv("PHOTON_KEEP_MTLX");
+    const fs::path dir = keep ? fs::path(keep) : fs::temp_directory_path() / "photon_mtlx_export_test";
+    std::error_code ec;
+    fs::create_directories(dir / "a", ec);
+    fs::create_directories(dir / "b", ec);
+    auto png = [&](const fs::path& p, uint8_t alpha) {
+        std::vector<uint8_t> px(4 * 4 * 4, 128);
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = alpha;
+        EXPECT_TRUE(saveRGBA8PNG(px.data(), 4, 4, pathToUtf8(p), false));
+        return pathToUtf8(p);
+    };
+    const std::string color = png(dir / "a" / "doku.png", 255), orm = png(dir / "b" / "doku.png", 255);
+    const std::string normal = png(dir / "a" / "normal.png", 255), mask = png(dir / "a" / "maske.png", 90);
+    auto count = [](const std::string& s, const std::string& what) {
+        int n = 0;
+        for (size_t p = s.find(what); p != std::string::npos; p = s.find(what, p + 1)) ++n;
+        return n;
+    };
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+
+    DisneyMaterial m(Color3f(1.0f), 1.0f, 0.4f, 0.5f);
+    PbrMaps maps;
+    maps.tint = Color3f(0.9f, 0.5f, 0.25f);
+    maps.roughnessMin = 0.2f;
+    maps.roughnessMax = 0.7f;
+    maps.normalDirectX = true;
+    maps.normalStrength = 0.8f;
+    maps.ao.path = orm;
+    maps.aoStrength = 0.5f;
+    m.setPbrMaps(maps);
+    m.setAlbedoMap(color);
+    m.setRoughnessMap(orm);
+    m.setMetalnessMap(orm);
+    m.setNormalMap(normal);
+    m.setOpacityMap(mask);
+    m.setTextureScale(3.0f);
+    TexturePlacement turned;
+    turned.rotation = 30.0f;
+    m.setTexturePlacement(turned);
+    m.setFlakes(2.0f, 0.004f, 0.3f, Color3f(0.9f));
+
+    for (const MtlxSurfaceModel model : {MtlxSurfaceModel::OpenPBR, MtlxSurfaceModel::StandardSurface}) {
+        const fs::path file = dir / (model == MtlxSurfaceModel::OpenPBR ? "orm.mtlx" : "orm_std.mtlx");
+        std::string error;
+        std::vector<std::string> notes;
+        ASSERT_TRUE(exportMaterialToMtlx(pathToUtf8(file), m, "Boyalı Metal", model, &error, &notes)) << error;
+        const std::string xml = read(file);
+        // İki klasördeki aynı adlı doku çakışmaz; ORM'in üç kanalı tek görüntüden okunur.
+        EXPECT_EQ(count(xml, "<image "), 4) << xml;
+        EXPECT_NE(xml.find("_dokular/doku.png"), std::string::npos);
+        EXPECT_NE(xml.find("_dokular/doku_2.png"), std::string::npos);
+        EXPECT_TRUE(fs::exists(dir / (pathToUtf8(file.stem()) + "_dokular") / "doku_2.png"));
+        EXPECT_NE(xml.find("name=\"outlow\" type=\"float\" value=\"0.2\""), std::string::npos);
+        EXPECT_NE(xml.find("name=\"outhigh\" type=\"float\" value=\"0.7\""), std::string::npos);
+        EXPECT_NE(xml.find("value=\"0.9, 0.5, 0.25\""), std::string::npos);
+        EXPECT_NE(xml.find("name=\"index\" type=\"integer\" value=\"3\""), std::string::npos); // maske alfadan
+        EXPECT_NE(xml.find("<normalmap "), std::string::npos);
+        EXPECT_NE(xml.find("<combine2 name=\"uv_rotate\""), std::string::npos);
+        // MaterialX'in v'si yukarı bakar: motorun matrisindeki (2.598, -1.5) burada (2.598, +1.5) olur.
+        EXPECT_NE(xml.find("value=\"2.59808, 1.5\""), std::string::npos) << xml;
+        EXPECT_NE(xml.find("value=\"-1.5, 2.59808\""), std::string::npos);
+        ASSERT_EQ(notes.size(), 1u);
+        EXPECT_EQ(notes[0], "Metalik pullar");
+    }
+
+    DisneyMaterial sg(Color3f(0.5f), 0.0f, 1.0f, 0.5f);
+    PbrMaps gloss;
+    gloss.specGloss = true;
+    gloss.specularFactor = Color3f(0.9f, 0.7f, 0.4f);
+    gloss.specularColorMap = color;
+    gloss.roughnessMin = 1.0f;
+    gloss.roughnessMax = 0.0f;
+    sg.setPbrMaps(gloss);
+    sg.setAlbedoMap(color);
+    sg.setRoughnessMap(orm);
+    ASSERT_TRUE(exportMaterialToMtlx(pathToUtf8(dir / "specgloss.mtlx"), sg, "SpecGloss"));
+    const std::string xml = read(dir / "specgloss.mtlx");
+    EXPECT_NE(xml.find("name=\"base_metalness\" type=\"float\" nodegraph="), std::string::npos);
+    EXPECT_NE(xml.find("<ifgreatereq name=\"metalness\""), std::string::npos); // F0 < 0.04 metal sayılmaz
+    EXPECT_EQ(xml.find("\"raw\""), std::string::npos);                          // MaterialX'te adı "none"
+    EXPECT_EQ(count(xml, "<image "), 2);
+
+    // Cam: hacim rengi ve mesafesi geçirgenliğe yazılır.
+    Dielectric glass(1.5f, Color3f(1.0f), 0.0f);
+    glass.setAbsorption(Color3f(0.9f, 0.4f, 0.1f), 0.02f);
+    ASSERT_TRUE(exportMaterialToMtlx(pathToUtf8(dir / "cam.mtlx"), glass, "Cam"));
+    EXPECT_NE(read(dir / "cam.mtlx").find("name=\"transmission_depth\" type=\"float\" value=\"0.02\""), std::string::npos);
+    if (!keep) fs::remove_all(dir, ec);
+}

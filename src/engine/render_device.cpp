@@ -108,6 +108,13 @@ const std::vector<DeviceInfo>& enumerateDevices() {
     return devices;
 }
 
+const DeviceInfo& autoDeviceInfo() {
+    const auto& devices = enumerateDevices();
+    for (const DeviceInfo& d : devices)
+        if (d.usable && d.kind == DeviceKind::Vulkan && isVulkanHardwareGpu(d.id)) return d;
+    return devices.front();
+}
+
 std::unique_ptr<RenderDevice> createDevice(const std::string& id, std::string* error) {
     const auto& devices = enumerateDevices();
     const std::string want = id.empty() ? "auto" : id;

@@ -209,7 +209,7 @@ std::vector<RealtimeLight> packRealtimeLights(const std::vector<LightDesc>& desc
                                               const AABB& sceneBounds, size_t maxLights, size_t maxShadows) {
     std::vector<RealtimeLight> lights;
     for (const LightDesc& d : descs) {
-        if (!d.enabled || d.intensity <= 0.0f) continue;
+        if (!d.enabled || d.intensity * d.mixGain <= 0.0f) continue;
         RealtimeLight l;
         const Color3f L = lightEmission(d);
         Vec3f aim = d.target - d.position;

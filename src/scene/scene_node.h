@@ -9,6 +9,7 @@
 #include "core/math/transform.h"
 #include "geometry/hair_curves.h"
 #include "geometry/mesh.h"
+#include "geometry/uv_projection.h"
 #include "materials/material.h"
 #include "scene/transform_animation.h"
 #include "volumes/grid_volume.h"
@@ -46,6 +47,9 @@ struct SceneNode {
     Transform localTransform;
     std::vector<std::unique_ptr<SceneNode>> children;
     std::shared_ptr<TriangleMesh> mesh;      ///< Değişmez geometri; kopyalar paylaşır
+    /// Üretilmiş UV: açıkken mesh, uvSourceMesh'in (dosyadan gelen geometri) UV'si değiştirilmiş hâlidir.
+    UvProjection uvProjection;
+    std::shared_ptr<TriangleMesh> uvSourceMesh;
     std::shared_ptr<HairCurves> hair;        ///< Saç / kürk eğri topluluğu
     std::shared_ptr<Material> material;
     float sphereRadius = 0.0f;
@@ -79,6 +83,17 @@ struct SceneNode {
         child->parent = this;
         children.push_back(std::move(child));
         return children.back().get();
+    }
+
+    const std::shared_ptr<TriangleMesh>& sourceMesh() const { return uvSourceMesh ? uvSourceMesh : mesh; }
+    /// UV'leri yeniden üretir (Original: dosyadakine döner). mesh ya da sourceMesh yoksa ayar saklanır.
+    void setUvProjection(const UvProjection& p) {
+        uvProjection = p;
+        const std::shared_ptr<TriangleMesh> src = sourceMesh();
+        if (!src) return;
+        auto projected = projectUvsShared(src, p);
+        uvSourceMesh = projected ? src : nullptr;
+        mesh = projected ? projected : src;
     }
 
     Transform worldTransform() const {

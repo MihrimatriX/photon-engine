@@ -14,12 +14,15 @@ target_sources(photon_core PRIVATE
     color/color_management.cpp
     color/spectral.cpp
     image/film.cpp
+    image/histogram.cpp
     image/image.cpp
     image/image_io.cpp
+    image/udim.cpp
     image/cryptomatte.cpp
     image/tone_mapping.cpp
     image/imager.cpp
     image/pixel_filter.cpp
+    image/uv_checker.cpp
     threading/thread_pool.cpp
     memory/arena_allocator.cpp
     platform/path.cpp

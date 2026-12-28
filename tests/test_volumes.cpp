@@ -8,11 +8,13 @@
 #include "engine/render_device.h"
 #include "engine/scene.h"
 #include "geometry/hair_curves.h"
+#include "geometry/sphere.h"
 #include "scene/model_import.h"
 #include "scene/project_io.h"
 #include "scene/scene_graph.h"
 #include "integrators/path_tracer.h"
 #include "lights/environment_light.h"
+#include "lights/point_light.h"
 #include "materials/dielectric.h"
 #include "samplers/independent_sampler.h"
 #include "volumes/grid_volume.h"
@@ -482,25 +484,33 @@ TEST(VolumeScene, GpuRequestFallsBackToCpu) {
     EXPECT_EQ(deviceForScene("cpu", &withHair, &note), "cpu");
     EXPECT_TRUE(note.empty());
 
-    // GPU çekirdeklerinin izlemediği diğer özellikler: sessizce yanlış görüntü yerine CPU.
-    Scene catcher;
-    const int shape = 0;
-    catcher.setShadowCatcher(&shape);
-    EXPECT_EQ(deviceForScene("vulkan:0", &catcher, &note), "cpu");
-    EXPECT_NE(note.find("Gölge yakalayıcı"), std::string::npos) << note;
+    // Gölge yakalayıcı, renkli cam ve dispersiyon ekran kartında izlenir (VulkanProduct testleri).
+    note.clear();
+    Scene product;
+    auto tinted = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+    tinted->setAbsorption(Color3f(0.5f, 0.1f, 0.1f), 0.2f);
+    tinted->setAbbe(30.0f);
+    product.retainMaterial(tinted);
+    auto ball = std::make_shared<Sphere>(Vec3f(0, 0, 0), 1.0f, tinted.get());
+    product.addShape(ball);
+    product.setShadowCatcher(ball.get());
+    EXPECT_EQ(deviceForScene("vulkan:0", &product, &note), "vulkan:0") << note;
+    EXPECT_TRUE(note.empty());
 
-    Scene tinted;
-    auto glass = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
-    tinted.retainMaterial(glass);
-    EXPECT_EQ(deviceForScene("vulkan:0", &tinted), "vulkan:0");
-    auto absorbing = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
-    absorbing->setAbsorption(Color3f(0.5f, 0.1f, 0.1f), 0.2f);
-    tinted.retainMaterial(absorbing);
-    EXPECT_EQ(deviceForScene("vulkan:0", &tinted), "cpu");
-
-    Scene dispersive;
-    auto gem = std::make_shared<Dielectric>(2.42f, Color3f(1.0f), 0.0f);
-    gem->setAbbe(12.0f);
-    dispersive.retainMaterial(gem);
-    EXPECT_EQ(deviceForScene("vulkan:0", &dispersive), "cpu");
+    // Duman/bulutla birlikte cam içi ortam ve sütlü camın içindeki nokta ışık: sessizce yanlış
+    // görüntü yerine CPU.
+    product.addVolume(std::make_shared<GridVolume>(constantAsset(4, 0.25f), VolumeParams{}, Transform()));
+    EXPECT_EQ(deviceForScene("vulkan:0", &product, &note), "cpu");
+    EXPECT_FALSE(note.empty());
+    auto lampScene = [&](const Vec3f& lamp) {
+        auto s = std::make_shared<Scene>();
+        auto milky = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+        milky->setScattering(2.0f, Color3f(0.9f), 0.0f);
+        s->retainMaterial(milky);
+        s->addShape(std::make_shared<Sphere>(Vec3f(0, 0, 0), 1.0f, milky.get()));
+        s->addLight(std::make_shared<PointLight>(lamp, Color3f(1.0f)));
+        return s;
+    };
+    EXPECT_EQ(deviceForScene("vulkan:0", lampScene(Vec3f(0, 0, 0)).get()), "cpu");
+    EXPECT_EQ(deviceForScene("vulkan:0", lampScene(Vec3f(0, 3, 0)).get()), "vulkan:0");
 }

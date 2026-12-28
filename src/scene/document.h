@@ -57,6 +57,8 @@ struct LightDesc {
     float coneBlend = 0.15f;           ///< Spot: kenar yumuşaklığı (0 keskin, 1 tam yumuşak)
     std::string iesPath;               ///< Spot: IES fotometrik profili (boş = yok)
     std::string lightGroup;            ///< EXR ışık grubu adı (boş = varsayılan; LG_<ad>)
+    float mixGain = 1.0f;              ///< ışık karışımı (light_mix.h): şiddet çarpanı
+    Color3f mixTint{1.0f};             ///< ışık karışımı: renk çarpanı
     LightLinkSet lightLink;            ///< Işık bağlama ve gölge bağlama kuralları
 };
 
@@ -69,6 +71,7 @@ struct EnvironmentDesc {
     Color3f horizon{0.55f, 0.55f, 0.58f};
     float rotationDeg = 0.0f;
     float intensity = 1.0f;
+    float mixGain = 1.0f;                  ///< ışık karışımı (light_mix.h): yoğunluk çarpanı
     Background background;
     bool groundEnabled = true;
     Color3f groundColor{0.42f};
@@ -97,7 +100,7 @@ void resolveSunPosition(EnvironmentDesc& env);
 nlohmann::json imagerToJson(const ImagerSettings& s);
 ImagerSettings imagerFromJson(const nlohmann::json& j);
 
-/// Işığın renk × güç değeri (Kelvin açıksa sıcaklığın rengi): nokta/spot için şiddet I (W/sr),
+/// Işığın renk × güç değeri, ışık karışımı kazancı dahil (Kelvin açıksa sıcaklığın rengi): nokta/spot için şiddet I (W/sr),
 /// alan için radyans L, yönlü için ışınım E.
 Color3f lightEmission(const LightDesc& d);
 
@@ -167,10 +170,12 @@ constexpr uint64_t kGroundNodeUid = ~0ull;
 /// zemin, ışıklar, ortam, arka plan ve BVH. Uygulama ve CLI aynı yolu kullanır.
 /// @param isolate Malzemeleri kopyala (son render; kullanıcı düzenlemesinden bağımsız).
 /// @param clay    Kil modu: tüm parçalar aynı nötr mat griyle (ışık ve formu görmek için).
+/// @param lightGroups Işık gruplarının sabit sırası (light_mix.h lightMixScene); boş = ışıkların adlarından.
 std::shared_ptr<Scene> buildRenderScene(const SceneGraph& graph, const std::vector<LightDesc>& lights,
                                         const EnvironmentDesc& env, EnvironmentCache& cache, bool isolate,
                                         bool clay = false, bool hasShutter = false, float shutterT0 = 0.0f,
-                                        float shutterT1 = 0.0f);
+                                        float shutterT1 = 0.0f,
+                                        const std::vector<std::string>& lightGroups = {});
 
 /// assets/studios/*.json dosyalarını oku.
 std::vector<StudioPreset> loadStudioPresets(const std::string& dir);

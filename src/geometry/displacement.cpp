@@ -70,13 +70,6 @@ std::vector<Vec3f> computeWeldedSmoothNormals(const std::vector<Vec3f>& pos, con
     return out;
 }
 
-Vec2f evalTexCoord(const Vec3f& p, const Vec3f& n, const Vec2f& uv, bool boxMapping, float texScale) {
-    if (!boxMapping) return uv * texScale;
-    const float ax = std::abs(n.x), ay = std::abs(n.y), az = std::abs(n.z);
-    const Vec2f boxUv = (ax >= ay && ax >= az) ? Vec2f(p.z, p.y) : (ay >= az ? Vec2f(p.x, p.z) : Vec2f(p.x, p.y));
-    return boxUv * texScale;
-}
-
 } // namespace
 
 std::shared_ptr<TriangleMesh> applyDisplacement(const TriangleMesh& mesh, const DisplacementParams& params,
@@ -201,7 +194,7 @@ std::shared_ptr<TriangleMesh> applyDisplacement(const TriangleMesh& mesh, const 
 
         for (size_t i = 0; i < pos.size(); ++i) {
             const Vec2f uv = hasUvs ? uvs[i] : Vec2f(0.0f);
-            const Vec2f tc = evalTexCoord(pos[i], dispN[i], uv, params.boxMapping || !hasUvs, params.texScale);
+            const Vec2f tc = params.tex.apply(params.boxMapping || !hasUvs ? boxMapCoord(pos[i], dispN[i]) : uv);
             const Color3f sample = params.map->sampleBilinear(tc.x, tc.y);
 
             Vec3f offset(0.0f);

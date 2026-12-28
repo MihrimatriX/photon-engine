@@ -4,6 +4,7 @@ add_library(photon_materials STATIC
     mirror.cpp
     dielectric.cpp
     disney.cpp
+    pbr_maps.cpp
     microfacet.cpp
     label.cpp
     labeled_material.cpp

@@ -28,6 +28,8 @@ public:
     /// Standart kütüphaneyi ilk geçerli klasörden yükler (içinde "stdlib" olan bir "libraries"
     /// klasörü ya da onun üstü). Sonuç süreç boyunca önbelleklenir. Yüklenemezse nullptr.
     static std::shared_ptr<const Library> load(const std::vector<std::string>& searchPaths, std::string* error = nullptr);
+    /// Standart kütüphanenin aranacağı yerler: PHOTON_MTLX_LIBRARIES, exe/materialx/libraries, kaynak ağacı.
+    static std::vector<std::string> searchPaths();
 
     struct InputInfo {
         std::string type;
@@ -51,6 +53,9 @@ public:
 
     /// Kütüphanedeki nodedef sayısı (tanı için).
     size_t nodeDefCount() const;
+
+    /// Kütüphanenin belgesi (MaterialX::Document); .mtlx okuyucusu düğümlerin tanımını burada bulur.
+    std::shared_ptr<const void> document() const;
 
 private:
     Library();

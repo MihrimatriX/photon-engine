@@ -12,6 +12,7 @@
 #include "core/math/transform.h"
 #include "lights/area_light.h"
 #include "lights/directional_light.h"
+#include <nlohmann/json.hpp>
 
 using namespace photon;
 
@@ -90,6 +91,29 @@ TEST(MaterialPreset, EmissiveIsVisible) {
     plain.id = "white_plastic";
     plain.baseColor = Color3f(0.8f);
     EXPECT_TRUE(lib.createMaterial(plain)->emitted(si).isBlack());
+}
+
+TEST(MaterialPreset, EmissionColorDoesNotReplaceBaseColor) {
+    // Atölyenin geri alma adımı ve "malzemeyi kaydet" bu yoldan geçer: ışıma taban rengini değiştirmemeli.
+    DisneyMaterial m(Color3f(0.6f, 0.05f, 0.05f), 0.0f, 0.4f, 0.5f);
+    m.setEmission(Color3f(1.0f, 2.0f, 4.0f));
+    const MaterialPreset p = MaterialLibrary::presetFromMaterial(m, "ekran");
+    const MaterialPreset file = presetFromJson(presetToJson(p), "");
+    for (const MaterialPreset& q : {p, file}) {
+        const auto back = std::dynamic_pointer_cast<DisneyMaterial>(MaterialLibrary::createMaterial(q));
+        ASSERT_TRUE(back);
+        EXPECT_NEAR(back->baseColor().r, 0.6f, 1e-5f);
+        EXPECT_NEAR(back->baseColor().b, 0.05f, 1e-5f);
+        EXPECT_NEAR(back->emission().r, 1.0f, 1e-5f);
+        EXPECT_NEAR(back->emission().g, 2.0f, 1e-5f);
+        EXPECT_NEAR(back->emission().b, 4.0f, 1e-5f);
+    }
+    // Renk yazmayan eski dosyalar: ışık taban renginde.
+    nlohmann::json old = presetToJson(p);
+    old.erase("emissionColor");
+    const auto legacy = std::dynamic_pointer_cast<DisneyMaterial>(MaterialLibrary::createMaterial(presetFromJson(old, "")));
+    ASSERT_TRUE(legacy);
+    EXPECT_NEAR(legacy->emission().r, 0.6f * 4.0f, 1e-5f);
 }
 
 TEST(MaterialPreset, KindSelectsBsdf) {

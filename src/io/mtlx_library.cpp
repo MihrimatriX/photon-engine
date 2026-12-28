@@ -1,11 +1,16 @@
 // mtlx_library.cpp — MaterialX standart kütüphanesini okur ve alt grafikli düğümleri temel düğümlere açar.
 #include "io/mtlx_library.h"
 
-#include <MaterialXCore/Document.h>
-#include <MaterialXFormat/File.h>
-#include <MaterialXFormat/Util.h>
+#include "core/platform/path.h"
 
+#include <MaterialXCore/Document.h>
+#include <MaterialXFormat/XmlIo.h>
+
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <unordered_map>
 
@@ -26,13 +31,54 @@ namespace {
 /// Klasörün içinde stdlib/stdlib_defs.mtlx var mı? @p dir "libraries" ya da onun üstü olabilir.
 std::optional<std::filesystem::path> librariesDir(const std::string& dir) {
     std::error_code ec;
-    const std::filesystem::path p(dir);
+    const std::filesystem::path p = pathFromUtf8(dir);
     if (std::filesystem::exists(p / "stdlib" / "stdlib_defs.mtlx", ec)) return p;
     if (std::filesystem::exists(p / "libraries" / "stdlib" / "stdlib_defs.mtlx", ec)) return p / "libraries";
     return std::nullopt;
 }
 
+/// Klasördeki .mtlx dosyaları, alt klasörleriyle. gen* klasörleri gölgelendirici üreteçlerinindir, okunmaz.
+/// Dosyalar burada açılır: MaterialX'in kendi okuyucusu yolu ANSI sayar, Türkçe karakterli klasörde açamaz.
+void loadFolder(const std::filesystem::path& dir, const mx::DocumentPtr& doc) {
+    std::vector<std::filesystem::path> files, folders;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        if (e.is_directory()) folders.push_back(e.path());
+        else if (e.path().extension() == ".mtlx") files.push_back(e.path());
+    }
+    std::sort(files.begin(), files.end());
+    std::sort(folders.begin(), folders.end());
+    for (const auto& f : files) {
+        std::ifstream in(f, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const mx::DocumentPtr part = mx::createDocument();
+        mx::readFromXmlString(part, text);
+        doc->importLibrary(part);
+    }
+    for (const auto& f : folders)
+        if (pathToUtf8(f.filename()).rfind("gen", 0) != 0) loadFolder(f, doc);
+}
+
 } // namespace
+
+std::vector<std::string> Library::searchPaths() {
+    std::vector<std::string> paths;
+#ifdef _MSC_VER
+    char* env = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&env, &len, "PHOTON_MTLX_LIBRARIES") == 0 && env) {
+        paths.emplace_back(env);
+        std::free(env);
+    }
+#else
+    if (const char* env = std::getenv("PHOTON_MTLX_LIBRARIES")) paths.emplace_back(env);
+#endif
+    paths.push_back(pathToUtf8(executableDir() / "materialx" / "libraries"));
+#ifdef PHOTON_MTLX_SOURCE_LIBRARIES
+    paths.emplace_back(PHOTON_MTLX_SOURCE_LIBRARIES);
+#endif
+    return paths;
+}
 
 std::shared_ptr<const Library> Library::load(const std::vector<std::string>& searchPaths, std::string* error) {
     static std::mutex mutex;
@@ -46,8 +92,7 @@ std::shared_ptr<const Library> Library::load(const std::vector<std::string>& sea
         try {
             std::shared_ptr<Library> lib(new Library());
             lib->m->doc = mx::createDocument();
-            const mx::FileSearchPath search(dir->parent_path().string());
-            mx::loadLibraries(mx::FilePathVec{mx::FilePath(dir->filename().string())}, search, lib->m->doc);
+            loadFolder(*dir, lib->m->doc);
             for (const mx::NodeGraphPtr& ng : lib->m->doc->getNodeGraphs()) {
                 const std::string nd = ng->getNodeDefString();
                 if (!nd.empty()) lib->m->graphs[nd] = ng;
@@ -62,6 +107,8 @@ std::shared_ptr<const Library> Library::load(const std::vector<std::string>& sea
     if (error && error->empty()) *error = "MaterialX standart kütüphanesi bulunamadı";
     return nullptr;
 }
+
+std::shared_ptr<const void> Library::document() const { return m->doc; }
 
 size_t Library::nodeDefCount() const { return m->doc ? m->doc->getNodeDefs().size() : 0; }
 

@@ -13,6 +13,73 @@ const float ONE_MINUS_EPS = 0.99999994;
 
 float receiverCosine(vec3 n, vec3 toLight) { return max(dot(n, toLight), 0.05); }
 
+// ── Spot ışığının yön çarpanı: koni düşüşü × IES profili (lights/spot_light.cpp falloff) ──
+float iesData(uint i) { return uintBitsToFloat(lightSamp[i]); }
+
+// Artan dizide x'in alt sırası ve kesri (kenetli).
+void iesBracket(uint base, uint n, float x, out uint i0, out uint i1, out float f) {
+    f = 0.0;
+    i0 = 0u;
+    i1 = 0u;
+    if (n <= 1u || x <= iesData(base)) return;
+    if (x >= iesData(base + n - 1u)) {
+        i0 = n - 1u;
+        i1 = i0;
+        return;
+    }
+    i1 = n - 1u;
+    while (i1 - i0 > 1u) {
+        uint mid = (i0 + i1) >> 1u;
+        if (iesData(base + mid) <= x) i0 = mid;
+        else i1 = mid;
+    }
+    float a = iesData(base + i0), b = iesData(base + i1);
+    f = b > a ? (x - a) / (b - a) : 0.0;
+}
+
+// Tablo: yatay açı sayısı, dikey açı sayısı, yatay açılar, dikey açılar, değerler [yatay][dikey] (derece).
+float iesEvaluate(uint o, float gammaDeg, float phi) {
+    uint nh = lightSamp[o], nv = lightSamp[o + 1u];
+    uint hb = o + 2u, vb = hb + nh, val = vb + nv;
+    if (gammaDeg < iesData(vb) - 1e-3 || gammaDeg > iesData(vb + nv - 1u) + 1e-3) return 0.0;
+    if (phi < 0.0) phi += 360.0;
+    float last = iesData(hb + nh - 1u);
+    if (nh == 1u || last <= 0.0) {
+        phi = 0.0;
+    } else if (last <= 90.0 + 1e-3) {
+        if (phi > 180.0) phi = 360.0 - phi;
+        if (phi > 90.0) phi = 180.0 - phi;
+    } else if (last <= 180.0 + 1e-3) {
+        if (phi > 180.0) phi = 360.0 - phi;
+    }
+    uint h0, h1, v0, v1;
+    float fh, fv;
+    iesBracket(hb, nh, phi, h0, h1, fh);
+    iesBracket(vb, nv, gammaDeg, v0, v1, fv);
+    float a = mix(iesData(val + h0 * nv + v0), iesData(val + h0 * nv + v1), fv);
+    float b = mix(iesData(val + h1 * nv + v0), iesData(val + h1 * nv + v1), fv);
+    return max(0.0, mix(a, b, fh));
+}
+
+// w: ışıktan çıkan birim yön. v.xyz ve norm.xyz koninin dik tabanı, u.w = IES tablosunun yeri + 1.
+float spotFalloff(GpuLight l, vec3 w) {
+    float c = dot(w, l.u_area.xyz);
+    float cosOut = l.rad_cosOut.w, cosIn = l.v_cosIn.w;
+    float k = 1.0;
+    if (cosOut > -1.0) {
+        if (c <= cosOut) return 0.0;
+        if (c < cosIn) {
+            float t = (c - cosOut) / max(cosIn - cosOut, 1e-6);
+            k = t * t * (3.0 - 2.0 * t);
+        }
+    }
+    uint ies = floatBitsToUint(l.u_area.w);
+    if (ies != 0u)
+        k *= iesEvaluate(u.extra.y + ies - 1u, degrees(acos(clamp(c, -1.0, 1.0))),
+                         degrees(atan(dot(w, l.norm_power.xyz), dot(w, l.v_cosIn.xyz))));
+    return k;
+}
+
 // ── Işık başına önem ──
 float lightImportance(uint li, vec3 p, vec3 n) {
     GpuLight l = lights[li];
@@ -27,11 +94,7 @@ float lightImportance(uint li, vec3 p, vec3 n) {
     if (type == 1u || type == 3u) {
         d2 = max(d2, 1e-6);
         vec3 wi = d / sqrt(d2);
-        float fall = 1.0;
-        if (type == 3u && l.rad_cosOut.w > -1.5) {
-            float t = clamp((dot(-wi, l.u_area.xyz) - l.rad_cosOut.w) / max(l.v_cosIn.w - l.rad_cosOut.w, 1e-6), 0.0, 1.0);
-            fall = t * t * (3.0 - 2.0 * t);
-        }
+        float fall = type == 3u ? spotFalloff(l, -wi) : 1.0;
         return lum * fall * receiverCosine(n, wi) / d2;
     }
     if ((type == 0u || type == 5u) && !planarLightFacing(l, p)) return 0.0;
@@ -227,7 +290,10 @@ uint aliasPick(uint base, uint n, float uu, out float coord) {
 
 // Ortam ışığının (görüntü + güneş) katı açı pdf'i; aday seçim olasılığı hariç.
 // Görüntü yoksa (düz ortam): yüzeyde kosinüs yarıküre, hacimde (n = 0) düzgün küre.
-float envDirPdf(vec3 wi, vec3 n) {
+// full: MIS telafisiz dağılım (parlaklık · sinθ); telafi yoksa tek tablo zaten odur.
+bool envUsesFull(bool full) { return full && u.extra.x != 0xFFFFFFFFu; }
+
+float envDirPdf(vec3 wi, vec3 n, bool full) {
     float pdf;
     if (u.envSamp.z > 0.5) {
         vec3 d = normalize(wi);
@@ -235,7 +301,10 @@ float envDirPdf(vec3 wi, vec3 n) {
         uint w = u.envInfo.x, h = u.envInfo.y;
         uint x = min(uint(fract((atan(-d.z, d.x) + PI + u.camU_rot.w) / TWO_PI) * float(w)), w - 1u);
         uint y = min(uint(acos(clamp(d.y, -1.0, 1.0)) / PI * float(h)), h - 1u);
-        pdf = sinT < 1e-4 ? 0.0 : envPixels[y * w + x].w / (TWO_PI * PI * sinT);
+        vec4 px = envPixels[y * w + x];
+        float pUv = envUsesFull(full) ? max(luminance(px.rgb), 0.0) * sin(PI * (float(y) + 0.5) / float(h)) * uintBitsToFloat(u.extra.w)
+                                      : px.w;
+        pdf = sinT < 1e-4 ? 0.0 : pUv / (TWO_PI * PI * sinT);
     } else {
         pdf = dot(n, n) < 0.25 ? 1.0 / (4.0 * PI) : max(dot(wi, n), 0.0) * INV_PI;
     }
@@ -248,7 +317,7 @@ float envDirPdf(vec3 wi, vec3 n) {
     return pdf;
 }
 
-vec3 sampleEnvDir(vec2 uv, vec3 n, out float pdf) {
+vec3 sampleEnvDir(vec2 uv, vec3 n, bool full, out float pdf) {
     float sunW = u.envSamp.x;
     vec3 wi;
     vec3 fs, ft;
@@ -267,13 +336,15 @@ vec3 sampleEnvDir(vec2 uv, vec3 n, out float pdf) {
         if (u.envSamp.z > 0.5) {
             uint w = u.envInfo.x, h = u.envInfo.y;
             float cu, cv;
-            uint y = aliasPick(w * h, h, uv.y, cv);
-            uint x = aliasPick(y * w, w, uv.x, cu);
+            bool useFull = envUsesFull(full);
+            uint tab = useFull ? u.extra.x : 0u;
+            uint y = aliasPick(tab + w * h, h, uv.y, cv);
+            uint x = aliasPick(tab + y * w, w, uv.x, cu);
             float theta = cv * PI;
             float sinT = max(sin(theta), 1e-6);
             float a = cu * TWO_PI - PI - u.camU_rot.w;
             wi = normalize(vec3(sinT * cos(a), cos(theta), -sinT * sin(a)));
-            if (sunW <= 0.0) {
+            if (sunW <= 0.0 && !useFull) {
                 pdf = envPixels[y * w + x].w / (TWO_PI * PI * sinT);
                 return wi;
             }
@@ -287,7 +358,7 @@ vec3 sampleEnvDir(vec2 uv, vec3 n, out float pdf) {
             wi = normalize(toWorld(cosineSampleHemisphere(uv), fs, ft, n));
         }
     }
-    pdf = envDirPdf(wi, n);
+    pdf = envDirPdf(wi, n, full);
     return wi;
 }
 

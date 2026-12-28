@@ -2,9 +2,18 @@
 add_executable(photon_app WIN32
     main_app.cpp
     application.cpp
+    smoke.cpp
+    splash.cpp
+    showcase.cpp
+    window_frame.cpp
     render_controller.cpp
     raster_view.cpp
     thumbnails.cpp
+    material_preview.cpp
+    ui_material.cpp
+    ui_material_studio.cpp
+    ui_material_graph.cpp
+    graph_worker.cpp
     scene_ops.cpp
     final_render.cpp
     animation.cpp
@@ -23,6 +32,16 @@ add_executable(photon_app WIN32
     ui_render.cpp
     ui_import.cpp
     ui_command_palette.cpp
+    uv_editor.cpp
+    ui_arrange.cpp
+    ui_light_mix.cpp
+    ui_shots.cpp
+    ui_viewcube.cpp
+    ui_styles.cpp
+    ui_home.cpp
+    ui_region.cpp
+    ui_histogram.cpp
+    render_history.cpp
 )
 
 target_link_libraries(photon_app PRIVATE
@@ -57,6 +76,7 @@ add_custom_command(TARGET photon_app POST_BUILD
     COMMENT "Copying assets to output directory"
 )
 photon_copy_usd_runtime(photon_app)
+photon_copy_mtlx_libraries(photon_app)
 photon_copy_ocio_runtime(photon_app)
 photon_copy_openvdb_runtime(photon_app)
 photon_copy_occt_runtime(photon_app)
@@ -67,5 +87,9 @@ target_compile_definitions(photon_app PRIVATE PHOTON_VERSION="${PROJECT_VERSION}
 
 # Canlı bağlantı soketleri (Windows: Winsock).
 if(WIN32)
-    target_link_libraries(photon_app PRIVATE ws2_32)
+    target_link_libraries(photon_app PRIVATE ws2_32 dwmapi)
+    # Simge ve sürüm bilgisi (Gezgin, görev çubuğu, Alt+Tab). GLFW "GLFW_ICON" adlı simgeyi kendisi kullanır.
+    target_sources(photon_app PRIVATE photon_app.rc)
+    set_source_files_properties(photon_app.rc PROPERTIES
+        COMPILE_DEFINITIONS "PHOTON_VER_MAJOR=${PROJECT_VERSION_MAJOR};PHOTON_VER_MINOR=${PROJECT_VERSION_MINOR};PHOTON_VER_PATCH=${PROJECT_VERSION_PATCH}")
 endif()

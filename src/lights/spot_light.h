@@ -35,6 +35,9 @@ public:
     float cosInner() const { return m_cosInner; }
     float cosOuter() const { return m_cosOuter; }
     bool hasProfile() const { return m_profile != nullptr; }
+    const IesProfile* profile() const { return m_profile.get(); }
+    /// n = eksen; IES profilinin φ açısı s ekseninden ölçülür.
+    const Frame& frame() const { return m_frame; }
 
 private:
     Vec3f m_position;

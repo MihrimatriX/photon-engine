@@ -522,10 +522,30 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   (place2d, tiledimage, colorcorrect, switch, ...) kütüphanenin kendi `nodegraph`'ından açılır, sabit
   koşullu dallar kurulurken katlanır. Grafik sabite ya da doğrusal EXR dokuya pişirilir: tüm görüntüler
   ortak bir afin UV zinciri kullanıyorsa doku uzayında (kaynak çözünürlüğü, döşeme malzemenin UV'sine
-  geçer), değilse ağ UV'sinde. Konum/normal isteyen düğümler pişirilmez (uyarı adı verir). `.mtlx`
-  dosyaları USD'nin usdMtlx eklentisiyle UsdShade'e çevrilip aynı yoldan okunur.
+  geçer), değilse ağ UV'sinde. Konum/normal isteyen düğümler pişirilmez (uyarı adı verir).
+- **`.mtlx` okuyucusu** (`io/mtlx_loader.*`; OpenUSD gerekmez, uygulama her derlemede bunu kullanır): MaterialX'in
+  belge modeli yalnız ayrıştırma içindir, bağlantılar `Reader::follow` ile grafik giriş/çıkışlarından izlenir.
+  Her yüzey girişi önce 1×1 görüntülerle bir *yoklama* grafiğine kurulur. `mtlx::linearMap` ağı "değer = A · kaynak
+  + b" olarak çözebilirse (`Surface::direct`) özgün dosya ve motorun ayarları (kanal, aralık, ters, çarpan, AO,
+  normal yönü) yazılır; çözemezse ağ gerçek görüntülerle kurulup pişirilir (`Surface::bake`; UDIM'de karo başına).
+  UV zinciri de aynı `linearMap`'le bulunur, `placementOf` onu tekrar + döndürme + kaydırmaya çevirir; haritaların
+  dönüşümleri farklıysa malzemeye özdeş dönüşüm yazılır ve her ağ kendi UV'siyle pişer. Motor normali dokuyla
+  döndürür, MaterialX döndürmez: dışa aktarıcının yazdığı telafi tanınır, dış dosyada normal ters çevrilip pişer.
+  Dokulu vernik rengi, vernik çarpanıyla taban rengine geçer. Eksik dokuda girişin varsayılanı kullanılır.
+  Dosyayı MaterialX'in kendisi açmaz (Windows'ta yolu ANSI sayar): `pathFromUtf8` ile okunup dizgiden ayrıştırılır.
   Pişmiş doku önbelleğe grafiğin yapısal özetiyle girer (`Graph::hash`; görüntü anahtarı dosya +
   renk uzayı + değişiklik zamanı): yeniden açılışta yalnız plan ve 128² ortalama hesaplanır.
+- **Malzeme düğüm grafiği** (`scene/material_graph*.{h,cpp}`, arayüz `app/ui_material_graph.cpp`, F4.42): render motoru
+  grafiği görmez. `MaterialGraph` yukarıdaki IR'ye derlenir (kendi desen ve renk işlevleri `Op::Function`,
+  `io/graph_functions.*`), sonuç doku yuvalarına pişer; CPU, GPU ve gerçek zamanlı görünüm sıradan doku okur.
+  Alan bir karodur ([0, 1]² UV) ve desenler dikişsizdir. Yuvaya doğrudan bağlı doku pişmez, dosyanın kendisi kullanılır.
+  Grafik `DisneyMaterial::graph()` ve `MaterialPreset::graph`'ta değişmez bir nesne olarak taşınır (geri al kopya
+  tutmaz); JSON'da `"graph"`, düğümlerin görüntüleri öteki dokular gibi `"maps"`te (`graph<kimlik>`). Pişen dokular
+  içerik özetiyle önbelleğe yazılır; silinmişse proje açılırken yeniden pişer (`ensureGraphMaps`).
+  Önizleme: `app/graph_worker.*` önce 384 piksellik taslak ve düğüm küçük resimlerini, kullanıcı durunca 1024 piksele
+  kadar tam kaliteyi bellekte hesaplar; dosyaya yalnız kaydederken ve parçaya uygularken yazılır.
+  Bağlanan yuvada çarpan duran ayarlar nötre alınır (`openGraphSlot`), bağ kalkınca katman kapanır (`closeGraphSlot`).
+  Sınır: konum, normal ve eğrilik girdileri, 3B gürültü ve komşu piksel isteyen işlemler (bulanıklaştırma) yok.
 - `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili
   süreç önbelleği; görüntüler yüklendikten sonra değişmez).
 - Normal haritası (F5.3): pertürbe edilmiş normal bakış yönünün arkasına düşerse bakışa doğru bükülür

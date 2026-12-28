@@ -9,6 +9,7 @@
 #include "materials/labeled_material.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
+#include "scene/light_mix.h"
 
 #include <algorithm>
 #include <cctype>
@@ -544,6 +545,12 @@ void writeCamera(std::ostringstream& oss, const ProjectData& data, float fps) {
 
 std::string exportSceneToUsdaText(const SceneGraph& graph, const ProjectData& data,
                                   const UsdExportOptions& options) {
+    if (lightMixActive(data.lights, data.environment)) {
+        // USD'de ışık karışımı kavramı yok: kazançlar ışıkların şiddetine ve rengine yazılır.
+        ProjectData baked = data;
+        bakeLightMix(baked.lights, baked.environment);
+        return exportSceneToUsdaText(graph, baked, options);
+    }
     float maxFrame = 0.0f;
     if (graph.root()) collectTimeBounds(*graph.root(), options.fps, maxFrame);
     for (const CameraTrack& ct : data.cameraTracks) {

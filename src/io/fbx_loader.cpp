@@ -1,6 +1,7 @@
 // fbx_loader.cpp — FBX → ImportedModel (ufbx). Düğüm gezinmesi, malzeme dilimli üçgenleme,
 // örnek paylaşımı, PBR malzeme eşlemesi ve doku yolu çözümü.
 #include "io/fbx_loader.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
@@ -60,8 +61,10 @@ std::string resolveTexture(const ufbx_texture* tex, Context& ctx) {
         candidates.push_back(ctx.baseDir / p.filename());
         candidates.push_back(ctx.baseDir / "textures" / p.filename());
     }
-    for (const fs::path& c : candidates)
+    for (const fs::path& c : candidates) {
         if (fs::is_regular_file(c, ec)) return pathToUtf8(c);
+        if (std::string p = pathToUtf8(c); isUdimPattern(p) && !udimFiles(p).empty()) return p;
+    }
     if (tex->content.size > 0) {
         const std::string cached = cacheEmbeddedTexture(tex->content.data, tex->content.size);
         if (!cached.empty()) return cached;
@@ -136,8 +139,20 @@ std::shared_ptr<Material> convertMaterial(const ufbx_material* fm, Context& ctx)
         }
         if (const std::string p = resolveTexture(mapTexture(pbr.base_color), ctx); !p.empty()) d->setAlbedoMap(p);
         if (const std::string p = resolveTexture(mapTexture(pbr.normal_map), ctx); !p.empty()) d->setNormalMap(p);
-        if (!feat.roughness_as_glossiness.enabled)
-            if (const std::string p = resolveTexture(mapTexture(pbr.roughness), ctx); !p.empty()) d->setRoughnessMap(p);
+        {
+            PbrMaps maps;
+            if (feat.roughness_as_glossiness.enabled) std::swap(maps.roughnessMin, maps.roughnessMax); // parlaklık haritası
+            maps.ao.path = resolveTexture(mapTexture(pbr.ambient_occlusion), ctx);
+            if (d->normalMap().empty()) maps.bump.path = resolveTexture(mapTexture(fm->fbx.bump), ctx);
+            if (feat.coat.enabled) maps.coat.path = resolveTexture(mapTexture(pbr.coat_factor), ctx);
+            d->setPbrMaps(maps);
+        }
+        if (const std::string p = resolveTexture(mapTexture(pbr.roughness), ctx); !p.empty()) d->setRoughnessMap(p);
+        if (feat.emission.enabled)
+            if (const std::string p = resolveTexture(mapTexture(pbr.emission_color), ctx); !p.empty()) {
+                d->setEmissionMap(p);
+                if (d->emission().isBlack()) d->setEmission(Color3f(1.0f));
+            }
         if (const std::string p = resolveTexture(mapTexture(pbr.metalness), ctx); !p.empty()) d->setMetalnessMap(p);
         if (feat.opacity.enabled) d->setOpacity(real(pbr.opacity, 1.0f));
         if (const std::string p = resolveTexture(cutout, ctx); !p.empty()) d->setOpacityMap(p);

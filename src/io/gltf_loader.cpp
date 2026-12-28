@@ -730,28 +730,6 @@ bool isGray(const Color3f& c) {
     return std::abs(c.r - c.g) < 1e-3f && std::abs(c.g - c.b) < 1e-3f;
 }
 
-/// Eski KHR_materials_pbrSpecularGlossiness → metal/pürüzlülük (Khronos dönüştürücüsünün formülü).
-/// Algılanan parlaklıklarla metal payı çözülür; taban rengi difüz ve speküler tahminlerinin karışımı.
-void specGlossToMetalRough(const Color3f& diffuse, const Color3f& specular, Color3f& base, float& metallic) {
-    constexpr float kDielectric = 0.04f;
-    auto perceived = [](const Color3f& c) { return std::sqrt(0.299f * c.r * c.r + 0.587f * c.g * c.g + 0.114f * c.b * c.b); };
-    const float specStrength = std::max({specular.r, specular.g, specular.b});
-    const float oneMinusSpec = 1.0f - specStrength;
-    const float d = perceived(diffuse), s = perceived(specular);
-    metallic = 0.0f;
-    if (s >= kDielectric) {
-        const float a = kDielectric;
-        const float b = d * oneMinusSpec / (1.0f - kDielectric) + s - 2.0f * kDielectric;
-        const float c = kDielectric - s;
-        const float disc = std::max(b * b - 4.0f * a * c, 0.0f);
-        metallic = std::clamp((-b + std::sqrt(disc)) / (2.0f * a), 0.0f, 1.0f);
-    }
-    const Color3f fromDiffuse = diffuse * (oneMinusSpec / (1.0f - kDielectric) / std::max(1.0f - metallic, 1e-4f));
-    const Color3f fromSpec = (specular - Color3f(kDielectric * (1.0f - metallic))) / std::max(metallic, 1e-4f);
-    const float t = metallic * metallic;
-    base = (fromDiffuse * (1.0f - t) + fromSpec * t).clamp(0.0f, 1.0f);
-}
-
 /// Dokulu tüm görünümler (UV kümesi ve dönüşüm seçimi için).
 std::vector<const cgltf_texture_view*> texturedViews(const cgltf_material& m) {
     std::vector<const cgltf_texture_view*> v;
@@ -767,7 +745,16 @@ std::vector<const cgltf_texture_view*> texturedViews(const cgltf_material& m) {
         add(m.pbr_specular_glossiness.specular_glossiness_texture);
     }
     add(m.normal_texture);
+    add(m.occlusion_texture);
     add(m.emissive_texture);
+    if (m.has_clearcoat) {
+        add(m.clearcoat.clearcoat_texture);
+        add(m.clearcoat.clearcoat_roughness_texture);
+    }
+    if (m.has_transmission) add(m.transmission.transmission_texture);
+    if (m.has_specular) add(m.specular.specular_texture);
+    if (m.has_sheen) add(m.sheen.sheen_color_texture);
+    if (m.has_anisotropy) add(m.anisotropy.anisotropy_texture);
     return v;
 }
 
@@ -795,7 +782,14 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
     Color3f base(1.0f);
     float alpha = 1.0f, metallic = 1.0f, roughness = 1.0f;
     const cgltf_texture_view* baseView = nullptr;
-    std::string mrFile;
+    std::string mrFile, roughFile;
+    PbrMaps maps; // kanal seçimi ve taban dışı haritalar
+    // Tek kanallı doku girişi: harita olarak bağlanır, çarpanı kaydırıcı olur.
+    auto scalarMap = [&](float factor, const cgltf_texture_view& v, MapChannel channel, ScalarMap& slot) {
+        if (factor != 0.0f)
+            if (std::string f = viewFile(v, ctx); !f.empty()) slot = {std::move(f), channel, false};
+        return factor;
+    };
     if (m->has_pbr_metallic_roughness) {
         const cgltf_pbr_metallic_roughness& pbr = m->pbr_metallic_roughness;
         base = color3(pbr.base_color_factor);
@@ -808,25 +802,24 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
     } else if (m->has_pbr_specular_glossiness) {
         const cgltf_pbr_specular_glossiness& sg = m->pbr_specular_glossiness;
         ++ctx.specGloss;
-        specGlossToMetalRough(color3(sg.diffuse_factor), color3(sg.specular_factor), base, metallic);
         alpha = sg.diffuse_factor[3];
         roughness = 1.0f - sg.glossiness_factor;
         baseView = &sg.diffuse_texture;
-        if (const std::string f = viewFile(sg.specular_glossiness_texture, ctx); !f.empty()) {
-            // Pürüzlülük = 1 − parlaklık × doku alfası, metal sabit: motorun G/B kanallarına pişirilir.
-            std::vector<uint8_t> px;
-            int w = 0, h = 0;
-            if (loadRGBA8(f, px, w, h)) {
-                for (size_t i = 0; i + 3 < px.size(); i += 4) {
-                    px[i + 1] = toByte(1.0f - sg.glossiness_factor * px[i + 3] / 255.0f);
-                    px[i + 2] = toByte(metallic);
-                    px[i] = 0;
-                    px[i + 3] = 255;
-                }
-                char key[64];
-                std::snprintf(key, sizeof(key), "|gltf-sg|%g|%g", sg.glossiness_factor, metallic);
-                mrFile = writeDerivedPng(px, w, h, fileStamp(f) + key);
+        if (sg.diffuse_texture.texture || sg.specular_glossiness_texture.texture) {
+            // Dokulu: dönüşüm her noktada malzemenin kendisinde yapılır (Specular/Glossiness iş akışı).
+            base = color3(sg.diffuse_factor);
+            metallic = 0.0f;
+            maps.specGloss = true;
+            maps.specularFactor = color3(sg.specular_factor);
+            if (std::string f = viewFile(sg.specular_glossiness_texture, ctx); !f.empty()) {
+                maps.specularColorMap = f;
+                maps.roughnessChannel = MapChannel::A; // pürüzlülük = 1 − parlaklık çarpanı × alfa
+                maps.roughnessMin = 1.0f;
+                maps.roughnessMax = 1.0f - sg.glossiness_factor;
+                roughFile = std::move(f);
             }
+        } else {
+            specGlossToMetalRough(color3(sg.diffuse_factor), color3(sg.specular_factor), base, metallic);
         }
     }
     metallic = std::clamp(metallic, 0.0f, 1.0f);
@@ -865,10 +858,17 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
     }
 
     auto d = std::make_shared<DisneyMaterial>(base.clamp(0.0f, 1.0f), metallic, std::max(0.001f, roughness), 0.5f);
+    if (std::string f = viewFile(m->occlusion_texture, ctx); !f.empty()) {
+        maps.ao.path = std::move(f);
+        maps.aoStrength = std::clamp(m->occlusion_texture.scale, 0.0f, 1.0f);
+    }
+    d->setPbrMaps(maps); // kanal seçimi dokular yüklenirken uygulanır
     if (!baseFile.empty()) d->setAlbedoMap(baseColorMap(baseFile, base));
     if (!mrFile.empty()) {
         d->setRoughnessMap(mrFile);
         d->setMetalnessMap(mrFile);
+    } else if (!roughFile.empty()) {
+        d->setRoughnessMap(roughFile);
     }
     if (!normalFile.empty()) d->setNormalMap(normalMap(normalFile, m->normal_texture.scale));
     if (m->clearcoat.clearcoat_normal_texture.texture) ctx.approximated.insert("vernik normal haritası");
@@ -914,12 +914,12 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
 
     if (m->has_ior && ior > 0.0f) d->setIor(ior);
     if (m->has_transmission) {
-        d->setSpecularTransmission(scalarInput(transmission, m->transmission.transmission_texture, 0, "geçirgenlik", ctx));
+        d->setSpecularTransmission(scalarMap(transmission, m->transmission.transmission_texture, MapChannel::R, maps.transmission));
         if (volumetric && std::isfinite(m->volume.attenuation_distance) && m->volume.attenuation_distance < 1e30f)
             ctx.approximated.insert("kısmi geçirgenlikte hacim soğurması");
     }
     if (m->has_specular) {
-        const float f = scalarInput(m->specular.specular_factor, m->specular.specular_texture, 3, "speküler", ctx);
+        const float f = scalarMap(m->specular.specular_factor, m->specular.specular_texture, MapChannel::A, maps.specular);
         const Color3f c = colorInput(color3(m->specular.specular_color_factor), m->specular.specular_color_texture,
                                      "speküler rengi", ctx);
         // Motorun yalıtkan speküler ağırlığı: 0.5 = F0 0.04 (glTF specular 1, beyaz renk).
@@ -927,13 +927,14 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
         if (!isGray(c)) ctx.approximated.insert("renkli speküler");
     }
     if (m->has_clearcoat) {
-        d->setClearCoat(scalarInput(m->clearcoat.clearcoat_factor, m->clearcoat.clearcoat_texture, 0, "vernik", ctx));
-        d->setClearCoatRoughness(std::max(0.001f, scalarInput(m->clearcoat.clearcoat_roughness_factor,
-                                                              m->clearcoat.clearcoat_roughness_texture, 1,
-                                                              "vernik pürüzlülüğü", ctx)));
+        d->setClearCoat(scalarMap(m->clearcoat.clearcoat_factor, m->clearcoat.clearcoat_texture, MapChannel::R, maps.coat));
+        d->setClearCoatRoughness(std::max(0.001f, scalarMap(m->clearcoat.clearcoat_roughness_factor,
+                                                            m->clearcoat.clearcoat_roughness_texture, MapChannel::G,
+                                                            maps.coatRoughness)));
     }
     if (m->has_sheen) {
-        const Color3f sc = colorInput(color3(m->sheen.sheen_color_factor), m->sheen.sheen_color_texture, "sheen", ctx);
+        const Color3f sc = color3(m->sheen.sheen_color_factor);
+        if (!sc.isBlack()) maps.sheenColorMap = viewFile(m->sheen.sheen_color_texture, ctx);
         const float sw = std::max({sc.r, sc.g, sc.b});
         if (sw > 0.0f) {
             d->setSheen(std::clamp(sw, 0.0f, 1.0f));
@@ -958,7 +959,7 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
     }
     if (m->has_anisotropy) {
         const cgltf_anisotropy& an = m->anisotropy;
-        d->setAnisotropy(scalarInput(an.anisotropy_strength, an.anisotropy_texture, 2, "anizotropi", ctx));
+        d->setAnisotropy(scalarMap(an.anisotropy_strength, an.anisotropy_texture, MapChannel::B, maps.anisotropy));
         if (std::abs(an.anisotropy_rotation) > 1e-4f) ctx.approximated.insert("anizotropi yönü");
     }
     if (m->has_diffuse_transmission) {
@@ -970,6 +971,7 @@ MaterialOut convertMaterial(const cgltf_material* m, Ctx& ctx) {
         if (!isGray(c) || luminance(c) < 0.99f) ctx.approximated.insert("difüz geçirgenlik rengi");
     }
     if (m->has_dispersion && m->dispersion.dispersion > 0.0f) ctx.approximated.insert("dispersiyon (yalnız tam geçirgen camda)");
+    d->setPbrMaps(maps); // katman haritaları
 
     out.material = d;
     ctx.materials[m] = out;

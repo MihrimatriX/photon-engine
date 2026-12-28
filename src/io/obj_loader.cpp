@@ -8,6 +8,7 @@
 #include "io/obj_loader.h"
 #include "core/math/float_bits.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
@@ -88,6 +89,7 @@ std::string resolveMtlTexture(std::string name, const std::filesystem::path& bas
     for (const std::filesystem::path& candidate :
          {file.is_absolute() ? file : baseDir / file, baseDir / file.filename()}) {
         if (std::filesystem::is_regular_file(candidate, ec) && !ec) return pathToUtf8(candidate);
+        if (std::string p = pathToUtf8(candidate); isUdimPattern(p) && !udimFiles(p).empty()) return p;
     }
     return {};
 }
@@ -95,7 +97,8 @@ std::string resolveMtlTexture(std::string name, const std::filesystem::path& bas
 /// map_Bump hem gri kabartma haritası hem (Blender'ın yazdığı gibi) teğet uzayı normal haritası
 /// için kullanılır. Normal haritasının ortalaması mavimsidir (≈ 0.5, 0.5, 1); kabartma gridir.
 bool looksLikeNormalMap(const std::string& file) {
-    const auto img = loadImageLDR(file, TextureEncoding::Linear);
+    const std::vector<std::string> files = textureFiles(file);
+    const auto img = files.empty() ? std::nullopt : loadImageLDR(files.front(), TextureEncoding::Linear);
     if (!img || img->width() <= 0 || img->height() <= 0) return false;
     double r = 0.0, g = 0.0, b = 0.0;
     const int stepX = std::max(1, img->width() / 64), stepY = std::max(1, img->height() / 64);
@@ -170,7 +173,13 @@ std::shared_ptr<Material> materialFromMtl(const tinyobj::material_t& m, const st
     std::string normalFile = resolveMtlTexture(m.normal_texname, baseDir);
     if (normalFile.empty()) {
         const std::string bump = resolveMtlTexture(m.bump_texname, baseDir);
-        if (!bump.empty() && looksLikeNormalMap(bump)) normalFile = bump;
+        if (!bump.empty() && looksLikeNormalMap(bump)) {
+            normalFile = bump;
+        } else if (!bump.empty()) {
+            PbrMaps maps = d->pbrMaps(); // gri kabartma
+            maps.bump.path = bump;
+            d->setPbrMaps(maps);
+        }
     }
     if (!normalFile.empty()) d->setNormalMap(normalFile);
     if (const std::string f = resolveMtlTexture(m.roughness_texname, baseDir); !f.empty()) d->setRoughnessMap(f);

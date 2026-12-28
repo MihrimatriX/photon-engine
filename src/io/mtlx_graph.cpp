@@ -6,6 +6,9 @@
 // HSV dönüşümleri mx_hsv.glsl'den (yine OSL opcolor.cpp kökenli).
 #include "io/mtlx_graph.h"
 
+#include "io/graph_functions.h"
+
+#include "core/image/udim.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
 #include "core/threading/parallel.h"
@@ -343,16 +346,7 @@ Value worleyNoise3d(Vec3f p, float jitter, int style, int components) {
 
 std::vector<std::pair<int, std::string>> resolveUdimTiles(const std::string& pattern) {
     std::vector<std::pair<int, std::string>> out;
-    const size_t pos = pattern.find("<UDIM>");
-    if (pos == std::string::npos) return out;
-    std::error_code ec;
-    for (int udim = 1001; udim <= 1099; ++udim) {
-        std::string cand = pattern;
-        cand.replace(pos, 6, std::to_string(udim));
-        if (std::filesystem::is_regular_file(pathFromUtf8(cand), ec)) {
-            out.emplace_back(udim, std::move(cand));
-        }
-    }
+    for (UdimFile& f : udimFiles(pattern)) out.emplace_back(f.number, std::move(f.path));
     return out;
 }
 
@@ -583,6 +577,12 @@ struct Evaluator {
         };
         switch (n.op) {
         case Op::Constant: return n.c;
+        case Op::Function: {
+            Value args[kMaxFunctionInputs];
+            const int count = std::min(static_cast<int>(n.in.size()), kMaxFunctionInputs);
+            for (int j = 0; j < count; ++j) args[j] = val[static_cast<size_t>(n.in[static_cast<size_t>(j)])];
+            return evalFunction(static_cast<Fn>(n.ip), args, count);
+        }
         case Op::TexCoord: return Value{{st.x, st.y, 0.0f, 0.0f}};
         case Op::Position: return Value{{pos3.x, pos3.y, pos3.z, 0.0f}};
         case Op::Normal: return Value{{norm3.x, norm3.y, norm3.z, 0.0f}};
@@ -866,61 +866,141 @@ Value Graph::eval3D(int out, Vec3f pos, Vec3f normal, Vec2f st) const {
 
 // ─────────────────────────────── Pişirme ───────────────────────────────
 
+std::optional<LinearMap> linearMap(const Graph& g, int i, int depth) {
+    if (i < 0 || depth > 64) return std::nullopt;
+    const Node& node = g.node(i);
+    LinearMap r;
+    r.n = node.n;
+    if (!g.varying(i)) {
+        const Value v = g.eval(i, Vec2f(0.0f));
+        for (int k = 0; k < 4; ++k) r.b[k] = v[node.n == 1 ? 0 : k];
+        return r;
+    }
+    if (node.op == Op::Image || node.op == Op::TexCoord) {
+        r.source = i;
+        for (int k = 0; k < node.n; ++k) r.a[k][k] = 1.0f;
+        return r;
+    }
+    std::vector<LinearMap> in;
+    for (int j : node.in) {
+        auto m = linearMap(g, j, depth + 1);
+        if (!m) return std::nullopt;
+        if (m->source >= 0) {
+            // Belge birkaç texcoord düğümü taşıyabilir; hepsi aynı UV'dir.
+            const bool same = r.source < 0 || r.source == m->source ||
+                              (g.node(r.source).op == Op::TexCoord && g.node(m->source).op == Op::TexCoord);
+            if (!same) return std::nullopt;
+            r.source = m->source;
+        }
+        in.push_back(*m);
+    }
+    // Girişin k bileşeni (tek bileşenli giriş yayılır) ve satır işlemleri.
+    struct Row { float a[4]; float b; };
+    auto row = [&](size_t j, int k) {
+        const LinearMap& m = in[j];
+        const int s = m.n == 1 ? 0 : k;
+        return Row{{m.a[s][0], m.a[s][1], m.a[s][2], m.a[s][3]}, m.b[s]};
+    };
+    auto isConst = [&](size_t j) { return in[j].source < 0; };
+    auto put = [&](int k, const Row& v) { std::copy(std::begin(v.a), std::end(v.a), r.a[k]); r.b[k] = v.b; };
+    auto axpy = [](const Row& x, float s, const Row& y, float t) { // s·x + t·y
+        Row o{};
+        for (int c = 0; c < 4; ++c) o.a[c] = s * x.a[c] + t * y.a[c];
+        o.b = s * x.b + t * y.b;
+        return o;
+    };
+    const Row zero{};
+    switch (node.op) {
+    case Op::Add: for (int k = 0; k < r.n; ++k) put(k, axpy(row(0, k), 1.0f, row(1, k), 1.0f)); return r;
+    case Op::Subtract: for (int k = 0; k < r.n; ++k) put(k, axpy(row(0, k), 1.0f, row(1, k), -1.0f)); return r;
+    case Op::Invert: for (int k = 0; k < r.n; ++k) put(k, axpy(row(1, k), 1.0f, row(0, k), -1.0f)); return r;
+    case Op::Multiply: {
+        if (!isConst(0) && !isConst(1)) return std::nullopt;
+        const size_t c = isConst(0) ? 0 : 1;
+        for (int k = 0; k < r.n; ++k) put(k, axpy(row(1 - c, k), row(c, k).b, zero, 0.0f));
+        return r;
+    }
+    case Op::Divide:
+        if (!isConst(1)) return std::nullopt;
+        for (int k = 0; k < r.n; ++k) {
+            const float d = row(1, k).b;
+            if (d == 0.0f) return std::nullopt;
+            put(k, axpy(row(0, k), 1.0f / d, zero, 0.0f));
+        }
+        return r;
+    case Op::Mix:
+        if (!isConst(2)) return std::nullopt;
+        for (int k = 0; k < r.n; ++k) put(k, axpy(row(0, k), row(2, k).b, row(1, k), 1.0f - row(2, k).b));
+        return r;
+    case Op::Remap:
+        for (size_t j = 1; j < in.size(); ++j)
+            if (!isConst(j)) return std::nullopt;
+        for (int k = 0; k < r.n; ++k) {
+            const float il = row(1, k).b, ih = row(2, k).b, ol = row(3, k).b, oh = row(4, k).b;
+            if (ih == il) return std::nullopt;
+            const float s = (oh - ol) / (ih - il);
+            Row v = axpy(row(0, k), s, zero, 0.0f);
+            v.b += ol - il * s;
+            put(k, v);
+        }
+        return r;
+    case Op::Clamp:
+        if (!isConst(1) || !isConst(2)) return std::nullopt;
+        for (int k = 0; k < r.n; ++k) { // [0, 1] doku sınırları hiç zorlamıyorsa etkisizdir
+            const Row v = row(0, k);
+            float lo = v.b, hi = v.b;
+            for (float c : v.a) (c < 0.0f ? lo : hi) += c;
+            if (lo < row(1, k).b - 1e-5f || hi > row(2, k).b + 1e-5f) return std::nullopt;
+            put(k, v);
+        }
+        return r;
+    case Op::DotProduct: {
+        if (!isConst(0) && !isConst(1)) return std::nullopt;
+        const size_t c = isConst(0) ? 0 : 1;
+        Row v{};
+        for (int k = 0; k < in[0].n; ++k) v = axpy(v, 1.0f, row(1 - c, k), row(c, k).b);
+        put(0, v);
+        return r;
+    }
+    case Op::Combine: {
+        int k = 0;
+        for (size_t j = 0; j < in.size(); ++j)
+            for (int c = 0; c < in[j].n && k < 4; ++c) put(k++, row(j, c));
+        return r;
+    }
+    case Op::Extract: put(0, row(0, std::clamp(node.ip, 0, 3))); return r;
+    case Op::Convert:
+        for (int k = 0; k < r.n; ++k) {
+            if (in[0].n == 1 || k < in[0].n) put(k, row(0, k));
+            else r.b[k] = k == 3 ? 1.0f : 0.0f;
+        }
+        return r;
+    case Op::Rotate2d: { // (c·x + s·y, −s·x + c·y): saat yönünde, derece
+        if (!isConst(1)) return std::nullopt;
+        const float w = row(1, 0).b * DEG_TO_RAD, c = std::cos(w), s = std::sin(w);
+        put(0, axpy(row(0, 0), c, row(0, 1), s));
+        put(1, axpy(row(0, 0), -s, row(0, 1), c));
+        return r;
+    }
+    default: return std::nullopt;
+    }
+}
+
 namespace {
 
-/// Düğüm texcoord'un sabit parametreli afin dönüşümü mü? (texcoord, sabitle + − × ÷, rotate2d)
-std::optional<Affine2> affineOf(const Graph& g, int i, std::vector<char>& chain, int depth = 0) {
-    if (depth > 64 || i < 0) return std::nullopt;
-    const Node& n = g.node(i);
-    if (n.op == Op::TexCoord) {
-        chain[static_cast<size_t>(i)] = 1;
-        return Affine2{};
-    }
-    auto constIn = [&](size_t j) -> std::optional<Value> {
-        if (j >= n.in.size() || g.varying(n.in[j])) return std::nullopt;
-        Value v = g.eval(n.in[j], Vec2f(0.0f));
-        if (g.componentsOf(n.in[j]) == 1) v = Value::splat(v[0]);
-        return v;
-    };
-    std::optional<Affine2> inner;
+/// Düğüm texcoord'un sabit parametreli afin dönüşümü mü? Öyleyse @p chain'de zincirin düğümleri işaretlenir.
+std::optional<Affine2> affineOf(const Graph& g, int i, std::vector<char>& chain) {
+    const auto m = linearMap(g, i);
+    if (!m || m->n != 2 || m->source < 0 || g.node(m->source).op != Op::TexCoord) return std::nullopt;
+    for (int j : g.schedule(i))
+        if (g.varying(j)) chain[static_cast<size_t>(j)] = 1;
     Affine2 r;
-    switch (n.op) {
-    case Op::Add:
-    case Op::Subtract:
-    case Op::Multiply:
-    case Op::Divide: {
-        if (n.n != 2 || n.in.size() < 2) return std::nullopt;
-        const bool leftVar = g.varying(n.in[0]);
-        if (!leftVar) {
-            // c + x ve c × x simetrik; c − x ve c ÷ x afin değil (ya da desteklenmez).
-            if (n.op != Op::Add && n.op != Op::Multiply) return std::nullopt;
-            inner = affineOf(g, n.in[1], chain, depth + 1);
-            const auto c = constIn(0);
-            if (!inner || !c) return std::nullopt;
-            r = n.op == Op::Add ? Affine2::translate((*c)[0], (*c)[1]) : Affine2::scale((*c)[0], (*c)[1]);
-        } else {
-            inner = affineOf(g, n.in[0], chain, depth + 1);
-            const auto c = constIn(1);
-            if (!inner || !c) return std::nullopt;
-            if (n.op == Op::Add) r = Affine2::translate((*c)[0], (*c)[1]);
-            else if (n.op == Op::Subtract) r = Affine2::translate(-(*c)[0], -(*c)[1]);
-            else if (n.op == Op::Multiply) r = Affine2::scale((*c)[0], (*c)[1]);
-            else r = Affine2::scale(safeDiv(1.0f, (*c)[0]), safeDiv(1.0f, (*c)[1]));
-        }
-        break;
+    for (int k = 0; k < 2; ++k) {
+        r.m[3 * k] = m->a[k][0];
+        r.m[3 * k + 1] = m->a[k][1];
+        r.m[3 * k + 2] = m->b[k];
     }
-    case Op::Rotate2d: {
-        inner = affineOf(g, n.in[0], chain, depth + 1);
-        const auto c = constIn(1);
-        if (!inner || !c) return std::nullopt;
-        r = Affine2::rotate(-(*c)[0]); // rotate2d: (c·x + s·y, −s·x + c·y) = saat yönünde
-        break;
-    }
-    default:
-        return std::nullopt;
-    }
-    chain[static_cast<size_t>(i)] = 1;
-    return r.after(*inner);
+    return r;
 }
 
 } // namespace
@@ -977,13 +1057,15 @@ BakeResult bake(const Graph& g, int out, const BakeOptions& opt) {
     }
 
     int W, H;
-    if (texSpace) {
+    if (opt.fixedResolution > 0 && !texSpace) {
+        W = H = std::clamp(opt.fixedResolution, 16, 8192);
+    } else if (texSpace) {
         W = std::clamp(texW, 1, opt.maxResolution);
         H = std::clamp(texH, 1, opt.maxResolution);
         res.uv = *shared;
     } else if (!images.empty()) {
         const int side = static_cast<int>(std::ceil(static_cast<float>(std::max(texW, texH)) * maxScale));
-        W = H = std::clamp(side, 256, opt.maxResolution);
+        W = H = std::clamp(side, std::min(256, opt.maxResolution), opt.maxResolution);
     } else {
         W = H = std::clamp(opt.proceduralResolution, 16, opt.maxResolution);
     }
@@ -996,23 +1078,31 @@ BakeResult bake(const Graph& g, int out, const BakeOptions& opt) {
     const bool wantAlpha = res.components == 4;
     if (wantAlpha) res.alpha.assign(static_cast<size_t>(W) * static_cast<size_t>(H), 1.0f);
     std::vector<char> skip = texSpace ? chain : std::vector<char>();
+    const int sub = std::clamp(opt.samples, 1, 4);
+    const float weight = 1.0f / static_cast<float>(sub * sub);
 
     parallelFor2D(W, H, [&](int x0, int x1, int y0, int y1) {
+        if (opt.cancel && opt.cancel->load(std::memory_order_relaxed)) return;
         Evaluator e(g, order);
         e.texSpace = texSpace;
         if (texSpace) e.skip = &skip;
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x) {
-                const Vec2f st((static_cast<float>(x) + 0.5f) / static_cast<float>(W),
-                               1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(H));
-                Value v = e.run(out, st);
-                if (res.components == 1) v = Value::splat(v[0]);
-                for (int k = 0; k < 4; ++k)
-                    if (!std::isfinite(v[k])) v[k] = 0.0f;
+                Value v;
+                for (int s = 0; s < sub * sub; ++s) {
+                    const float ox = (static_cast<float>(s % sub) + 0.5f) / static_cast<float>(sub), oy = (static_cast<float>(s / sub) + 0.5f) / static_cast<float>(sub);
+                    const Vec2f st(opt.origin.x + (static_cast<float>(x) + ox) / static_cast<float>(W),
+                                   opt.origin.y + 1.0f - (static_cast<float>(y) + oy) / static_cast<float>(H));
+                    Value one = e.run(out, st);
+                    if (res.components == 1) one = Value::splat(one[0]);
+                    for (int k = 0; k < 4; ++k)
+                        if (std::isfinite(one[k])) v[k] += one[k] * weight;
+                }
                 res.image.setPixel(x, y, Color3f(v[0], v[1], v[2]));
                 if (wantAlpha) res.alpha[static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)] = v[3];
             }
     }, 32);
+    if (opt.cancel && opt.cancel->load()) return res;
     double sum[4] = {0, 0, 0, 0};
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
@@ -1025,6 +1115,31 @@ BakeResult bake(const Graph& g, int out, const BakeOptions& opt) {
     const double inv = 1.0 / (static_cast<double>(W) * static_cast<double>(H));
     for (int k = 0; k < 4; ++k) res.value[k] = static_cast<float>(sum[k] * inv);
     return res;
+}
+
+std::vector<Value> evalGrid(const Graph& g, const std::vector<int>& outs, int w, int h) {
+    std::vector<Value> r(outs.size() * static_cast<size_t>(w) * static_cast<size_t>(h));
+    // Bütün çıktıların ortak sırası: paylaşılan düğümler bir kez hesaplanır.
+    std::vector<char> mark(static_cast<size_t>(g.size()), 0);
+    for (int out : outs)
+        for (int i : g.schedule(out)) mark[static_cast<size_t>(i)] = 1;
+    std::vector<int> order;
+    for (int i = 0; i < g.size(); ++i)
+        if (mark[static_cast<size_t>(i)]) order.push_back(i);
+    if (order.empty()) return r;
+    parallelFor2D(w, h, [&](int x0, int x1, int y0, int y1) {
+        Evaluator e(g, order);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                e.run(order.back(), Vec2f((static_cast<float>(x) + 0.5f) / static_cast<float>(w), 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(h)));
+                for (size_t k = 0; k < outs.size(); ++k) {
+                    Value v = e.val[static_cast<size_t>(outs[k])];
+                    if (g.componentsOf(outs[k]) == 1) v = Value::splat(v[0]);
+                    r[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * outs.size() + k] = v;
+                }
+            }
+    }, 16);
+    return r;
 }
 
 // ─────────────────────────────── Temel düğümler ───────────────────────────────
@@ -1296,8 +1411,10 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
                 ut.alpha = loaded->alpha;
                 img.udimTiles.push_back(std::move(ut));
                 img.key += "|" + loaded->key;
+                img.encoding = loaded->encoding;
             }
             if (img.udimTiles.empty()) return g.constant(img.fallback, n);
+            img.file = path;
             const int id = g.addImage(std::move(img));
             return g.add(Op::Image, n, {tc}, id);
         }
@@ -1306,6 +1423,8 @@ int buildPrimitive(BuildContext& ctx, const std::string& category, int n, InputR
         img.rgb = loaded->rgb;
         img.alpha = loaded->alpha;
         img.key = loaded->key;
+        img.encoding = loaded->encoding;
+        img.file = path;
         const int id = g.addImage(std::move(img));
         return g.add(Op::Image, n, {tc}, id);
     }

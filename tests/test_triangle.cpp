@@ -99,14 +99,14 @@ TEST(TriangleTest, MikkTSpaceComputesTangentsAndHandedness) {
         EXPECT_NEAR(t.x, 1.0f, 1e-4f);
         EXPECT_NEAR(t.y, 0.0f, 1e-4f);
         EXPECT_NEAR(t.z, 0.0f, 1e-4f);
-        EXPECT_GT(t.w, 0.5f);
+        EXPECT_LT(t.w, -0.5f); // v burada +y'ye artar, görüntü baş aşağıdır: yukarısı −y
     }
 
     TriangleMesh mMir(pos, nrm, uvMir, idx, mat.get());
     ASSERT_TRUE(mMir.hasTangents());
     for (const Vec4f& t : mMir.tangents()) {
         EXPECT_NEAR(t.x, -1.0f, 1e-4f);
-        EXPECT_LT(t.w, -0.5f); // aynalanmış UV → ellilik -1
+        EXPECT_GT(t.w, 0.5f); // aynalanmış UV: işaret de döner
     }
 }
 

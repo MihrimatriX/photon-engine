@@ -95,7 +95,7 @@ bool eyeToggle(const char* id, bool& visible) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.bg3);
     ImGui::PushStyleColor(ImGuiCol_Text, visible ? pal.textDim : pal.textFaint);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-    const bool clicked = ImGui::Button(visible ? ICON_EYE : ICON_EYE_OFF, ImVec2(w, ImGui::GetTextLineHeight() + 2));
+    const bool clicked = ImGui::Button(visible ? ICON_EYE : ICON_EYE_OFF, ImVec2(w, ImGui::GetTextLineHeight() + 6));
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(3);
     ImGui::PopID();
@@ -114,6 +114,7 @@ size_t indexInParent(const SceneNode& n) {
 } // namespace
 
 void Application::drawSceneTree() {
+    if (!m_s.showInspector) return;
     if (!ImGui::Begin("Sahne###Scene")) {
         ImGui::End();
         return;
@@ -122,11 +123,16 @@ void Application::drawSceneTree() {
     ImGuiIO& io = ImGui::GetIO();
 
     char subtitle[64]; // en üst seviye nesneler (modeller ve gruplar), parçalar sayılmaz
-    std::snprintf(subtitle, sizeof(subtitle), "%zu nesne · %zu ışık", m_s.graph.root()->children.size(), m_s.lights.size());
-    ui::PanelHeader(ICON_LIST_TREE, "Sahne", subtitle);
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::GetFrameHeight());
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.y);
-    if (ui::IconButton(ICON_PLUS, "Ekle")) ImGui::OpenPopup("addmenu");
+    std::snprintf(subtitle, sizeof(subtitle), "%zu nesne, %zu ışık", m_s.graph.root()->children.size(), m_s.lights.size());
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushFont(ui::fonts().semibold, ui::fonts().baseSize * 1.15f);
+    ImGui::TextUnformatted("Sahne");
+    ImGui::PopFont();
+    ImGui::SameLine(0, 8);
+    ImGui::TextColored(pal.textFaint, "%s", subtitle);
+    const float addW = ImGui::CalcTextSize(ICON_PLUS "  Ekle").x + 20.0f;
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - addW);
+    if (ui::GhostButton(ICON_PLUS "  Ekle", ImVec2(addW, 0))) ImGui::OpenPopup("addmenu");
     if (ImGui::BeginPopup("addmenu")) {
         if (ImGui::MenuItem(ICON_BOX "  Model…")) openModelDialog();
         if (ImGui::BeginMenu(ICON_SHAPES "  Şekil")) {
@@ -195,7 +201,7 @@ void Application::drawSceneTree() {
         if (!q.empty() && !inside && !selfMatch && !n.children.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
         const bool shown = parentVisible && n.visible;
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 2));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 3));
         bool open;
         if (m_s.renamingUid == n.uid) {
             open = ImGui::TreeNodeEx("##rn", f, "%s", nodeIcon(n));
@@ -309,7 +315,10 @@ void Application::drawSceneTree() {
     };
 
     ImGui::BeginChild("tree", ImVec2(0, 0), ImGuiChildFlags_None);
-    if (m_s.graph.empty()) ui::Hint("Sahne boş. Bir model içe aktarın ya da örnek sahneyi açın.");
+    const float rowH = ImGui::GetTextLineHeight() + 6.0f; // ağaç, ışık ve ortam satırları aynı yükseklikte
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 1.0f));
+    if (m_s.graph.empty()) ui::Hint("Sahne boş. Ekle ile model, şekil ya da ışık koyun.");
     for (auto& c : m_s.graph.root()->children) drawNode(*c, true, false);
     if (!q.empty() && order.empty() && !m_s.graph.empty()) ui::Hint("Eşleşen nesne yok.");
     if (primary) revealedUid = m_s.selUid;
@@ -367,7 +376,7 @@ void Application::drawSceneTree() {
                 ImGui::PushStyleColor(ImGuiCol_Text, l.enabled ? pal.text : pal.textFaint);
                 char label[160];
                 std::snprintf(label, sizeof(label), "%s  %s", lightIcon(l.type), l.name.c_str());
-                if (ImGui::Selectable(label, sel, ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick)) {
+                if (ImGui::Selectable(label, sel, ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, rowH))) {
                     selectLight(i);
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) beginRename();
                 }
@@ -396,14 +405,11 @@ void Application::drawSceneTree() {
     ImGui::SeparatorText("Ortam");
     {
         const bool sel = m_s.rightTab == 2 && m_s.selKind != SelectionKind::Node && m_s.selKind != SelectionKind::Light;
-        std::string envName = m_s.environment.kind == EnvironmentDesc::Kind::Sky ? "Fiziksel gök"
-                            : m_s.environment.hdrPath.empty()                  ? "Prosedürel gökyüzü"
-                                                                                : ui::fileName(m_s.environment.hdrPath);
-        if (ImGui::Selectable((std::string(ICON_GLOBE "  ") + envName).c_str(), sel)) {
+        if (ImGui::Selectable((ICON_GLOBE "  " + environmentName()).c_str(), sel, ImGuiSelectableFlags_None, ImVec2(0, rowH))) {
             clearSelection();
             m_s.rightTab = 2;
         }
-        if (ImGui::Selectable(ICON_SQUARE_DASHED "  Zemin", m_s.selKind == SelectionKind::Ground)) selectNode(kGroundNodeUid);
+        if (ImGui::Selectable(ICON_SQUARE_DASHED "  Zemin", m_s.selKind == SelectionKind::Ground, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, rowH))) selectNode(kGroundNodeUid);
         bool g = m_s.environment.groundEnabled;
         if (eyeToggle("ground", g)) {
             pushUndo();
@@ -411,6 +417,8 @@ void Application::drawSceneTree() {
             visChanged = true;
         }
     }
+
+    ImGui::PopStyleVar(2);
 
     // ↑/↓: panel odaktayken birincil seçimi görünen satırlar arasında gezdirir.
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput && !order.empty() &&

@@ -1,6 +1,5 @@
-// ui_command_palette.cpp — Stüdyo Komut Paleti (Ctrl+K): Türkçe bulanık arama ile
-// 40+ anında eylem (cihaz değiştirme, GPU modu, görüntü modu, şekil/ışık ekleme,
-// Path Guiding, Motion Blur, kamera açıları, dosya ve düzen işlemleri).
+// ui_command_palette.cpp — Ctrl+K: tek kutudan komut, malzeme, ortam, stüdyo ve sahnedeki nesne araması
+// (Türkçe harfler ve yazım farkları önemsenmez). Boşken son kullanılanlar ve sık işler üstte durur.
 #include "app/application.h"
 #include "engine/denoiser.h"
 #include "engine/render_device.h"
@@ -90,17 +89,16 @@ void Application::drawCommandPalette() {
     const ui::Palette& pal = ui::palette();
     ImGuiViewport* vp = ImGui::GetMainViewport();
 
-    // Arka planı hafif karart (dışarı tıklanınca kapat)
-    ImDrawList* bgDl = ImGui::GetForegroundDrawList();
-    bgDl->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(8, 10, 14, 130));
+    static std::vector<std::string> recent; // bu oturumda çalıştırılan komutlar, en yenisi başta
+    ui::Scrim("##cpscrim", justOpened);
 
     // Komut listesini mevcut sahne ve cihazlara göre kur
     std::vector<PaletteCommand> cmds;
     cmds.reserve(56);
 
-    auto add = [&](const char* cat, const char* icon, std::string title, const char* kw, const char* sc,
+    auto add = [&](const char* cat, const char* icon, std::string title, const char* kw, std::string sc,
                    std::function<void()> fn) {
-        cmds.push_back({cat, icon, std::move(title), kw, sc, std::move(fn)});
+        cmds.push_back({cat, icon, std::move(title), kw, std::move(sc), std::move(fn)});
     };
 
     // ── Cihaz ve GPU yürütme modları ──
@@ -120,19 +118,19 @@ void Application::drawCommandPalette() {
                 setStatus(label);
             });
     }
-    add("GPU", ICON_SPARKLES, "GPU Modu: Otomatik (Donanım RT tercihli)", "gpu mode auto rt", "", [this] {
+    add("GPU", ICON_SPARKLES, "Ekran Kartı Modu: Otomatik", "gpu mode auto rt", "", [this] {
         m_s.settings.gpuMode = GpuMode::Auto;
         setStatus("GPU Modu: Otomatik");
     });
-    add("GPU", ICON_SPARKLES, "GPU Modu: Donanım RT (VK_KHR_ray_query)", "gpu mode ray query hardware rt", "", [this] {
+    add("GPU", ICON_SPARKLES, "Ekran Kartı Modu: Donanımsal Işın İzleme", "gpu mode ray query hardware rt", "", [this] {
         m_s.settings.gpuMode = GpuMode::RayQuery;
         setStatus("GPU Modu: Donanım RT");
     });
-    add("GPU", ICON_LAYERS, "GPU Modu: Wavefront (4 Aşamalı Kuyruk)", "gpu mode wavefront", "", [this] {
+    add("GPU", ICON_LAYERS, "Ekran Kartı Modu: Wavefront", "gpu mode wavefront", "", [this] {
         m_s.settings.gpuMode = GpuMode::Wavefront;
         setStatus("GPU Modu: Wavefront");
     });
-    add("GPU", ICON_GAUGE, "GPU Modu: Compute SAH BVH2 (Megakernel)", "gpu mode compute megakernel", "", [this] {
+    add("GPU", ICON_GAUGE, "Ekran Kartı Modu: Compute", "gpu mode compute megakernel", "", [this] {
         m_s.settings.gpuMode = GpuMode::Megakernel;
         setStatus("GPU Modu: Compute");
     });
@@ -140,7 +138,7 @@ void Application::drawCommandPalette() {
     // ── Görüntü modları ──
     add("Görünüm", ICON_SPARKLES, "Görünüm: Render (Işın İzleme)", "view path trace render", "Z",
         [this] { setViewMode(ViewMode::Render); });
-    add("Görünüm", ICON_GAUGE, "Görünüm: Gerçek Zamanlı (OpenGL v2 LTC·GTAO·SSR)", "view realtime gpu ltc ssr", "Z",
+    add("Görünüm", ICON_GAUGE, "Görünüm: Gerçek Zamanlı", "view realtime gpu ltc ssr", "Z",
         [this] { setViewMode(ViewMode::Realtime); });
     add("Görünüm", ICON_CIRCLE, "Görünüm: Kil (Clay)", "view clay mat", "Z",
         [this] { setViewMode(ViewMode::Clay); });
@@ -150,6 +148,13 @@ void Application::drawCommandPalette() {
         [this] { setViewMode(ViewMode::Wire); });
     add("Görünüm", ICON_CONTRAST, "Görünüm: Yüzey Normalleri", "view normals", "Z",
         [this] { setViewMode(ViewMode::Normals); });
+    add("Görünüm", ICON_VECTOR_SQUARE, "Görünüm: UV Kontrol Deseni", "view uv checker stretch texel gerilme doku kontrol", "Z",
+        [this] { setViewMode(ViewMode::Uv); });
+    add("Doku", ICON_VECTOR_SQUARE, "UV ve Doku Penceresi", "uv editor unwrap acilim doku yerlesim", "U",
+        [this] { m_s.showUvEditor = !m_s.showUvEditor; });
+    add("Doku", ICON_HAND, "Dokuyu Elle Kaydır (viewport'ta sürükle)", "texture drag move uv kaydir", "D",
+        [this] { m_s.textureTool = !m_s.textureTool; });
+    add("Görünüm", ICON_RULER, "Seçimin Ölçüleri", "dimensions measure olcu boyut", "M", [this] { m_s.showDimensions = !m_s.showDimensions; });
     add("Görünüm", ICON_GRID_3X3, m_s.wireOverlay ? "Tel Kafes Bindirmeyi Kapat" : "Tel Kafes Bindirmeyi Aç",
         "wire overlay", "", [this] { m_s.wireOverlay = !m_s.wireOverlay; });
 
@@ -198,6 +203,14 @@ void Application::drawCommandPalette() {
             addLook();
             m_s.rightTab = 6;
         });
+    add("Malzeme", ICON_PLUS, "Yeni Malzeme (Malzeme Atölyesi)", "new material studio create pbr kendi malzemem yap olustur", "", [this] { openMaterialStudio(); });
+    add("Malzeme", ICON_WORKFLOW, "Yeni Malzeme: Düğüm Grafiği", "node graph procedural shader dugum grafik desen prosedurel", "", [this] { openNodeStudio(); });
+    add("Malzeme", ICON_LAYERS, "Doku Setinden Malzeme…", "texture set pbr albedo normal roughness substance polyhaven indirilen", "", [this] { openTextureSetDialog(); });
+    add("Malzeme", ICON_FOLDER_OPEN, "Malzeme Dosyası Aç… (.photonmat, .mtlx)", "import material materialx ice aktar", "", [this] { openMaterialFileDialog(); });
+    if (const SceneNode* part = selectedNode(); part && part->material)
+        add("Malzeme", ICON_PALETTE, "Seçili Parçanın Malzemesini Atölyede Aç", "edit material studio duzenle kaydet", "", [this] {
+            if (const SceneNode* n = selectedNode(); n && n->material) openMaterialStudio(MaterialLibrary::presetFromMaterial(*n->material, n->name), true);
+        });
     add("Malzeme", ICON_WAND_SPARKLES, "Malzeme Şablonları (parça adına göre otomatik malzeme)",
         "material template auto assign cad şablon otomatik vida cam", "", [this] {
             const SceneNode* n = selectedNode();
@@ -224,6 +237,35 @@ void Application::drawCommandPalette() {
     add("Render", ICON_REFRESH_CW, "Viewport Önizlemesini Yeniden Başlat", "restart preview", "F5",
         [this] { m_s.viewport.restart(false); });
 
+    // ── Çekimler, geçmiş, karşılaştırma, görüntü ──
+    add("Çekim", ICON_IMAGES, "Çekimler ve Geçmiş Şeridi", "shots cameras history strip kamera", "C", [this] { m_s.showShots = !m_s.showShots; });
+    add("Çekim", ICON_PLUS, "Görünümü Çekim Olarak Ekle", "save camera shot add kamera kaydet", "Ctrl+1…9", [this] { storeShot(-1); });
+    for (int i = 0; i < static_cast<int>(m_s.savedCameras.size()); ++i)
+        add("Çekim", ICON_CAMERA, "Çekime Geç: " + m_s.savedCameras[static_cast<size_t>(i)].name, "shot camera recall kamera",
+            i < 9 ? "Shift+" + std::to_string(i + 1) : std::string(), [this, i] { recallShot(i); });
+    if (!m_s.savedCameras.empty())
+        add("Render", ICON_IMAGES, "Tüm Çekimleri Render Et", "batch render shots cameras toplu", "", [this] {
+            m_s.renderShots = true;
+            m_s.showRenderDialog = true;
+        });
+    add("Görüntü", ICON_IMAGE_PLUS, "Görüntüyü Geçmişe Sakla", "snapshot history store sakla", "K", [this] { takeSnapshot(); });
+    add("Görüntü", ICON_COLUMNS_2, "A/B Karşılaştır", "compare split before after once sonra", "X", [this] { toggleCompare(); });
+    add("Görüntü", ICON_LAYOUT_GRID, "Dört Görüntüyü Karşılaştır", "compare quad abcd dortlu", "", [this] {
+        if (!m_s.compare.on) toggleCompare();
+        if (m_s.compare.on) setCompareQuad(true);
+    });
+    add("Render", ICON_CROP, m_s.region.on ? "Bölge Render: Kapat" : "Bölge Render", "region crop area bolge kirp", "B", [this] { toggleRegion(); });
+    add("Görüntü", ICON_AREA_CHART, "Histogram", "histogram exposure clipping pozlama", "J", [this] { toggleHistogram(); });
+    for (int i = 0; i < static_cast<int>(m_styles.size()); ++i)
+        add("Görüntü", ICON_PALETTE, "Görüntü Stili: " + m_styles[static_cast<size_t>(i)].name, "image style look filter stil renk", "",
+            [this, i] { applyImageStyle(m_styles[static_cast<size_t>(i)]); });
+    add("Işık", ICON_SLIDERS_VERTICAL, m_s.lightMix ? "Işık Karışımı (LightMix): Kapat" : "Işık Karışımı (LightMix): Aç",
+        "light mix mixer karistir", "", [this] {
+            setLightMix(!m_s.lightMix);
+            m_mixReveal = true;
+            m_s.rightTab = 3;
+        });
+
     // ── Kamera ──
     add("Kamera", ICON_FOCUS, "Seçime Odaklan", "frame selection zoom", "F", [this] { frameSelection(); });
     add("Kamera", ICON_MAXIMIZE, "Tüm Sahneyi Kadrajla", "frame all fit", "Shift+A", [this] { frameAll(); });
@@ -245,6 +287,10 @@ void Application::drawCommandPalette() {
     add("Düzen", ICON_COPY, "Seçimi Çoğalt", "duplicate", "Ctrl+D", [this] { duplicateSelection(); });
     add("Düzen", ICON_GROUP, "Seçimi Grupla", "group", "Ctrl+G", [this] { groupSelection(); });
     add("Düzen", ICON_MOVE, "Seçimi Zemine Oturt", "ground snap place", "G", [this] { placeSelectionOnGround(); });
+    add("Düzen", ICON_LAYOUT_GRID, "Dizi: Sıra, Izgara ya da Çember", "array pattern duplicate cogalt izgara cember", "",
+        [this] { m_s.showArray = !m_s.showArray; });
+    add("Düzen", ICON_MOUNTAIN_SNOW, "Yüzeye Oturarak Taşı", "surface snap place yerlestir otur", "S", [this] { m_s.surfaceSnap = !m_s.surfaceSnap; });
+    add("Malzeme", ICON_PIPETTE, "Malzeme Damlalığı", "eyedropper pick copy material al sur", "P", [this] { toggleMaterialPicker(); });
     add("Düzen", ICON_EYE, "Tüm Nesneleri Göster", "show all unhide", "Alt+H", [this] { showAllNodes(); });
     add("Dosya", ICON_SAVE, "Projeyi Kaydet", "save project", "Ctrl+S", [this] { saveProject(); });
     add("Dosya", ICON_BOXES, "Paket Olarak Kaydet (.photonpack)", "package archive", "", [this] { savePackageAs(); });
@@ -252,6 +298,27 @@ void Application::drawCommandPalette() {
     add("Dosya", ICON_BOX, "Model İçe Aktar…", "import fbx obj gltf", "Ctrl+O", [this] { openModelDialog(); });
     add("Dosya", ICON_IMAGE_DOWN, "Viewport Görüntüsünü Kaydet…", "export viewport png", "Ctrl+E",
         [this] { exportViewport(); });
+
+    // Kütüphane ve sahne: yalnız bir şey yazılınca (liste binlerce satıra çıkmasın).
+    if (query.size() >= 2) {
+        const SceneNode* target = selectedNode();
+        for (const MaterialPreset& p : m_s.materials.presets())
+            add("Malzeme", ICON_PALETTE, target ? p.name + "  →  " + target->name : p.name, (p.category + " malzeme").c_str(), "", [this, p] {
+                if (const SceneNode* n = selectedNode()) applyMaterialPreset(n->uid, p);
+                else setStatus("Önce malzemeyi alacak parçayı seçin", true);
+            });
+        for (const EnvAsset& e : m_s.environments)
+            add("Ortam", ICON_GLOBE, e.name, "ortam hdri environment", "", [this, e] { applyEnvironment(e); });
+        for (const StudioPreset& s : m_s.studios)
+            add("Stüdyo", ICON_LAMP_CEILING, s.name, "studyo isik duzeni lighting", "", [this, s] { applyStudio(s); });
+        std::function<void(const SceneNode&)> walk = [&](const SceneNode& n) {
+            for (const auto& ch : n.children) {
+                add("Nesne", ICON_BOX, "Seç: " + ch->name, "nesne parca sec select object", "", [this, uid = ch->uid] { selectNode(uid); });
+                walk(*ch);
+            }
+        };
+        if (const SceneNode* root = m_s.graph.root()) walk(*root);
+    }
 
     // Süz ve puanla
     const std::string qFold = foldTurkish(query);
@@ -267,6 +334,16 @@ void Application::drawCommandPalette() {
         std::stable_sort(matches.begin(), matches.end(), [](const Scored& a, const Scored& b) {
             return a.score > b.score;
         });
+    } else {
+        // Boş arama: önce bu oturumda kullanılanlar, sonra sık işler; donanım ayarları en sonda.
+        static const char* const kOrder[] = {"Ekle", "Dosya", "Düzen", "Malzeme", "Doku", "Işık", "Kamera", "Çekim", "Görüntü", "Görünüm", "Render", "Varyasyon"};
+        for (Scored& s : matches) {
+            const PaletteCommand& cmd = cmds[s.idx];
+            const auto used = std::find(recent.begin(), recent.end(), cmd.title);
+            const auto cat = std::find(std::begin(kOrder), std::end(kOrder), cmd.category);
+            s.score = used != recent.end() ? static_cast<int>(used - recent.begin()) : 100 + static_cast<int>(cat - std::begin(kOrder));
+        }
+        std::stable_sort(matches.begin(), matches.end(), [](const Scored& a, const Scored& b) { return a.score < b.score; });
     }
     if (matches.empty()) selected = 0;
     else selected = std::clamp(selected, 0, static_cast<int>(matches.size()) - 1);
@@ -281,7 +358,7 @@ void Application::drawCommandPalette() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, pal.bg1);
-    ImGui::PushStyleColor(ImGuiCol_Border, pal.accent);
+    ImGui::PushStyleColor(ImGuiCol_Border, pal.border);
 
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
@@ -289,18 +366,19 @@ void Application::drawCommandPalette() {
     bool executed = false;
     bool closeNow = false;
     std::function<void()> pendingAction;
+    std::string ranTitle;
 
     if (ImGui::Begin("##CommandPalette", nullptr, flags)) {
         // Arama satırı
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(pal.accent, ICON_COMMAND);
+        ImGui::TextColored(pal.textDim, ICON_SEARCH);
         ImGui::SameLine(0, 8);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 54.0f);
         if (justOpened) {
             ImGui::SetKeyboardFocusHere();
             justOpened = false;
         }
-        if (ImGui::InputTextWithHint("##cpq", "Komut ara… (ör. vulkan, guiding, küre, gerçek zamanlı)", &query)) {
+        if (ImGui::InputTextWithHint("##cpq", "Ne yapmak istiyorsunuz?  Komut, malzeme, ortam ya da nesne adı yazın", &query)) {
             selected = 0;
         }
         ImGui::SameLine(0, 6);
@@ -313,7 +391,9 @@ void Application::drawCommandPalette() {
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && !matches.empty())
             selected = (selected + static_cast<int>(matches.size()) - 1) % static_cast<int>(matches.size());
         if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && !matches.empty()) {
-            pendingAction = cmds[matches[static_cast<size_t>(selected)].idx].run;
+            const PaletteCommand& c = cmds[matches[static_cast<size_t>(selected)].idx];
+            pendingAction = c.run;
+            ranTitle = c.title;
             executed = true;
         }
 
@@ -338,6 +418,7 @@ void Application::drawCommandPalette() {
                 const ImVec2 p0 = ImGui::GetCursorScreenPos();
                 if (ImGui::Selectable("##row", isSel, ImGuiSelectableFlags_None, ImVec2(0, rowH))) {
                     pendingAction = c.run;
+                    ranTitle = c.title;
                     executed = true;
                 }
                 if (isSel && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)))
@@ -378,6 +459,11 @@ void Application::drawCommandPalette() {
         query.clear();
         selected = 0;
         justOpened = true;
+    }
+    if (executed) {
+        recent.erase(std::remove(recent.begin(), recent.end(), ranTitle), recent.end());
+        recent.insert(recent.begin(), ranTitle);
+        if (recent.size() > 5) recent.pop_back();
     }
     if (executed && pendingAction) pendingAction();
 }

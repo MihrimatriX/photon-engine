@@ -96,6 +96,7 @@ bool Sphere::intersect(Ray& ray, SurfaceInteraction& isect) const {
         isect.tangent = Vec3f(1.0f + sign * outwardNormal.x * outwardNormal.x * a_coeff, sign * b_coeff, -sign * outwardNormal.x);
     }
     isect.tangent = isect.tangent.normalized();
+    isect.tangentSign = isect.frontFace ? 1.0f : -1.0f;
 
     isect.material = m_material;
 

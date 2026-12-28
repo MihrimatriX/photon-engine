@@ -2,13 +2,15 @@ PhotonEngine — Ürün görselleştirme ve fotogerçekçi render
 =========================================================
 
 Kurulum gerekmez: klasörü istediğiniz yere çıkarın, photon_app.exe'yi çalıştırın.
-Sistem gereksinimi: Windows 10/11 64 bit, 64 bit Intel/AMD işlemci. Ekran kartı gerekmez (render işlemcide).
+Sistem gereksinimi: Windows 10/11 64 bit, 64 bit Intel/AMD işlemci. Vulkan destekli ekran kartı varsa render
+orada çalışır; yoksa işlemci kullanılır.
 Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
 
 
 1) HIZLI BAŞLANGIÇ (masaüstü uygulaması)
 ----------------------------------------
-  - photon_app.exe'yi açın. Örnek sahne yüklenir; viewport sürekli render eder.
+  - photon_app.exe'yi açın. Başlangıç ekranından bir örnek sahne, son çalışmanız ya da kendi modelinizle
+    başlayın; viewport sürekli render eder.
   - Sol panelden bir malzemeyi viewport'taki bir parçanın üzerine sürükleyip bırakın.
   - Sol panelin "Ortam" sekmesinden bir HDRI'a tıklayın: aydınlatma değişir.
   - Ctrl+P → çözünürlük ve süre/örnek seçin → "Render". Bitince dosyaya kaydedilir
@@ -32,6 +34,28 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
     Shift+A ile istediğiniz zaman yeniden kadrajlayın.
   - Maya / 3ds Max / Blender / Cinema 4D'den aktarırken: FBX (2014+ ikili) ya da animasyonlu
     önbellek için Alembic önerilir; dokuları "gömülü" (embed media) aktarmak yol sorununu önler.
+
+  Kendi malzemeniz
+  - Malzeme panelinde "Yeni malzeme": bir türle ya da boş başlayın, sağda ayarlayın, solda canlı görün,
+    "Kütüphaneye kaydet" deyin. Her ayarın yanındaki resim düğmesi o ayara doku bağlar.
+  - Yanındaki ok > "Doku setinden…": klasörü seçin; renk, normal, pürüzlülük, metalik, AO, opaklık haritaları
+    dosya adından tanınır (ORM / ARM / MaskMap paketleri dahil).
+  - Düğümler (atölyenin üstündeki sekme): dokuları ve desenleri birbirine bağlayarak malzeme kurun.
+    Sağ tık, çift tık ya da Boşluk: düğüm ekle. Uçtan uca sürükle: bağla; boşa bırakınca takılacak düğüm sorulur.
+    Dolu girişten çekmek bağı koparır, bağa sağ tık araya düğüm ekler. Tekerlek: yakınlaş, orta/sağ fare: kaydır,
+    F: hepsini göster, Ctrl+D: çoğalt, Del: sil. Seçili düğümün ayarları solda durur.
+    "Hazır grafikler" tuğla, parke, mermer, pas gibi örneklerle başlatır.
+  - UDIM: setin bir karosunu seçin (deri_1001.png); kalanı adından bulunur. Tek dosya olarak kullanmak için
+    doku adına sağ tıklayın.
+  - İş akışı "Metal" ya da "Specular" olabilir. Normal haritası ters görünüyorsa OpenGL / DirectX'i değiştirin.
+  - Sağ tık > "Dışa aktar…" dokuları içinde tek dosya (.photonmat), "MaterialX olarak aktar…" diğer programlar
+    için .mtlx yazar. Başka programdan gelen .mtlx'i pencereye bırakın: malzemeleri, dokularıyla birlikte
+    kütüphanenize kaydedilir. MaterialX dokuları dosyanın yanındaki "<ad>_dokular" klasöründedir; ikisini birlikte taşıyın.
+
+  Doku ve UV
+  - U: parçanın UV açılımı ve üstündeki doku. İçinden sürüklemek taşır, köşe boyutlandırır, topuz döndürür.
+  - D: dokuyu doğrudan modelin üstünde sürükleyin; Ctrl + tekerlek boyutlandırır.
+  - UV'si olmayan parçada aynı pencereden kutu, düzlem, silindir ya da küre izdüşümü seçin.
 
 3) PROJE KAYDETMEK / AÇMAK
 --------------------------
@@ -148,8 +172,19 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
      Depth.Z, Position, Normal, DiffCol (albedo), ObjectID, MaterialID, A (alfa)
   Işık katmanlarının toplamı ana görüntüye (RGB) eşittir: yansımaları ya da difüzü ayrı
   ayarlayıp toplayarak görüntüyü yeniden kurabilirsiniz. ID katmanları maske içindir.
-  Render penceresi > Kalite > Cihaz: render'ın çalıştığı işlemci. Ekran kartları listelenir;
-  GPU desteği gelene kadar seçilemez (üzerine gelince nedeni yazar).
+  Render penceresi > Kalite > Cihaz: "Otomatik" en hızlı cihazı seçer ve adını yazar. Yalnız saç ve kürk
+  işlemcide render edilir. Ekran kartı ilk kullanımda yarım dakika kadar hazırlanır; bu sırada
+  görüntüyü işlemci çizer, sonraki açılışlarda beklenmez.
+
+  BÖLGE RENDER (B): viewport'ta bir dikdörtgen çizin, yalnız orası render edilir. Kenarlarından
+  boyutlandırın, başlığından taşıyın; B ya da çarpı kapatır. Render penceresindeki "Yalnız bölge"
+  aynı alanı son renderda da kullanır: "Kırpılmış" yalnız o parçayı, "Tam kare" görüntünün
+  tamamını yazar (bölge dışı saydam).
+  HİSTOGRAM (J): parlaklık dağılımı. Kontrast düğmesi beyaza dayanan yerleri kırmızı, siyaha
+  dayananları mavi boyar.
+  GEÇMİŞ (K): görüntüyü saklar. Son 60 görüntü diskte durur; uygulama kapanınca silinmez.
+  KARŞILAŞTIR (X): iki görüntüyü çizgiyle böler; çubuktaki dörtlü düğmesi A, B, C, D'yi birlikte gösterir.
+
   Render penceresi > Kalite > Piksel filtresi: Blackman-Harris / Gauss kenarları ve ince desenleri
   (moiré) yumuşatır; Kutu en keskin olanıdır (eski projeler Kutu ile açılır).
 
@@ -162,6 +197,9 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
   H: gizle   I: yalnız seçim   Alt+H: hepsini göster   Ctrl (sürüklerken): adımlı
   Z / Shift+Z: görüntü modu ileri / geri
   Ctrl+C / Ctrl+V: malzeme kopyala/yapıştır   Ctrl+Z / Ctrl+Y: geri al/yinele
-  Ctrl+O: model   Ctrl+S: kaydet   Ctrl+P: render   Ctrl+E: viewport görüntüsü   F5: yeniden başlat
+  U: UV ve doku   D: dokuyu elle kaydır   P: damlalık   M: ölçüler   S: yüzeye oturarak taşı   Tab: paneller
+  C: çekimler   Ctrl+1…9: çekime sakla   Shift+1…9: çekime geç   K: geçmişe sakla   X: karşılaştır
+  B: bölge render   J: histogram
+  Ctrl+K: her şeyi ara   Ctrl+O: model   Ctrl+S: kaydet   Ctrl+P: render   Ctrl+E: viewport görüntüsü   F5: yeniden başlat
 
 Lisanslar: lisanslar\ klasörü. HDRI ve dokular Poly Haven (CC0).

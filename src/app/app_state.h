@@ -6,9 +6,12 @@
 // hareketi geri alınmaz, kamera kayıtları ayrıdır).
 #pragma once
 
+#include "app/gl_texture.h"
 #include "app/render_controller.h"
 #include "app/raster_view.h"
+#include "app/render_history.h"
 #include "app/thumbnails.h"
+#include "camera/render_region.h"
 #include "scene/scene_graph.h"
 #include "scene/material_library.h"
 #include "scene/document.h"
@@ -17,12 +20,16 @@
 #include "scene/camera_animation.h"
 #include "scene/model_import.h"
 #include "scene/undo_stack.h"
+#include "core/math/texture_placement.h"
+#include "geometry/uv_projection.h"
 #include "ui/orbit_camera.h"
 #include "engine/render_settings.h"
 
 #include <atomic>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -60,6 +67,8 @@ struct OutputSettings {
     bool denoise = true;
     bool passes = false;           ///< EXR: render geçişleri tek dosyada (çok katmanlı)
     std::string device = "auto";   ///< Render cihazı kimliği (enumerateDevices): "auto", "cpu", "cuda:0"
+    bool regionOnly = false;       ///< bölge çizilmişse yalnız onu render et
+    bool regionFullFrame = false;  ///< bölge dosyası tam kare boyutunda, dışı şeffaf (kapalı: bölgeye kırpılmış)
     int turntableFrames = 36;
     int turntableSpp = 32;
 };
@@ -74,12 +83,37 @@ struct FinalRenderJob {
     std::atomic<int> frames{0};
     std::mutex mutex;              ///< Aşağıdaki alanları korur
     std::shared_ptr<const Image> preview;
+    std::shared_ptr<const Image> previewAlpha; ///< şeffaf arka planda son görüntünün kapsaması
     bool previewNew = false;
     std::string status;
     std::string outputPath;
     double seconds = 0.0;
     bool succeeded = false;
     std::thread thread;
+};
+
+/// UV penceresinin durumu (uv_editor.cpp).
+struct UvEditorState {
+    struct Layout {
+        std::vector<Vec2f> lines; ///< açılımın kenarları, uv0–uv1 çiftleri
+        UvStats stats;
+        bool boundaryOnly = false, truncated = false;
+    };
+    Vec2f center{0.5f, 0.5f};
+    float zoom = 1.0f;
+    bool fitPending = true, showWire = true, splitRepeat = false;
+    int map = 0;                  ///< gösterilen harita
+    int drag = 0;                 ///< 1 taşı, 2 döndür, 3 boyutlandır
+    bool undoPushed = false;
+    Vec2f anchorUv, anchorTex, grabUv;
+    TexturePlacement startPlacement;
+    float startRepeat = 1.0f;
+    bool cursorValid = false;     ///< viewport'ta imlecin altındaki noktanın UV'si
+    Vec2f cursor;
+    Layout layout;
+    std::vector<const TriangleMesh*> key;             ///< açılımı çıkarılan mesh'ler
+    std::vector<std::shared_ptr<TriangleMesh>> held;
+    std::future<Layout> job;
 };
 
 struct AppState {
@@ -101,30 +135,73 @@ struct AppState {
     bool showGrid = false;
     ViewMode viewMode = ViewMode::Render; ///< Render/Kil: ışın izleme; Katı/Tel kafes/Normaller: GPU
     bool wireOverlay = false;             ///< Render ve Kil'in üstüne tel kafes bindir
+    RenderRegion region;                  ///< bölge render (B); yalnız bu oturumda
+    bool regionDraw = false;              ///< bir sonraki sürükleme yeni bölgeyi çizer
+    bool showHistogram = false;           ///< histogram kartı (J)
+    bool showClipping = false;            ///< beyaza ve siyaha dayanan pikselleri işaretle
+    bool lightMix = false;                ///< canlı ışık karışımı açık (scene/light_mix.h; projeyle saklanır)
+    int lightMixSolo = -1;                ///< yalnız bu kanal görünür (-1 = hepsi); yalnız viewport'u etkiler
 
     // ── Kayıtlı kameralar (projeyle saklanır) ──
     struct SavedCamera {
         std::string name;
         OrbitCamera cam;
+        TexturePtr thumb;       ///< çekim şeridindeki küçük resim (GPU, saklanmaz)
+        uint64_t thumbKey = 0;  ///< küçük resim hangi sahne ve kamera için çizildi
     };
     std::vector<SavedCamera> savedCameras;
+    int activeShot = -1;                   ///< son geçilen ya da kaydedilen çekim
+    bool showShots = false;                ///< çekim şeridi penceresi (C)
+    int shotsTab = 0;                      ///< 0 çekimler, 1 görüntü geçmişi
+    bool renderShots = false;              ///< render penceresi: seçili çekimleri sırayla render et
+    std::vector<uint8_t> shotRenderPick;   ///< render penceresinde seçili çekimler (savedCameras ile aynı sıra)
+
+    // ── Görüntü geçmişi ve A/B karşılaştırma (yalnız bu oturum) ──
+    struct Snapshot {
+        int id = 0;
+        std::string name;
+        std::string info;       ///< "1920 × 1080 · 256 örnek · 12 sn"
+        TexturePtr thumb;       ///< karttaki küçük resim
+        TexturePtr tex;         ///< tam görüntü; diskten gelenlerde ilk gösterimde yüklenir (snapshotTexture)
+        OrbitCamera cam;
+        bool final = false;     ///< son render (viewport görüntüsü değil)
+        HistoryEntry disk;      ///< dosyaları (render_history.h); henüz yazılmadıysa adı boş
+    };
+    std::vector<Snapshot> snapshots;       ///< en yenisi başta
+    int nextSnapshotId = 1;
+    struct Compare {
+        bool on = false;
+        int a = 0;              ///< sol / üst taraf (Snapshot::id)
+        int b = 0;              ///< sağ / alt taraf; 0 = canlı görüntü
+        int c = 0, d = 0;       ///< dörtlü düzen: sol alt ve sağ alt; 0 = canlı görüntü
+        float split = 0.5f;
+        float splitY = 0.5f;    ///< dörtlü düzende yatay çizginin yeri
+        bool horizontal = false; ///< çizgi yatay: A üstte, B altta
+        bool quad = false;      ///< dört görüntü, kesişen iki çizgi
+    } compare;
 
     // ── Varyasyonlar (renk seçenekleri, model setleri; projeyle saklanır, look.h) ──
     std::vector<Look> looks;
     int activeLook = -1;                   ///< son uygulanan ya da kaydedilen varyasyon (vurgu)
     bool renderLooks = false;              ///< render penceresi: seçili varyasyonları sırayla render et
     std::vector<uint8_t> lookRenderPick;   ///< render penceresinde seçili varyasyonlar (looks ile aynı sıra)
-    /// Toplu render sırası: her iş bitince sıradaki varyasyon uygulanıp render başlatılır.
-    struct LookBatch {
+    /// Toplu render sırası: her iş bitince sıradaki varyasyon ve çekim uygulanıp render başlatılır.
+    /// Öğeler kopya tutar: sıra beklerken varyasyon ya da çekim silinse, yeri değişse de etkilenmez.
+    struct RenderBatch {
+        struct Item {
+            std::optional<Look> look;
+            std::optional<OrbitCamera> shot;
+            std::string name;
+            std::string path;
+        };
         bool running = false;
-        std::vector<int> queue;            ///< render bekleyen varyasyonlar
-        std::vector<std::string> paths;    ///< çıktı dosyaları (queue ile aynı sıra)
+        std::vector<Item> queue;           ///< render bekleyenler
         int total = 0;                     ///< sıraya alınan
         int started = 0;                   ///< render'ı başlatılan
         int done = 0;                      ///< dosyası yazılan
-        std::string current;               ///< şu an render edilen varyasyon
+        std::string current;               ///< şu an render edilenin adı
         std::string lastOutput;            ///< son başlatılan dosya: pencerede özet yalnız bu iş içinse
-    } lookBatch;
+    } batch;
 
     // ── Kamera animasyonu (zaman çizelgesi) ──
     std::vector<CameraTrack> cameraTracks; ///< projeyle ve paketle kaydedilir
@@ -234,10 +311,23 @@ struct AppState {
     // ── Arayüz ──
     bool showRenderDialog = false;
     bool showAbout = false;
+    bool showHome = false;
+    bool homeAtStart = true;       ///< açılışta başlangıç ekranı (prefs.json)
     bool showShortcuts = false;
     bool showCommandPalette = false;
     int leftTab = 0;
     int rightTab = 0;
+    bool showLibrary = true;       ///< sol panel
+    bool showInspector = true;     ///< sağ paneller (sahne ağacı ve özellikler); Tab ikisini birden gizler
+    int cardSize = 1;              ///< kütüphane kartları: 0 küçük, 1 orta, 2 büyük (prefs.json)
+    std::string materialCategory;  ///< kütüphane süzgeci; boş = tümü
+    bool showUvEditor = false;     ///< UV ve doku penceresi (U)
+    bool textureTool = false;      ///< viewport'ta sürükleme dokuyu kaydırır (D)
+    bool showDimensions = false;   ///< seçimin genişlik, yükseklik ve derinliği viewport'ta (M)
+    bool showArray = false;        ///< Dizi penceresi
+    bool smartGuides = true;       ///< taşırken komşu nesnelerin kenar ve ortalarına yapış
+    int alignTo = 0;               ///< hizalama: 0 son seçilen, 1 seçimin kutusu, 2 sahnedeki ötekiler
+    int materialPick = 0;          ///< malzeme damlalığı: 0 kapalı, 1 al, 2 sür (P)
     int gizmoOp = 0;               ///< 0 yok, 1 taşı, 2 döndür, 3 ölçekle
     bool gizmoLocal = false;       ///< Tutamaç eksenleri: nesnenin kendi eksenleri / dünya
     bool snap = false;             ///< Adımlı taşı/döndür/ölçekle (Ctrl basılıyken tersine döner)

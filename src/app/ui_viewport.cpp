@@ -7,8 +7,10 @@
 // kartı, kütüphaneden sürükle-bırak hedefi.
 #include "app/application.h"
 #include "scene/explode.h"
+#include "scene/arrange.h"
 #include "scene/placement.h"
 #include "app/ui_common.h"
+#include "app/viewport_math.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
 #include "ui/drag_drop.h"
@@ -32,49 +34,25 @@ namespace photon {
 
 namespace {
 
-// Mat4f satır-öncelikli (m(r,c)); OpenGL/ImGuizmo sütun-öncelikli dizi bekler.
-void toColumnMajor(const Mat4f& m, float out[16]) {
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) out[c * 4 + r] = m(r, c);
-}
-
-Mat4f fromColumnMajor(const float in[16]) {
-    Mat4f m = Mat4f::identity();
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) m(r, c) = in[c * 4 + r];
-    return m;
-}
-
-struct ViewProj {
-    Mat4f view;
-    Mat4f proj;
-};
-
-ViewProj viewProj(const OrbitCamera& cam, float aspect) {
-    ViewProj vp;
-    vp.view = Mat4f::lookAt(cam.position(), cam.targetVec(), Vec3f(0, 1, 0));
-    const float zNear = std::max(1e-3f, cam.radius * 0.01f);
-    const float zFar = std::max(zNear * 10.0f, cam.radius * 100.0f);
-    const float orthoH = 2.0f * std::tan(cam.fov * DEG_TO_RAD * 0.5f) * cam.radius;
-    vp.proj = cam.orthographic ? Mat4f::ortho(orthoH, aspect, zNear, zFar)
-                               : Mat4f::perspective(cam.fov * DEG_TO_RAD, aspect, zNear, zFar);
-    if (!cam.orthographic) {
-        // Lens kaydırma (ışın izleyiciyle aynı): kare yüksekliği cinsinden kayma NDC'de 2·shift'tir;
-        // z ile çarpılan terim eksen dışı (off-axis) izdüşüm verir.
-        vp.proj.data[0][2] = 2.0f * cam.shiftX / aspect;
-        vp.proj.data[1][2] = 2.0f * cam.shiftY;
+// ImGuizmo, başka bir ImGui öğesi farenin altındayken ya da basılıyken tutamacı başlatmaz. Viewport'u
+// kaplayan görünmez düğme HER ZAMAN farenin altındadır; bu yüzden tutamaç çizilirken yok sayılır.
+// Üstteki araç çubukları gibi gerçek öğeler sayılmaya devam eder: onların altındaki ok tutulmaz.
+struct GizmoInputGuard {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiID hovered = g.HoveredId, hoveredPrev = g.HoveredIdPreviousFrame, active = g.ActiveId;
+    explicit GizmoInputGuard(ImGuiID viewport) {
+        if (g.HoveredId == viewport) g.HoveredId = 0;
+        if (g.HoveredIdPreviousFrame == viewport) g.HoveredIdPreviousFrame = 0;
+        if (g.ActiveId == viewport) g.ActiveId = 0;
     }
-    return vp;
-}
-
-// Dünya noktası → ekran pikseli. Kameranın arkasındaysa false.
-bool project(const ViewProj& vp, const Vec3f& p, const ImVec2& origin, const ImVec2& size, ImVec2& out) {
-    const Vec4f c = (vp.proj * vp.view) * Vec4f(p.x, p.y, p.z, 1.0f);
-    if (c.w <= 1e-6f) return false;
-    const float x = c.x / c.w, y = c.y / c.w;
-    out = ImVec2(origin.x + (x * 0.5f + 0.5f) * size.x, origin.y + (1.0f - (y * 0.5f + 0.5f)) * size.y);
-    return true;
-}
+    ~GizmoInputGuard() {
+        g.HoveredId = hovered;
+        g.HoveredIdPreviousFrame = hoveredPrev;
+        g.ActiveId = active;
+    }
+    GizmoInputGuard(const GizmoInputGuard&) = delete;
+    GizmoInputGuard& operator=(const GizmoInputGuard&) = delete;
+};
 
 } // namespace
 
@@ -130,23 +108,29 @@ void Application::drawViewport() {
         if (m_s.wireOverlay && m_rasterTex)
             dl->AddImage(rasterId, origin, end, ImVec2(0, 1), ImVec2(1, 0), IM_COL32(255, 255, 255, 150));
     }
+    drawCompareImages(origin, size);
 
     // Tüm alanı kaplayan görünmez düğme: fare etkileşimi ve sürükle-bırak hedefi.
     ImGui::SetCursorScreenPos(origin);
+    ImGui::SetNextItemAllowOverlap(); // araç çubukları görüntünün üstünde: fare onlardayken viewport'a geçmez
     ImGui::InvisibleButton("##viewport", ImVec2(static_cast<float>(pw), static_cast<float>(ph)),
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
                                ImGuiButtonFlags_MouseButtonMiddle);
+    m_viewportItem = ImGui::GetItemID();
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     ImGuiIO& io = ImGui::GetIO();
 
     drawSelectionOutline(origin, size);
     if (m_s.explodeUi.showGuides) drawExplodeGuides(origin, size);
-    const bool labelGizmoBusy = handleLabelGizmo(origin, size, hovered);
-    drawGizmo(origin, size);
-    const bool gizmoBusy = labelGizmoBusy || ImGuizmo::IsUsing() || ImGuizmo::IsOver();
+    const bool regionDrawing = handleRegionDraw(origin, size, hovered);
+    const bool labelGizmoBusy = !regionDrawing && handleLabelGizmo(origin, size, hovered);
+    if (!ImGuizmo::IsUsing()) m_snapLines.clear(); // sürüklerken fare dursa da kılavuz kalır
+    if (!m_s.materialPick && !regionDrawing) drawGizmo(origin, size);
+    const bool gizmoBusy = regionDrawing || labelGizmoBusy || ImGuizmo::IsUsing() || ImGuizmo::IsOver();
 
-    const bool surfaceDragging = handleSurfaceDrag(origin, size, hovered, gizmoBusy);
+    const bool textureDragging = handleTextureDrag(origin, size, hovered, gizmoBusy);
+    const bool surfaceDragging = textureDragging || handleSurfaceDrag(origin, size, hovered, gizmoBusy);
 
     // ── Kamera kontrolü ──
     if ((hovered || active) && !gizmoBusy && !surfaceDragging) {
@@ -210,7 +194,9 @@ void Application::drawViewport() {
             Vec3f hit, hitN;
             bool backFace = false;
             const uint64_t uid = pickAt(u, v, &hit, &hitN, &backFace);
-            if (m_s.placingLabel >= 0) {
+            if (m_s.materialPick) {
+                materialPickerClick(uid, io.KeyAlt);
+            } else if (m_s.placingLabel >= 0) {
                 if (uid) placeLabelAt(uid, hit, hitN, backFace);
                 else setStatus("Etiketin merkezine, modelin üzerine tıklayın", true);
                 if (!io.KeyShift) m_s.placingLabel = -1; // Shift basılıysa yerini denemeye devam
@@ -261,7 +247,15 @@ void Application::drawViewport() {
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_COPY "  Çoğalt", "Ctrl+D", false, hasNode)) duplicateSelection();
             if (ImGui::MenuItem(ICON_GROUP "  Grupla", "Ctrl+G", false, hasNode)) groupSelection();
-            if (ImGui::MenuItem("      Zemine oturt", "G", false, hasNode)) placeSelectionOnGround();
+            if (ImGui::MenuItem(ICON_ARROW_DOWN_TO_LINE "  Zemine oturt", "G", false, hasNode)) placeSelectionOnGround();
+            if (ImGui::BeginMenu(ICON_ALIGN_CENTER "  Hizala ve dağıt", hasNode)) {
+                alignMenuItems();
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem(ICON_LAYOUT_GRID "  Dizi…", nullptr, false, hasNode)) m_s.showArray = true;
+            ImGui::Separator();
+            if (ImGui::MenuItem(ICON_PIPETTE "  Bu malzemeyi al ve sür", "P", false, hasNode)) toggleMaterialPicker();
+            if (ImGui::MenuItem(ICON_VECTOR_SQUARE "  UV ve doku…", "U", false, hasNode)) m_s.showUvEditor = true;
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_EYE_OFF "  Gizle", "H", false, hasNode)) toggleSelectionVisibility();
             if (ImGui::MenuItem(ICON_SCAN_EYE "  Yalnız seçimi göster", "I", false, hasNode)) isolateSelection();
@@ -278,9 +272,18 @@ void Application::drawViewport() {
         const float u = (mp.x - origin.x) / size.x;
         const float v = (mp.y - origin.y) / size.y;
         const uint64_t under = pickAt(u, v);
+        drawDropGhost(origin, size, u, v);
         if (SceneNode* n = m_s.graph.findByUid(under)) {
-            // Bırakılacak parçayı çerçevele.
+            // Bırakılacak parçayı çerçevele; malzeme kısa bir duruştan sonra parçada canlı görünür.
             const ImGuiPayload* peek = ImGui::GetDragDropPayload();
+            if (peek && peek->IsDataType(kPayloadMaterial)) {
+                MaterialPreview& pv = m_matPreview;
+                if (pv.pendingUid != under) pv.pendingUid = under, pv.pendingTime = 0.0f;
+                pv.pendingTime += io.DeltaTime;
+                if (pv.pendingTime > 0.08f || pv.uid == under)
+                    if (const MaterialPreset* preset = m_s.materials.findById(static_cast<const char*>(peek->Data)))
+                        previewMaterial(under, *preset);
+            }
             if (peek && (peek->IsDataType(kPayloadMaterial) || peek->IsDataType(kPayloadTexture))) {
                 ImVec2 tl;
                 if (project(viewProj(m_s.camera, size.x / size.y), SceneGraph::nodeWorldBounds(*n).centroid(), origin, size, tl))
@@ -288,6 +291,7 @@ void Application::drawViewport() {
             }
         }
         if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kPayloadMaterial)) {
+            clearMaterialPreview();
             if (const MaterialPreset* preset = m_s.materials.findById(static_cast<const char*>(p->Data)))
                 applyMaterialPreset(under ? under : m_s.selUid, *preset);
         }
@@ -319,25 +323,36 @@ void Application::drawViewport() {
         }
         ImGui::EndDragDropTarget();
     }
+    if (m_matPreview.uid && !m_matPreview.touched) clearMaterialPreview(); // imleç parçadan ayrıldı ya da vazgeçildi
+    m_matPreview.touched = false;
     drawLabelDropMenu();
 
     drawCompositionGuides(origin, size);
-    drawViewportOverlay(origin, size);
-    drawTimeline(origin, size);
-    if (m_s.graph.empty()) drawWelcome(origin, size);
+    drawArrangeOverlays(origin, size, hovered);
+    if (m_s.graph.empty()) {
+        m_overlayButtons.clear();
+        drawWelcome(origin, size);
+    } else {
+        drawRegion(origin, size);
+        drawCompareControls(origin, size); // çizgi araç çubuklarının altından geçer
+        drawViewportOverlay(origin, size);
+        drawViewCube(origin, size);
+        drawQuickBar(origin, size);
+        drawArrayWindow(origin, size);
+        drawTimeline(origin, size);
+    }
     ImGui::End();
 }
 
 // Seçili parçanın dünya uzayı sınır kutusu, 12 kenarı ekrana izdüşürülerek çizilir.
 namespace {
 
-// Dünya uzayı kutusunun 12 kenarını ekrana izdüşürerek çizer; isteğe bağlı ad etiketi.
-void drawBox(const ViewProj& vp, const AABB& b, const ImVec2& origin, const ImVec2& size, ImU32 col,
+// Yönlü kutunun 12 kenarını ekrana izdüşürerek çizer; isteğe bağlı ad etiketi.
+void drawBox(const ViewProj& vp, const OrientedBox& b, const ImVec2& origin, const ImVec2& size, ImU32 col,
              float thickness, const char* label) {
-    if (b.pMin.x > b.pMax.x) return;
+    if (!b.valid()) return;
     Vec3f c[8];
-    for (int i = 0; i < 8; ++i)
-        c[i] = Vec3f(i & 1 ? b.pMax.x : b.pMin.x, i & 2 ? b.pMax.y : b.pMin.y, i & 4 ? b.pMax.z : b.pMin.z);
+    for (int i = 0; i < 8; ++i) c[i] = b.corner(i);
     ImVec2 s[8];
     bool ok[8];
     for (int i = 0; i < 8; ++i) ok[i] = project(vp, c[i], origin, size, s[i]);
@@ -358,7 +373,7 @@ void drawBox(const ViewProj& vp, const AABB& b, const ImVec2& origin, const ImVe
         const ImVec2 ts = ImGui::CalcTextSize(label);
         const ImVec2 p(left, top - ts.y - 10.0f);
         dl->AddRectFilled(ImVec2(p.x - 6, p.y - 3), ImVec2(p.x + ts.x + 6, p.y + ts.y + 3), ui::col(ui::palette().accent), 5.0f);
-        dl->AddText(p, IM_COL32(20, 16, 12, 255), label);
+        dl->AddText(p, ui::col(ui::palette().onAccent), label);
     }
 }
 
@@ -374,24 +389,26 @@ void Application::drawSelectionOutline(const ImVec2& origin, const ImVec2& size)
 
     if (m_s.hoverUid && !isNodeSelected(m_s.hoverUid)) {
         if (SceneNode* h = m_s.graph.findByUid(m_s.hoverUid))
-            drawBox(vp, SceneGraph::nodeWorldBounds(*h), origin, size, ui::col(pal.text, 0.25f), 1.0f, nullptr);
+            drawBox(vp, nodeOrientedBox(*h), origin, size, ui::col(pal.text, 0.25f), 1.0f, nullptr);
     }
     // Tek seçim: kutu + ad etiketi. Çoklu seçim: her nesnenin kutusu ve hepsini
     // saran soluk bir ortak kutu; etiket ("N nesne") ortak kutunun üstünde.
     const std::vector<SceneNode*> sel = selectedNodes();
     if (sel.size() == 1) {
-        drawBox(vp, SceneGraph::nodeWorldBounds(*sel.front()), origin, size, ui::col(pal.accent, 0.8f), 1.25f,
+        drawBox(vp, nodeOrientedBox(*sel.front()), origin, size, ui::col(pal.accent, 0.8f), 1.25f,
                 sel.front()->name.c_str());
     } else if (sel.size() > 1) {
         AABB all = AABB::empty();
         for (SceneNode* n : sel) {
             const AABB b = SceneGraph::nodeWorldBounds(*n);
             all.merge(b);
-            drawBox(vp, b, origin, size, ui::col(pal.accent, n->uid == m_s.selUid ? 0.85f : 0.55f), 1.25f, nullptr);
+            drawBox(vp, nodeOrientedBox(*n), origin, size, ui::col(pal.accent, n->uid == m_s.selUid ? 0.85f : 0.55f), 1.25f, nullptr);
         }
         char label[48];
         std::snprintf(label, sizeof(label), "%zu nesne", sel.size());
-        drawBox(vp, all, origin, size, ui::col(pal.accent, 0.18f), 1.0f, label);
+        OrientedBox allBox;
+        allBox.local = all;
+        drawBox(vp, allBox, origin, size, ui::col(pal.accent, 0.18f), 1.0f, label);
     }
 
     if (m_s.selKind == SelectionKind::Light && m_s.selLight >= 0 && m_s.selLight < static_cast<int>(m_s.lights.size())) {
@@ -763,8 +780,27 @@ bool Application::handleLabelGizmo(const ImVec2& origin, const ImVec2& size, boo
 // modelin dışında kalır). P sürükleme boyunca sabit tutulur: her karede sınır
 // kutusundan yeniden hesaplansaydı döndürürken kutu değiştiği için merkez kayardı.
 void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
+    const GizmoInputGuard guard(m_viewportItem);
     ImGuizmo::SetOrthographic(m_s.camera.orthographic);
     ImGuizmo::SetGizmoSizeClipSpace(0.16f);
+    ImGuizmo::AllowAxisFlip(false); // oklar hep artı yönü gösterir (kamera dönünce yer değiştirmesin)
+    {
+        // Eksen renkleri arayüzle uyumlu; tutulan eksen vurgu renginde.
+        ImGuizmo::Style& gs = ImGuizmo::GetStyle();
+        const ImVec4 x(0.95f, 0.33f, 0.36f, 1.0f), y(0.45f, 0.80f, 0.36f, 1.0f), z(0.30f, 0.58f, 0.98f, 1.0f);
+        const auto soft = [](ImVec4 c) { return ImVec4(c.x, c.y, c.z, 0.38f); };
+        const ImVec4 accent = ui::palette().accent;
+        gs.Colors[ImGuizmo::DIRECTION_X] = x, gs.Colors[ImGuizmo::DIRECTION_Y] = y, gs.Colors[ImGuizmo::DIRECTION_Z] = z;
+        gs.Colors[ImGuizmo::PLANE_X] = soft(x), gs.Colors[ImGuizmo::PLANE_Y] = soft(y), gs.Colors[ImGuizmo::PLANE_Z] = soft(z);
+        gs.Colors[ImGuizmo::SELECTION] = accent;
+        gs.Colors[ImGuizmo::ROTATION_USING_BORDER] = accent;
+        gs.Colors[ImGuizmo::ROTATION_USING_FILL] = soft(accent);
+        gs.TranslationLineThickness = gs.ScaleLineThickness = 3.5f * m_s.dpiScale;
+        gs.TranslationLineArrowSize = 8.0f * m_s.dpiScale;
+        gs.RotationLineThickness = 3.0f * m_s.dpiScale;
+        gs.RotationOuterLineThickness = 2.0f * m_s.dpiScale;
+        gs.ScaleLineCircleSize = gs.CenterCircleSize = 6.0f * m_s.dpiScale;
+    }
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
     ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
     const ViewProj vp = viewProj(m_s.camera, size.x / size.y);
@@ -831,9 +867,7 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
         float snap[3] = {0, 0, 0};
         const bool snapping = m_s.snap != ImGui::GetIO().KeyCtrl;
         if (snapping) {
-            const AABB all = m_s.graph.worldBounds();
-            const float diag = all.pMin.x <= all.pMax.x ? (all.pMax - all.pMin).length() : 1.0f;
-            const float step = op == ImGuizmo::TRANSLATE ? std::pow(10.0f, std::floor(std::log10(std::max(diag, 1e-4f)))) * 0.1f
+            const float step = op == ImGuizmo::TRANSLATE ? moveStep()
                              : op == ImGuizmo::ROTATE    ? 15.0f
                                                          : 0.1f;
             snap[0] = snap[1] = snap[2] = step;
@@ -847,6 +881,38 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
             if (!m_gizmoUndoPushed) {
                 pushUndo();
                 m_gizmoUndoPushed = true;
+                m_gizmoStartPos = Vec3f(m_gizmoPivot(0, 3), m_gizmoPivot(1, 3), m_gizmoPivot(2, 3));
+                m_gizmoStartBox = AABB::empty();
+                m_gizmoNeighbors.clear();
+                if (op == ImGuizmo::TRANSLATE && !light && m_s.smartGuides) {
+                    for (const SceneNode* n : nodes) m_gizmoStartBox.merge(SceneGraph::nodeWorldBounds(*n));
+                    for (const auto& c : m_s.graph.root()->children)
+                        if (c->visible && m_gizmoNeighbors.size() < 512 &&
+                            std::none_of(nodes.begin(), nodes.end(), [&](const SceneNode* n) { return n == c.get() || SceneGraph::isAncestor(*c, *n); }))
+                            m_gizmoNeighbors.push_back(SceneGraph::nodeWorldBounds(*c));
+                }
+            }
+            // Akıllı kılavuz: taşınan eksenlerde komşuların kenar ve ortalarına yapışır. ImGuizmo konumu her
+            // karede imleçten baştan hesapladığı için düzeltme birikmez. Alt basılıyken serbest.
+            if (op == ImGuizmo::TRANSLATE && !light && m_s.smartGuides && !snapping && !ImGui::GetIO().KeyAlt &&
+                m_gizmoStartBox.pMin.x <= m_gizmoStartBox.pMax.x) {
+                m_snapLines.clear();
+                const Vec3f t = Vec3f(model[12], model[13], model[14]) - m_gizmoStartPos;
+                const float px = worldPerPixel(m_s.camera, m_gizmoStartPos, size.y);
+                const bool axes[3] = {std::abs(t.x) > px, std::abs(t.y) > px, std::abs(t.z) > px};
+                const AABB moving(m_gizmoStartBox.pMin + t, m_gizmoStartBox.pMax + t);
+                const SnapResult snapped = snapToNeighbors(moving, m_gizmoNeighbors, axes, 7.0f * px);
+                model[12] += snapped.shift.x;
+                model[13] += snapped.shift.y;
+                model[14] += snapped.shift.z;
+                const AABB placed(moving.pMin + snapped.shift, moving.pMax + snapped.shift);
+                for (const SnapGuide& g : snapped.guides) {
+                    Vec3f a = placed.centroid();
+                    Vec3f b = g.other >= 0 ? m_gizmoNeighbors[static_cast<size_t>(g.other)].centroid() : a + Vec3f(m_gizmoStartBox.diagonal().x, 0, 0);
+                    a[g.axis] = b[g.axis] = g.value;
+                    if (g.axis != 1) a.y = b.y = placed.pMin.y; // yatay hizalar tabanda okunur
+                    m_snapLines.push_back({a, b});
+                }
             }
             const Mat4f next = fromColumnMajor(model);
             const Mat4f delta = next * m_gizmoPivot.inverse();
@@ -871,44 +937,32 @@ void Application::drawGizmo(const ImVec2& origin, const ImVec2& size) {
             markDocumentChanged(true);
         }
     }
-
-    // Yön küpü (sağ alt): tıklanan yüze kamerayı çevirir; sonuç görünüş matrisinden
-    // orbit açılarına geri çevrilir.
-    const float cube = 96.0f;
-    float viewCopy[16];
-    std::memcpy(viewCopy, view, sizeof(view));
-    ImGuizmo::ViewManipulate(viewCopy, m_s.camera.radius,
-                             ImVec2(origin.x + size.x - cube - 12.0f, origin.y + size.y - cube - 12.0f),
-                             ImVec2(cube, cube), 0x00000000);
-    if (std::memcmp(viewCopy, view, sizeof(view)) != 0) {
-        const Mat4f inv = fromColumnMajor(viewCopy).inverse();
-        const Vec3f eye(inv(0, 3), inv(1, 3), inv(2, 3));
-        const Vec3f fwd = Vec3f(-inv(0, 2), -inv(1, 2), -inv(2, 2)).normalized();
-        const Vec3f target = eye + fwd * m_s.camera.radius;
-        const Vec3f d = (eye - target).normalized();
-        m_s.camera.target[0] = target.x;
-        m_s.camera.target[1] = target.y;
-        m_s.camera.target[2] = target.z;
-        m_s.camera.theta = std::clamp(std::acos(std::clamp(d.y, -1.0f, 1.0f)), 0.02f, PI - 0.02f);
-        m_s.camera.phi = std::atan2(d.z, d.x);
-    }
 }
 
 // GPU modu ya da tel kafes bindirmesi açıksa: görünür parçaları (dünya matrisi,
 // katı modda gösterilecek renk, seçili mi) topla ve RasterView'a çizdir. Renk,
 // malzemenin taban rengidir; cam şeffaf çizilemediği için açık mavi-gri gösterilir.
 void Application::renderRasterView() {
+    if (!m_rasterOk || m_s.viewportPxW <= 0 || m_s.viewportPxH <= 0) return;
+    renderShotThumb(); // aynı hedefleri kullanır: görünümün kendi çiziminden önce
     const bool raster = isRasterMode(m_s.viewMode);
-    if (!m_rasterOk || (!raster && !m_s.wireOverlay) || m_s.viewportPxW <= 0 || m_s.viewportPxH <= 0) return;
+    if (!raster && !m_s.wireOverlay) return;
     const float fb = ImGui::GetIO().DisplayFramebufferScale.x;
-    const ViewProj vp = viewProj(m_s.camera, static_cast<float>(m_s.viewportPxW) / static_cast<float>(m_s.viewportPxH));
+    m_rasterTex = renderRaster(m_s.camera, static_cast<int>(static_cast<float>(m_s.viewportPxW) * fb),
+                               static_cast<int>(static_cast<float>(m_s.viewportPxH) * fb),
+                               raster ? m_s.viewMode : ViewMode::Wire, !raster, true);
+}
+
+unsigned int Application::renderRaster(const OrbitCamera& camera, int width, int height, ViewMode mode, bool overlay,
+                                       bool highlight) {
+    const ViewProj vp = viewProj(camera, static_cast<float>(width) / static_cast<float>(height));
     RasterView::Frame f;
-    f.width = static_cast<int>(static_cast<float>(m_s.viewportPxW) * fb);
-    f.height = static_cast<int>(static_cast<float>(m_s.viewportPxH) * fb);
+    f.width = width;
+    f.height = height;
     f.view = vp.view;
     f.proj = vp.proj;
-    f.eye = m_s.camera.position();
-    f.focus = m_s.camera.targetVec();
+    f.eye = camera.position();
+    f.focus = camera.targetVec();
     const AABB box = m_s.graph.worldBounds();
     const bool has = box.pMin.x <= box.pMax.x;
     const float diag = has ? (box.pMax - box.pMin).length() : 3.0f;
@@ -918,7 +972,7 @@ void Application::renderRasterView() {
     f.grid = m_s.environment.groundEnabled;
 
     static const std::shared_ptr<const TriangleMesh> unitSphere = makePrimitiveMesh(PrimitiveKind::Sphere);
-    const bool realtime = m_s.viewMode == ViewMode::Realtime;
+    const bool realtime = mode == ViewMode::Realtime;
     std::unordered_map<const Material*, Color3f> colors;
     std::unordered_map<const Material*, std::shared_ptr<const RasterView::Material>> pbr;
     auto colorOf = [&](const Material* m) -> Color3f {
@@ -931,7 +985,7 @@ void Application::renderRasterView() {
     };
     // Gerçek zamanlı mod: malzemenin PBR parametreleri ve yüklü dokuları (ışın izleyicininkilerle aynı).
     auto pbrOf = [&](const Material* m) -> std::shared_ptr<const RasterView::Material> {
-        if (!realtime || !m) return nullptr;
+        if ((!realtime && mode != ViewMode::Uv) || !m) return nullptr;
         auto it = pbr.find(m);
         if (it != pbr.end()) return it->second;
         const MaterialPreset p = MaterialLibrary::presetFromMaterial(*m, "");
@@ -942,7 +996,7 @@ void Application::renderRasterView() {
         r->specular = p.specular;
         r->clearCoat = p.clearCoat;
         r->clearCoatRoughness = p.clearCoatRoughness;
-        r->emission = p.baseColor * p.emissive;
+        r->emission = p.emission();
         if (p.kind == MaterialKind::Glass) {
             r->glass = true;
             r->ior = p.ior;
@@ -956,7 +1010,9 @@ void Application::renderRasterView() {
             r->opacityMap = d->opacityImage();
             r->opacity = d->baseOpacity();
             r->boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
-            r->texScale = d->textureScale();
+            r->tex = d->textureTransform();
+            r->maps = d->pbrMaps();
+            r->extra = d->pbrImages();
         }
         return pbr[m] = r;
     };
@@ -1003,7 +1059,7 @@ void Application::renderRasterView() {
     auto walk = [&](auto&& self, const SceneNode& n, const Mat4f& parent, bool parentSel) -> void {
         if (!n.visible) return;
         const Mat4f world = parent * n.localTransform.matrix();
-        const bool sel = parentSel || isNodeSelected(n.uid);
+        const bool sel = highlight && (parentSel || isNodeSelected(n.uid));
         if (n.type == SceneNodeType::Mesh && n.mesh) {
             items.push_back({n.mesh, world, colorOf(n.material.get()), sel, pbrOf(n.material.get()),
                              labelsOf(n.material.get(), world)});
@@ -1024,7 +1080,7 @@ void Application::renderRasterView() {
         prepareRealtime(box);
         f.realtime = &m_rtInputs;
     }
-    m_rasterTex = m_raster.render(f, items, raster ? m_s.viewMode : ViewMode::Wire, !raster);
+    return m_raster.render(f, items, mode, overlay);
 }
 
 // Gerçek zamanlı modun sahne girdileri. Ortamın pişirilmesi (1024×512, ~10 ms) ve ton eşleme LUT'u
@@ -1046,7 +1102,7 @@ void Application::prepareRealtime(const AABB& box) {
     char key[1400];
     std::snprintf(key, sizeof(key), "%d|%s|%g %g %g|%g %g %g|%g|%g|%g %g %g %g %g %g %g %d|%d %g %g %d %g %g %g|%d %g %g %g",
                   static_cast<int>(e.kind), e.hdrPath.c_str(), e.zenith.r, e.zenith.g, e.zenith.b, e.horizon.r, e.horizon.g,
-                  e.horizon.b, e.rotationDeg, e.intensity, s.sunElevationDeg, s.sunAzimuthDeg, s.turbidity, s.ozone,
+                  e.horizon.b, e.rotationDeg, e.intensity * e.mixGain, s.sunElevationDeg, s.sunAzimuthDeg, s.turbidity, s.ozone,
                   s.groundAlbedo, s.sunSizeDeg, s.sunStrength, s.width, e.skyFromLocation ? 1 : 0, e.latitude, e.longitude,
                   e.dayOfYear, e.hour, e.utcOffset, e.northOffsetDeg, groundInEnv ? 1 : 0, e.groundColor.r, e.groundColor.g,
                   e.groundColor.b);
@@ -1180,186 +1236,282 @@ void Application::drawCompositionGuides(const ImVec2& origin, const ImVec2& size
     dl->PopClipRect();
 }
 
+namespace {
+
+const char* const kModeIcons[kViewModeCount] = {ICON_SPARKLES, ICON_CIRCLE, ICON_CUBOID, ICON_GRID_3X3, ICON_CONTRAST, ICON_GAUGE, ICON_VECTOR_SQUARE};
+
+} // namespace
+
+void Application::drawViewModeMenu() {
+    static const char* kModeHints[kViewModeCount] = {
+        "Işın izleme: son görüntü, malzemeler ve ışık",
+        "Işın izleme, tüm yüzeyler mat gri: ışık ve formu değerlendirmek için",
+        "GPU: anında, gölgesiz; büyük modellerde yerleştirme için",
+        "GPU: üçgen ağı (arkadaki çizgiler gizli)",
+        "GPU: yüzey yönleri renkli (ters dönmüş yüzleri bulmak için)",
+        "GPU: oyun motoru gibi anında PBR — aynı ışıklar, gölge, HDRI yansımaları, dokular. Hızlı "
+        "yerleştirme ve animasyon önizlemesi; son görüntü için Render",
+        "GPU: harfli kontrol deseni dokunun nasıl oturduğunu gösterir. Eşit kareler = gerilme yok, düz okunan "
+        "harfler = aynalanma yok. Kırmızı çizgili parçanın UV'si yok"};
+    for (const ViewMode m : kViewModeOrder) {
+        const int i = static_cast<int>(m);
+        char item[96];
+        std::snprintf(item, sizeof(item), "%s  %s", kModeIcons[i], viewModeName(m));
+        if (ImGui::MenuItem(item, isRasterMode(m) ? "GPU" : nullptr, m_s.viewMode == m, !isRasterMode(m) || m_rasterOk)) setViewMode(m);
+        ui::Tooltip(kModeHints[i]);
+        if (m == ViewMode::Clay) ImGui::Separator(); // ışın izleme | GPU yardımcı modları
+    }
+    ImGui::Separator();
+    ImGui::MenuItem(ICON_GRID_3X3 "  Tel kafes bindir", nullptr, &m_s.wireOverlay, m_rasterOk && !isRasterMode(m_s.viewMode));
+    ui::Tooltip("Render ve Kil görüntüsünün üstüne üçgen ağını çizer");
+}
+
+// Rozete tıklayınca: ölçümler ve önizlemenin ayarları tek yerde.
+void Application::drawRenderStatsMenu() {
+    const ui::Palette& pal = ui::palette();
+    const ViewportStats st = m_s.viewport.stats();
+    ImGui::Dummy(ImVec2(300.0f * m_s.dpiScale, 0));
+    auto row = [&](const char* name, const std::string& value) {
+        ui::Prop(name);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(pal.text, "%s", value.c_str());
+    };
+    char buf[96];
+    if (isRasterMode(m_s.viewMode)) {
+        if (ui::BeginProps("rstats")) {
+            row("Görüntü modu", viewModeName(m_s.viewMode));
+            row("Üçgen", ui::formatCount(m_rasterTris));
+            ui::EndProps();
+        }
+        ui::Hint("Bu mod ekran kartında anında çizilir. Son görüntü için Render moduna geçin (Z).");
+        return;
+    }
+    if (ui::BeginProps("stats")) {
+        std::string device = st.deviceKind.empty() ? "CPU" : st.deviceKind;
+        if (!st.gpuModeLabel.empty()) device += " " + st.gpuModeLabel;
+        row("Cihaz", device);
+        if (st.deviceMemoryBytes > 0 && st.deviceKind != "CPU") row("Ekran belleği", ui::formatBytes(static_cast<size_t>(st.deviceMemoryBytes)));
+        if (st.targetSpp > 0) std::snprintf(buf, sizeof(buf), "%d / %d", st.spp, st.targetSpp);
+        else std::snprintf(buf, sizeof(buf), "%d", st.spp);
+        row("Örnek", buf);
+        std::snprintf(buf, sizeof(buf), "%.1f milyon örnek/sn", st.msamplesPerSec);
+        row("Hız", buf);
+        row("Süre", ui::formatDuration(st.seconds));
+        std::snprintf(buf, sizeof(buf), "%d × %d", st.width, st.height);
+        row("Çözünürlük", buf);
+        ui::Prop("Önizleme ölçeği", "Düşük ölçek daha hızlı temizlenir; son render'ı etkilemez");
+        int scale = m_s.resolutionScale >= 0.99f ? 2 : m_s.resolutionScale >= 0.74f ? 1 : 0;
+        const char* scales[] = {"%50", "%75", "%100"};
+        if (ui::Segmented("scale", &scale, scales, 3)) m_s.resolutionScale = scale == 0 ? 0.5f : scale == 1 ? 0.75f : 1.0f;
+        ui::Prop("Gürültü giderme", denoiseAvailable() ? "Intel Open Image Denoise" : "OIDN bulunamadı");
+        ImGui::BeginDisabled(!denoiseAvailable());
+        ui::Toggle("dn", &m_s.denoise);
+        ImGui::EndDisabled();
+        ui::EndProps();
+    }
+    if (ui::GhostButton(ICON_REFRESH_CW "  Yeniden başlat (F5)", ImVec2(-FLT_MIN, 0))) m_s.viewport.restart(false);
+}
+
+// Sol kenarda adlı araçlar: üstte aynı anda biri etkin olanlar, altta aç/kapa yardımcılar.
+void Application::drawToolStrip(const ImVec2& at, float maxHeight) {
+    struct Tool { const char* icon; const char* name; const char* tip; int id; };
+    static const Tool tools[] = {
+        {ICON_MOUSE_POINTER_2, "Seç", "Seç (Q)", 0},
+        {ICON_MOVE, "Taşı", "Taşı (W). Ctrl: adımlı, Alt: kılavuzlara yapışmadan", 1},
+        {ICON_ROTATE_3D, "Döndür", "Döndür (E). Ctrl: adımlı", 2},
+        {ICON_SCALE_3D, "Ölçekle", "Ölçekle (R)", 3},
+        {ICON_HAND, "Doku", "Dokuyu parçanın üstünde tutup kaydırın (D). Ctrl + tekerlek boyutlandırır, Shift + tekerlek döndürür", 4},
+        {ICON_PIPETTE, "Damlalık", "Bir parçanın malzemesini alıp başkalarına tıklayarak sürün (P)", 5},
+        {ICON_RULER, "Ölçü", "Seçimin genişlik, yükseklik ve derinliği (M)", 6},
+    };
+    const float scale = m_s.dpiScale;
+    const int active = m_s.materialPick ? 5 : m_s.textureTool ? 4 : m_s.gizmoOp;
+    // Alçak görüntüde adlar düşer, yalnız ikonlar kalır.
+    const ImVec2 full(56.0f * scale, 43.0f * scale);
+    const bool captions = (full.y + 2.0f) * static_cast<float>(std::size(tools)) + 20.0f < maxHeight;
+    const float btn = ImGui::GetFrameHeight() + 4.0f;
+    ui::BeginOverlay(at);
+    for (const Tool& t : tools) {
+        const bool on = t.id == active || (t.id == 6 && m_s.showDimensions);
+        if (t.id == 4 || t.id == 6) ImGui::Dummy(ImVec2(1.0f, 3.0f));
+        const bool hit = captions ? ui::CaptionButton(t.icon, t.name, t.tip, on, full) : ui::IconButton(t.icon, t.tip, on, btn);
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        m_overlayButtons.emplace_back(t.name, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f));
+        if (!hit) continue;
+        if (t.id <= 3) setTool(t.id);
+        else if (t.id == 4) {
+            m_s.textureTool = !m_s.textureTool;
+            m_s.materialPick = 0;
+        } else if (t.id == 5) toggleMaterialPicker();
+        else m_s.showDimensions = !m_s.showDimensions;
+    }
+    m_toolStripRight = ui::EndOverlay("##tools").z;
+}
+
+// Görüntünün üstündeki sabit araçlar: sol üstte nasıl bakıldığı (mod, kamera, yapışma), sol kenarda araçlar,
+// sağ üstte sonuçla ilgili olanlar (sakla, karşılaştır, çekimler) ve render rozeti.
 void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) {
     const ui::Palette& pal = ui::palette();
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    m_overlayButtons.clear();
+    const float btn = ImGui::GetFrameHeight() + 4.0f;
+    const bool labels = size.x > 790.0f * m_s.dpiScale; // dar görüntüde yalnız ikonlar
 
-    // ── Sol üst: araç çubuğu ──
-    // Önce düğmeler (kanal 1), sonra gerçek boyutlarına göre arkalarına kutu (kanal 0):
-    // düğme eklenip çıkarılınca genişliği elle hesaplamaya gerek kalmaz.
-    const float btn = ImGui::GetFrameHeight() + 2.0f;
-    const ImVec2 tb(origin.x + 10.0f, origin.y + 10.0f);
-    dl->ChannelsSplit(2);
-    dl->ChannelsSetCurrent(1);
-    ImGui::SetCursorScreenPos(ImVec2(tb.x + 5.0f, tb.y + 4.0f));
-    ImGui::BeginGroup();
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, 2));
-    // Görüntü modu: ikon + ad + ok; açılır listede tüm modlar ve tel kafes bindirmesi.
-    {
-        static const char* kModeIcons[kViewModeCount] = {ICON_SPARKLES, ICON_CIRCLE, ICON_CUBOID, ICON_GRID_3X3, ICON_CONTRAST, ICON_GAUGE};
-        static const char* kModeHints[kViewModeCount] = {
-            "Işın izleme: son görüntü, malzemeler ve ışık",
-            "Işın izleme, tüm yüzeyler mat gri: ışık ve formu değerlendirmek için",
-            "GPU: anında, gölgesiz; büyük modellerde yerleştirme için",
-            "GPU: üçgen ağı (arkadaki çizgiler gizli)",
-            "GPU: yüzey yönleri renkli (ters dönmüş yüzleri bulmak için)",
-            "GPU: oyun motoru gibi anında PBR — aynı ışıklar, gölge, HDRI yansımaları, dokular. Hızlı "
-            "yerleştirme ve animasyon önizlemesi; son görüntü için Render"};
-        const int cur = static_cast<int>(m_s.viewMode);
-        char label[96];
-        std::snprintf(label, sizeof(label), "%s  %s  " ICON_CHEVRON_DOWN, kModeIcons[cur], viewModeName(m_s.viewMode));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, (btn - ImGui::GetFontSize()) * 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.bg3);
-        if (ImGui::Button(label)) ImGui::OpenPopup("viewmodes");
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar();
-        ui::Tooltip("Görüntü modu (Z ile sırayla değiştir)");
-        if (ImGui::BeginPopup("viewmodes")) {
-            for (const ViewMode m : kViewModeOrder) {
-                const int i = static_cast<int>(m);
-                char item[96];
-                std::snprintf(item, sizeof(item), "%s  %s", kModeIcons[i], viewModeName(m));
-                if (ImGui::MenuItem(item, isRasterMode(m) ? "GPU" : nullptr, cur == i, !isRasterMode(m) || m_rasterOk)) setViewMode(m);
-                ui::Tooltip(kModeHints[i]);
-                if (m == ViewMode::Clay) ImGui::Separator(); // ışın izleme | GPU yardımcı modları
-            }
-            ImGui::Separator();
-            ImGui::MenuItem(ICON_GRID_3X3 "  Tel kafes bindir", nullptr, &m_s.wireOverlay,
-                            m_rasterOk && !isRasterMode(m_s.viewMode));
-            ui::Tooltip("Render ve Kil görüntüsünün üstüne üçgen ağını çizer");
-            ImGui::EndPopup();
-        }
-    }
-    ImGui::SameLine(0, 10);
-    if (ui::IconButton(ICON_MOUSE_POINTER_2, "Seç (Q)", m_s.gizmoOp == 0, btn)) m_s.gizmoOp = 0;
+    ui::BeginOverlay(ImVec2(origin.x + 10.0f, origin.y + 10.0f));
+    if (ui::ToolButton(kModeIcons[static_cast<int>(m_s.viewMode)], viewModeName(m_s.viewMode), "Görüntü modu (Z ile sırayla değiştir)", false, btn, true))
+        ImGui::OpenPopup("viewmodes");
+    auto remember = [&](const char* name) {
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        m_overlayButtons.emplace_back(name, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f));
+    };
+    remember("#mod");
+    const ImVec2 at0(ImGui::GetItemRectMin().x - 4.0f, ImGui::GetItemRectMax().y + 9.0f);
     ImGui::SameLine();
-    if (ui::IconButton(ICON_MOVE, "Taşı (W)", m_s.gizmoOp == 1, btn)) m_s.gizmoOp = 1;
+    if (ui::ToolButton(ICON_CAMERA, labels ? "Kamera" : nullptr, "Kamera açıları, kadraj ve çekimler", false, btn, true)) ImGui::OpenPopup("campresets");
+    remember("#kamera");
+    const ImVec2 at1(ImGui::GetItemRectMin().x - 4.0f, at0.y);
     ImGui::SameLine();
-    if (ui::IconButton(ICON_ROTATE_3D, "Döndür (E)", m_s.gizmoOp == 2, btn)) m_s.gizmoOp = 2;
-    ImGui::SameLine();
-    if (ui::IconButton(ICON_SCALE_3D, "Ölçekle (R)", m_s.gizmoOp == 3, btn)) m_s.gizmoOp = 3;
-    ImGui::SameLine(0, 10);
-    if (ui::IconButton(m_s.gizmoLocal ? ICON_LOCATE_FIXED : ICON_EARTH,
-                       m_s.gizmoLocal ? "Eksenler: nesnenin kendi eksenleri (tıkla: dünya)" : "Eksenler: dünya (tıkla: nesnenin kendi eksenleri)",
-                       m_s.gizmoLocal, btn))
-        m_s.gizmoLocal = !m_s.gizmoLocal;
-    ImGui::SameLine();
-    if (ui::IconButton(ICON_MAGNET, m_s.snap ? "Adımlı hareket açık (Ctrl basılıyken serbest)" : "Adımlı hareket (Ctrl basılı tutarak da olur)",
-                       m_s.snap, btn))
-        m_s.snap = !m_s.snap;
-    ImGui::SameLine();
-    if (ui::IconButton(ICON_DOWNLOAD, m_s.surfaceSnap ? "Yüzeye oturarak taşıma açık: seçili nesneyi sürükleyin, imlecin altındaki yüzeye oturur"
-                                                      : "Yüzeye oturarak taşı: seçili nesne sürüklenince altındaki yüzeye (nesne, zemin) oturur",
-                       m_s.surfaceSnap, btn)) {
-        m_s.surfaceSnap = !m_s.surfaceSnap;
-        if (m_s.surfaceSnap && m_s.gizmoOp > 1) m_s.gizmoOp = 1;
-    }
-    ImGui::SameLine(0, 10);
-    if (ui::IconButton(ICON_FOCUS, "Seçime odaklan (F)", false, btn)) frameSelection();
-    ImGui::SameLine();
-    if (ui::IconButton(ICON_CAMERA, "Kamera açıları", false, btn)) ImGui::OpenPopup("campresets");
-    if (ImGui::BeginPopup("campresets")) {
-        if (ImGui::MenuItem("Ön", "1")) applyCameraPreset("front");
-        if (ImGui::MenuItem("Yan", "2")) applyCameraPreset("side");
-        if (ImGui::MenuItem("Üst", "3")) applyCameraPreset("top");
-        if (ImGui::MenuItem("Dörtte üç", "4")) applyCameraPreset("three_quarter");
-        if (ImGui::MenuItem("Alçak açı")) applyCameraPreset("low");
+    if (ui::ToolButton(ICON_MAGNET, labels ? "Yapışma" : nullptr, "Taşırken nelere yapışsın, eksenler neye göre olsun", m_s.snap || m_s.surfaceSnap, btn, true))
+        ImGui::OpenPopup("snapping");
+    remember("#yapışma");
+    const ImVec2 at2(ImGui::GetItemRectMin().x - 4.0f, at0.y);
+    const ImVec4 topBar = ui::EndOverlay("##topleft");
+
+    ImGui::SetNextWindowPos(at0, ImGuiCond_Appearing);
+    if (ImGui::BeginPopup("viewmodes")) {
+        drawViewModeMenu();
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
-    if (ui::IconButton(ICON_ORBIT, "Turntable önizleme (T)", m_s.camera.turntable, btn)) m_s.camera.turntable = !m_s.camera.turntable;
-    if (!isRasterMode(m_s.viewMode)) {
-        ImGui::SameLine(0, 10);
-        if (ui::IconButton(ICON_WAND_SPARKLES, denoiseAvailable() ? "Gürültü giderme (OIDN)" : "OIDN bulunamadı", m_s.denoise, btn))
-            m_s.denoise = !m_s.denoise;
-        ImGui::SameLine();
-        if (ui::IconButton(ICON_REFRESH_CW, "Önizlemeyi yeniden başlat (F5)", false, btn)) m_s.viewport.restart(false);
+    ImGui::SetNextWindowPos(at1, ImGuiCond_Appearing);
+    if (ImGui::BeginPopup("campresets")) {
+        if (ImGui::MenuItem(ICON_FOCUS "  Seçime odaklan", "F")) frameSelection();
+        if (ImGui::MenuItem(ICON_MAXIMIZE "  Tümünü kadrajla", "Shift+A")) frameAll();
+        ImGui::Separator();
+        if (ImGui::MenuItem("      Ön", "1")) applyCameraPreset("front");
+        if (ImGui::MenuItem("      Yan", "2")) applyCameraPreset("side");
+        if (ImGui::MenuItem("      Üst", "3")) applyCameraPreset("top");
+        if (ImGui::MenuItem("      Dörtte üç", "4")) applyCameraPreset("three_quarter");
+        if (ImGui::MenuItem("      Alçak açı")) applyCameraPreset("low");
+        ImGui::Separator();
+        ImGui::MenuItem(ICON_ORBIT "  Kendi çevresinde döndür", "T", &m_s.camera.turntable);
+        ImGui::Separator();
+        if (ImGui::MenuItem(ICON_PLUS "  Görünümü çekim olarak ekle")) storeShot(-1);
+        for (int i = 0; i < static_cast<int>(std::min<size_t>(9, m_s.savedCameras.size())); ++i) {
+            char keys[16];
+            std::snprintf(keys, sizeof(keys), "Shift+%d", i + 1);
+            ImGui::PushID(i);
+            if (ImGui::MenuItem((ICON_CAMERA "  " + m_s.savedCameras[static_cast<size_t>(i)].name).c_str(), keys, i == m_s.activeShot)) recallShot(i);
+            ImGui::PopID();
+        }
+        if (ImGui::MenuItem(ICON_SETTINGS "  Kamera ayarları…")) {
+            m_s.rightTab = 4;
+            m_s.showInspector = true;
+        }
+        ImGui::EndPopup();
     }
-    ImGui::PopStyleVar();
-    ImGui::EndGroup();
-    {
-        const ImVec2 gMax = ImGui::GetItemRectMax();
-        dl->ChannelsSetCurrent(0);
-        const ImVec2 bMax(gMax.x + 5.0f, gMax.y + 4.0f);
-        dl->AddRectFilled(tb, bMax, ui::col(pal.bg1, 0.9f), 8.0f);
-        dl->AddRect(tb, bMax, ui::col(pal.border), 8.0f);
-        dl->ChannelsMerge();
+    ImGui::SetNextWindowPos(at2, ImGuiCond_Appearing);
+    if (ImGui::BeginPopup("snapping")) {
+        ImGui::MenuItem(ICON_ALIGN_CENTER "  Akıllı kılavuzlar", nullptr, &m_s.smartGuides);
+        ui::Tooltip("Taşırken komşuların kenar ve ortalarına yapışır (Alt basılıyken serbest)");
+        ImGui::MenuItem(ICON_MAGNET "  Adımlı hareket", "Ctrl", &m_s.snap);
+        ui::Tooltip("Taşıma ve döndürme eşit adımlarla olur. Kapalıyken Ctrl basılı tutmak da aynı işi görür");
+        bool surface = m_s.surfaceSnap;
+        if (ImGui::MenuItem(ICON_MOUNTAIN_SNOW "  Yüzeye oturt", "S", &surface)) {
+            m_s.surfaceSnap = surface;
+            if (surface && m_s.gizmoOp > 1) m_s.gizmoOp = 1;
+        }
+        ui::Tooltip("Seçili nesne sürüklenince imlecin altındaki yüzeye (nesne, zemin) oturur");
+        ImGui::Separator();
+        ImGui::TextColored(pal.textDim, "Tutamacın eksenleri");
+        int local = m_s.gizmoLocal ? 1 : 0;
+        const char* axes[] = {"Dünya", "Nesnenin kendi"};
+        if (ui::Segmented("axes", &local, axes, 2, 230.0f * m_s.dpiScale)) m_s.gizmoLocal = local == 1;
+        ImGui::EndPopup();
     }
 
-    // ── Sağ üst: canlı stüdyo HUD rozeti (cihaz, M örnek/sn, VRAM, Guiding/MB/OIDN) ──
+    drawToolStrip(ImVec2(origin.x + 10.0f, topBar.w + 8.0f), origin.y + size.y - topBar.w - 90.0f * m_s.dpiScale);
+
+    // ── Sağ üst ──
     const ViewportStats st = m_s.viewport.stats();
-    char line1[128], line2[192];
-    if (isRasterMode(m_s.viewMode)) {
-        std::snprintf(line1, sizeof(line1), "%s", viewModeName(m_s.viewMode));
-        if (m_s.viewMode == ViewMode::Realtime) {
-            std::snprintf(line2, sizeof(line2), "GPU v2 (LTC·GTAO·SSR)  •  %s üçgen", ui::formatCount(m_rasterTris).c_str());
-        } else {
-            std::snprintf(line2, sizeof(line2), "GPU  •  %s üçgen", ui::formatCount(m_rasterTris).c_str());
-        }
-    } else {
-        std::string backend = st.deviceKind.empty() ? "CPU" : st.deviceKind;
-        if (!st.gpuModeLabel.empty()) backend += " " + st.gpuModeLabel;
-        if (st.targetSpp > 0) {
-            if (st.msamplesPerSec > 0.01)
-                std::snprintf(line1, sizeof(line1), "%d / %d örnek  •  %.1f M örnek/sn", st.spp, st.targetSpp, st.msamplesPerSec);
-            else
-                std::snprintf(line1, sizeof(line1), "%d / %d örnek", st.spp, st.targetSpp);
-        } else {
-            if (st.msamplesPerSec > 0.01)
-                std::snprintf(line1, sizeof(line1), "%d örnek  •  %.1f M örnek/sn", st.spp, st.msamplesPerSec);
-            else
-                std::snprintf(line1, sizeof(line1), "%d örnek", st.spp);
-        }
-        std::string sub = backend + "  •  " + ui::formatDuration(st.seconds);
-        if (st.deviceMemoryBytes > 0 && st.deviceKind != "CPU") {
-            char vram[32];
-            std::snprintf(vram, sizeof(vram), "  •  %.1f GB",
-                          static_cast<double>(st.deviceMemoryBytes) / (1024.0 * 1024.0 * 1024.0));
-            sub += vram;
-        }
-        if (st.pathGuiding) sub += "  •  Guiding";
-        if (st.motionBlur) sub += "  •  MB";
-        if (st.interactive) sub += "  •  hareket";
-        else if (st.denoised) sub += "  •  OIDN";
-        if (m_s.viewMode == ViewMode::Clay) sub += "  •  kil";
-        std::snprintf(line2, sizeof(line2), "%s", sub.c_str());
+    const bool raster = isRasterMode(m_s.viewMode);
+    char pill[64];
+    if (raster) std::snprintf(pill, sizeof(pill), "%s üçgen", ui::formatCount(m_rasterTris).c_str());
+    else if (st.targetSpp > 0) std::snprintf(pill, sizeof(pill), "%d / %d örnek", st.spp, st.targetSpp);
+    else std::snprintf(pill, sizeof(pill), "%d örnek", st.spp);
+    static float rightW = 380.0f;
+    ui::BeginOverlay(ImVec2(origin.x + size.x - rightW - 10.0f, origin.y + 10.0f));
+    if (ui::ToolButton(ICON_IMAGE_PLUS, labels ? "Sakla" : nullptr, "Görüntüyü geçmişe saklar (K); sonra karşılaştırabilirsiniz", false, btn)) takeSnapshot();
+    ImGui::SameLine();
+    if (ui::ToolButton(ICON_COLUMNS_2, labels ? "Karşılaştır" : nullptr, "Saklanan görüntüyle yan yana karşılaştırır (X)", m_s.compare.on, btn)) toggleCompare();
+    ImGui::SameLine();
+    if (ui::ToolButton(ICON_IMAGES, labels ? "Çekimler" : nullptr, "Kayıtlı kameralar ve görüntü geçmişi (C)", m_s.showShots, btn)) m_s.showShots = !m_s.showShots;
+    ImGui::SameLine();
+    if (!raster) {
+        if (ui::ToolButton(ICON_CROP, nullptr, "Bölge: yalnız çizdiğiniz dikdörtgeni render eder (B)", m_s.region.on || m_s.regionDraw, btn)) toggleRegion();
+        remember("#bölge");
+        ImGui::SameLine();
+        if (ui::ToolButton(ICON_AREA_CHART, nullptr, "Histogram: parlaklık dağılımı, patlayan ve kararan yerler (J)", m_s.showHistogram, btn)) toggleHistogram();
+        remember("#histogram");
+        ImGui::SameLine();
     }
-    const ImVec2 t1 = ImGui::CalcTextSize(line1);
-    const ImVec2 t2 = ImGui::CalcTextSize(line2);
-    const float boxW = std::max(t1.x, t2.x) + 44.0f;
-    const float boxH = t1.y + t2.y + 12.0f;
-    const ImVec2 bp(origin.x + size.x - boxW - 10.0f, origin.y + 10.0f);
-    dl->AddRectFilled(bp, ImVec2(bp.x + boxW, bp.y + boxH), ui::col(pal.bg1, 0.9f), 8.0f);
-    dl->AddRect(bp, ImVec2(bp.x + boxW, bp.y + boxH), ui::col(pal.border), 8.0f);
-    // İlerleme halkası: hedef varsa doluluk, sınırsızsa dönen yay; GPU modunda dolu yeşil daire.
-    const ImVec2 rc(bp.x + 17.0f, bp.y + boxH * 0.5f);
-    const float rr = 7.5f;
-    dl->AddCircle(rc, rr, ui::col(pal.bg3), 32, 2.5f);
-    if (isRasterMode(m_s.viewMode)) {
-        dl->AddCircleFilled(rc, rr - 2.0f, ui::col(pal.success), 24);
-    } else if (st.targetSpp > 0) {
-        const float f = std::clamp(static_cast<float>(st.spp) / static_cast<float>(st.targetSpp), 0.0f, 1.0f);
-        dl->PathArcTo(rc, rr, -PI * 0.5f, -PI * 0.5f + TWO_PI * f, 32);
-        dl->PathStroke(ui::col(st.converged ? pal.success : pal.accent), 0, 3.0f);
-    } else {
-        const float a = static_cast<float>(ImGui::GetTime()) * 4.0f;
-        dl->PathArcTo(rc, rr, a, a + PI * 0.6f, 16);
-        dl->PathStroke(ui::col(pal.accent), 0, 3.0f);
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        // Genişlik en az üç haneli sayıya göre: örnek arttıkça düğmeler yerinden oynamasın.
+        const float w = std::max(ImGui::CalcTextSize(pill).x, ImGui::CalcTextSize("000 örnek").x) + 38.0f;
+        if (ImGui::InvisibleButton("##stats", ImVec2(w, btn))) ImGui::OpenPopup("renderstats");
+        if (ImGui::IsItemHovered()) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + btn), ui::col(pal.bg3), ImGui::GetStyle().FrameRounding);
+        remember("#durum");
+        ui::Tooltip("Render durumu ve önizleme ayarları");
+        // İlerleme halkası: hedef varsa doluluk, sınırsızsa dönen yay; GPU modunda dolu yeşil daire.
+        const ImVec2 rc(p.x + 16.0f, p.y + btn * 0.5f);
+        const float rr = 6.5f;
+        dl->AddCircle(rc, rr, ui::col(pal.track), 32, 2.5f);
+        if (raster) {
+            dl->AddCircleFilled(rc, rr - 1.0f, ui::col(pal.success), 24);
+        } else if (st.targetSpp > 0) {
+            const float f = std::clamp(static_cast<float>(st.spp) / static_cast<float>(st.targetSpp), 0.0f, 1.0f);
+            dl->PathArcTo(rc, rr, -PI * 0.5f, -PI * 0.5f + TWO_PI * f, 32);
+            dl->PathStroke(ui::col(st.converged ? pal.success : pal.accent), 0, 2.5f);
+        } else {
+            const float a = static_cast<float>(ImGui::GetTime()) * 4.0f;
+            dl->PathArcTo(rc, rr, a, a + PI * 0.6f, 16);
+            dl->PathStroke(ui::col(pal.accent), 0, 2.5f);
+        }
+        dl->AddText(ImVec2(p.x + 30.0f, p.y + (btn - ImGui::GetFontSize()) * 0.5f), ui::col(pal.text), pill);
     }
-    dl->AddText(ImVec2(bp.x + 32.0f, bp.y + 5.0f), ui::col(pal.text), line1);
-    dl->AddText(ImVec2(bp.x + 32.0f, bp.y + 7.0f + t1.y), ui::col(pal.textDim), line2);
-    // İstenen cihaz kullanılamadıysa (açılamadı ya da sahnede GPU'nun desteklemediği hacim var) neden.
-    if (!isRasterMode(m_s.viewMode) && !st.deviceNote.empty()) {
+    const ImVec4 right = ui::EndOverlay("##topright");
+    rightW = right.z - right.x;
+    ImGui::SetNextWindowPos(ImVec2(right.z, right.w + 5.0f), ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
+    if (ImGui::BeginPopup("renderstats")) {
+        drawRenderStatsMenu();
+        ImGui::EndPopup();
+    }
+
+    // İstenen cihaz kullanılamadıysa (açılamadı ya da sahnede GPU'nun desteklemediği bir özellik var) nedeni;
+    // ekran kartı ilk kullanıma hazırlanıyorsa bilgi.
+    // Karşılaştırma çubuğu aynı yükseklikte ortada durur: kart ve notlar onun altına iner.
+    const float compareBar = m_s.compare.on ? ImGui::GetFrameHeight() + 14.0f : 0.0f;
+    const float underBar = drawHistogram(ImVec2(right.z, right.w + 8.0f + compareBar));
+    if (!raster && st.devicePreparing && st.devicePreparingSeconds > 2.0) {
+        char prep[160];
+        std::snprintf(prep, sizeof(prep), "Ekran kartı ilk kullanıma hazırlanıyor (%d sn), şimdilik işlemci çiziyor",
+                      static_cast<int>(st.devicePreparingSeconds));
+        const ImVec2 tn = ImGui::CalcTextSize(prep);
+        const ImVec2 np(origin.x + size.x - tn.x - 20.0f, underBar + 12.0f);
+        dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 4.0f), ImVec2(np.x + tn.x + 8.0f, np.y + tn.y + 4.0f), ui::col(pal.bg1, 0.95f), 6.0f);
+        dl->AddText(np, ui::col(pal.textDim), prep);
+    } else if (!raster && !st.deviceNote.empty()) {
         const ImVec2 tn = ImGui::CalcTextSize(st.deviceNote.c_str());
-        const ImVec2 np(origin.x + size.x - tn.x - 22.0f, bp.y + boxH + 8.0f);
-        dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 4.0f), ImVec2(np.x + tn.x + 8.0f, np.y + tn.y + 4.0f), ui::col(pal.bg1, 0.9f), 6.0f);
+        const ImVec2 np(origin.x + size.x - tn.x - 20.0f, underBar + 12.0f);
+        dl->AddRectFilled(ImVec2(np.x - 8.0f, np.y - 4.0f), ImVec2(np.x + tn.x + 8.0f, np.y + tn.y + 4.0f), ui::col(pal.bg1, 0.95f), 6.0f);
         dl->AddText(np, ui::col(pal.warning), st.deviceNote.c_str());
     }
 
     // Odak / yansıma / etiket seçme modu ipucu.
-    if (m_s.pickFocus || m_s.pickHighlight || m_s.pickPivot || m_s.placingLabel >= 0) {
-        const char* msg = m_s.pickPivot
+    if (m_s.pickFocus || m_s.pickHighlight || m_s.pickPivot || m_s.placingLabel >= 0 || m_s.regionDraw) {
+        const char* msg = m_s.regionDraw
+                              ? ICON_CROP "  Render edilecek bölgeyi köşeden köşeye sürükleyin  (Esc: vazgeç)"
+                          : m_s.pickPivot
                               ? ICON_CROSSHAIR "  Pivotun olacağı noktaya tıklayın  (Esc: vazgeç)"
                           : m_s.placingLabel >= 0
                               ? ICON_TAG "  Etiketin merkezine tıklayın  (Shift: devam, Esc: vazgeç)"
@@ -1367,56 +1519,108 @@ void Application::drawViewportOverlay(const ImVec2& origin, const ImVec2& size) 
                               ? ICON_CROSSHAIR "  Odaklanacak noktaya tıklayın"
                               : ICON_CROSSHAIR "  Parlamanın görüneceği noktaya tıklayın  (Shift: devam, Esc: vazgeç)";
         const ImVec2 ms = ImGui::CalcTextSize(msg);
-        const ImVec2 mp(origin.x + (size.x - ms.x) * 0.5f, origin.y + 18.0f);
+        const ImVec2 mp(origin.x + (size.x - ms.x) * 0.5f, topBar.w + 18.0f);
         dl->AddRectFilled(ImVec2(mp.x - 12, mp.y - 6), ImVec2(mp.x + ms.x + 12, mp.y + ms.y + 6), ui::col(pal.accent), 8.0f);
-        dl->AddText(mp, IM_COL32(20, 16, 12, 255), msg);
+        dl->AddText(mp, ui::col(pal.onAccent), msg);
     }
 }
 
+// Boş sahnede karşılama: solda nasıl başlanacağı, sağda son çalışmalar; altta dört adımlık yol.
 void Application::drawWelcome(const ImVec2& origin, const ImVec2& size) {
     const ui::Palette& pal = ui::palette();
+    const float s = m_s.dpiScale;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float w = std::min(460.0f, size.x - 40.0f);
-    const float h = 300.0f;
-    const ImVec2 p(origin.x + (size.x - w) * 0.5f, origin.y + (size.y - h) * 0.5f);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::col(pal.bg1, 0.94f), 14.0f);
+    dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), ui::col(pal.bg0, 0.82f));
+    const float w = std::min(720.0f * s, size.x - 32.0f), pad = 24.0f * s;
+    const bool wide = w > 560.0f * s;
+    const float h = (wide ? 452.0f : 520.0f) * s;
+    const ImVec2 p(origin.x + (size.x - w) * 0.5f, origin.y + std::max(8.0f, (size.y - h) * 0.5f));
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::col(pal.bg1), 14.0f);
     dl->AddRect(p, ImVec2(p.x + w, p.y + h), ui::col(pal.border), 14.0f);
 
-    // Kesikli bırakma alanı.
-    const ImVec2 dz0(p.x + 24, p.y + 24), dz1(p.x + w - 24, p.y + 150);
-    for (float x = dz0.x; x < dz1.x; x += 12.0f) {
-        dl->AddLine(ImVec2(x, dz0.y), ImVec2(std::min(x + 6.0f, dz1.x), dz0.y), ui::col(pal.textFaint), 1.0f);
-        dl->AddLine(ImVec2(x, dz1.y), ImVec2(std::min(x + 6.0f, dz1.x), dz1.y), ui::col(pal.textFaint), 1.0f);
-    }
-    for (float y = dz0.y; y < dz1.y; y += 12.0f) {
-        dl->AddLine(ImVec2(dz0.x, y), ImVec2(dz0.x, std::min(y + 6.0f, dz1.y)), ui::col(pal.textFaint), 1.0f);
-        dl->AddLine(ImVec2(dz1.x, y), ImVec2(dz1.x, std::min(y + 6.0f, dz1.y)), ui::col(pal.textFaint), 1.0f);
-    }
-    ImGui::PushFont(ui::fonts().semibold, ui::fonts().baseSize * 2.0f);
-    const ImVec2 is = ImGui::CalcTextSize(ICON_UPLOAD);
-    dl->AddText(ImVec2(p.x + (w - is.x) * 0.5f, dz0.y + 22), ui::col(pal.accent), ICON_UPLOAD);
-    ImGui::PopFont();
-    ImGui::PushFont(ui::fonts().semibold, ui::fonts().baseSize * 1.2f);
-    const char* title = "Modelinizi buraya bırakın";
-    const ImVec2 ts = ImGui::CalcTextSize(title);
-    dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, dz0.y + 72), ui::col(pal.text), title);
-    ImGui::PopFont();
-    const char* sub = "FBX  •  OBJ  •  glTF  •  Alembic      HDR / EXR ortamlar";
-    const ImVec2 ss = ImGui::CalcTextSize(sub);
-    dl->AddText(ImVec2(p.x + (w - ss.x) * 0.5f, dz0.y + 100), ui::col(pal.textDim), sub);
+    auto text = [&](ImFont* font, float px, const ImVec2& at, const ImVec4& color, const char* str) {
+        dl->AddText(font, ImGui::GetFontSize() * px, at, ui::col(color), str);
+        return font->CalcTextSizeA(ImGui::GetFontSize() * px, FLT_MAX, 0.0f, str);
+    };
+    text(ui::fonts().semibold, 1.55f, ImVec2(p.x + pad, p.y + pad), pal.text, "Neyi görselleştiriyoruz?");
+    text(ui::fonts().regular, 1.0f, ImVec2(p.x + pad, p.y + pad + 30.0f * s), pal.textDim, "Modelinizi bırakın ya da hazır bir sahneyle başlayın.");
 
-    const float bw = (w - 48.0f - 16.0f) / 3.0f;
-    ImGui::SetCursorScreenPos(ImVec2(p.x + 24, p.y + 176));
-    if (ui::PrimaryButton(ICON_BOX "  İçe aktar", ImVec2(bw, 38))) openModelDialog();
+    const float top = p.y + pad + 64.0f * s, gap = 16.0f * s;
+    const float leftW = wide ? std::floor((w - 2.0f * pad - gap) * 0.56f) : w - 2.0f * pad;
+
+    // Bırakma alanı aynı zamanda dosya açma düğmesi.
+    {
+        const ImVec2 a(p.x + pad, top), b(a.x + leftW, top + 132.0f * s);
+        ImGui::SetCursorScreenPos(a);
+        if (ImGui::InvisibleButton("##dropzone", ImVec2(b.x - a.x, b.y - a.y))) openModelDialog();
+        const bool hot = ImGui::IsItemHovered();
+        if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        dl->AddRectFilled(a, b, ui::col(hot ? pal.bg3 : pal.bg2, hot ? 0.8f : 0.7f), 10.0f);
+        const ImU32 dash = ui::col(hot ? pal.accent : pal.textFaint);
+        for (float x = a.x + 8.0f; x < b.x - 8.0f; x += 12.0f)
+            for (float y : {a.y, b.y}) dl->AddLine(ImVec2(x, y), ImVec2(std::min(x + 6.0f, b.x - 8.0f), y), dash, 1.0f);
+        for (float y = a.y + 8.0f; y < b.y - 8.0f; y += 12.0f)
+            for (float x : {a.x, b.x}) dl->AddLine(ImVec2(x, y), ImVec2(x, std::min(y + 6.0f, b.y - 8.0f)), dash, 1.0f);
+        auto centered = [&](ImFont* font, float px, float dy, const ImVec4& color, const char* str) {
+            const float tw = font->CalcTextSizeA(ImGui::GetFontSize() * px, FLT_MAX, 0.0f, str).x;
+            text(font, px, ImVec2((a.x + b.x - tw) * 0.5f, a.y + dy * s), color, str);
+        };
+        centered(ui::fonts().regular, 2.0f, 18.0f, pal.accent, ICON_UPLOAD);
+        centered(ui::fonts().semibold, 1.15f, 60.0f, pal.text, "Modeli buraya bırakın ya da tıklayıp seçin");
+        centered(ui::fonts().regular, 0.92f, 86.0f, pal.textDim, "FBX · OBJ · glTF · Alembic · STEP");
+        centered(ui::fonts().regular, 0.92f, 104.0f, pal.textFaint, "HDR ve EXR bırakırsanız ortam olur");
+    }
+    const float below = top + 132.0f * s + 12.0f * s;
+    ImGui::SetCursorScreenPos(ImVec2(p.x + pad, below));
+    const float bh = 34.0f * s, bw = (leftW - 8.0f) * 0.5f;
+    if (ui::GhostButton(ICON_SPARKLES "  Kozmetik vitrini", ImVec2(bw, bh))) loadShowcaseScene();
+    ui::Tooltip("Hazır malzeme, ışık ve kamerayla örnek sahne");
     ImGui::SameLine(0, 8);
-    if (ui::GhostButton(ICON_SPARKLES "  Örnek sahne", ImVec2(bw, 38))) loadSampleScene();
+    if (ui::GhostButton(ICON_BOXES "  Cornell kutusu", ImVec2(bw, bh))) loadCornellScene();
+    ImGui::SetCursorScreenPos(ImVec2(p.x + pad, below + bh + 8.0f));
+    if (ui::GhostButton(ICON_FOLDER_OPEN "  Proje aç…", ImVec2(bw, bh))) openProjectDialog();
     ImGui::SameLine(0, 8);
-    if (ui::GhostButton(ICON_FOLDER_OPEN "  Proje aç", ImVec2(bw, 38))) openProjectDialog();
-    ImGui::SetCursorScreenPos(ImVec2(p.x + 24, p.y + 232));
-    ImGui::PushTextWrapPos(p.x + w - 24.0f - ImGui::GetWindowPos().x); // pencereye göreli
-    ImGui::TextColored(pal.textFaint, "İpucu: Kütüphaneden bir malzemeyi parçanın üzerine sürükleyin, "
-                                      "ortamı değiştirmek için bir HDRI'a tıklayın, Ctrl+P ile render alın.");
-    ImGui::PopTextWrapPos();
+    if (ui::GhostButton(ICON_SHAPES "  Şekil ekle", ImVec2(bw, bh))) ImGui::OpenPopup("wshapes");
+    if (ImGui::BeginPopup("wshapes")) {
+        for (int k = 0; k < kPrimitiveCount; ++k)
+            if (ImGui::MenuItem(primitiveName(static_cast<PrimitiveKind>(k)))) addPrimitive(static_cast<PrimitiveKind>(k));
+        ImGui::EndPopup();
+    }
+
+    if (wide) {
+        const ImVec2 r(p.x + pad + leftW + gap, top);
+        const float rw = w - 2.0f * pad - gap - leftW;
+        text(ui::fonts().semibold, 1.0f, r, pal.text, "Son kullanılanlar");
+        ImGui::SetCursorScreenPos(ImVec2(r.x, r.y + 24.0f * s));
+        ImGui::BeginChild("wrecent", ImVec2(rw, below + 2.0f * bh + 8.0f - r.y - 24.0f * s), ImGuiChildFlags_None);
+        std::string pick;
+        for (const auto& f : m_s.recentFiles) {
+            ImGui::PushID(f.c_str());
+            if (ImGui::Selectable((std::string(isProjectPath(f) ? ICON_FOLDER_OPEN "  " : ICON_BOX "  ") + ui::fileName(f)).c_str())) pick = f;
+            ui::Tooltip(f.c_str());
+            ImGui::PopID();
+        }
+        if (m_s.recentFiles.empty()) ui::Hint("Açtığınız projeler ve modeller burada listelenir.");
+        ImGui::EndChild();
+        if (!pick.empty()) openRecent(pick);
+    }
+
+    // Yol haritası: numaralı dört adım.
+    const float sy = p.y + h - 78.0f * s;
+    dl->AddLine(ImVec2(p.x + pad, sy), ImVec2(p.x + w - pad, sy), ui::col(pal.border));
+    static const char* kSteps[4][2] = {{"Model bırak", "fbx, obj, gltf"}, {"Malzeme sürükle", "soldan parçaya"},
+                                       {"Işık seç", "Stüdyo ya da Ortam"}, {"Render al", "Ctrl+P"}};
+    const float cw = (w - 2.0f * pad) / 4.0f;
+    for (int i = 0; i < 4; ++i) {
+        const ImVec2 at(p.x + pad + cw * static_cast<float>(i), sy + 18.0f * s);
+        const ImVec2 c(at.x + 11.0f * s, at.y + 16.0f * s);
+        dl->AddCircle(c, 11.0f * s, ui::col(pal.accent), 32, 1.5f);
+        const char num[2] = {static_cast<char>('1' + i), 0};
+        const ImVec2 ns = ImGui::CalcTextSize(num);
+        dl->AddText(ImVec2(c.x - ns.x * 0.5f, c.y - ns.y * 0.5f), ui::col(pal.text), num);
+        text(ui::fonts().semibold, 0.95f, ImVec2(at.x + 30.0f * s, at.y), pal.text, kSteps[i][0]);
+        text(ui::fonts().regular, 0.88f, ImVec2(at.x + 30.0f * s, at.y + 18.0f * s), pal.textDim, kSteps[i][1]);
+    }
 }
 
 } // namespace photon

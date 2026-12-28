@@ -190,7 +190,7 @@ void Triangle::fillHit(const Ray& ray, float t, float u, float v, SurfaceInterac
         Vec3f tOrtho = rawT - isect.normal * rawT.dot(isect.normal);
         if (tOrtho.lengthSquared() > 1e-12f) {
             isect.tangent = tOrtho.normalized();
-            isect.tangentSign = (isect.normal.cross(isect.tangent).dot(rawB) < 0.0f) ? -1.0f : 1.0f;
+            isect.tangentSign = (isect.normal.cross(isect.tangent).dot(rawB) < 0.0f) ? 1.0f : -1.0f; // B = −∂P/∂v (görüntüde yukarı)
         } else {
             isect.tangent = rawT.normalized();
         }

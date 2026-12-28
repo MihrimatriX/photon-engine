@@ -2,10 +2,12 @@
 // Donanım RT / 4 aşamalı Wavefront GPU yol izleyici arka ucu.
 #include "engine/vulkan_device.h"
 
+#include "core/color/spectral.h"
 #include "core/image/cryptomatte.h"
 #include "core/math/constants.h"
 #include "core/math/frame.h"
 #include "core/math/quat.h"
+#include "core/threading/parallel.h"
 #include "geometry/cylinder.h"
 #include "geometry/disk.h"
 #include "geometry/mesh.h"
@@ -25,6 +27,7 @@
 #include "materials/microfacet.h"
 #include "materials/mirror.h"
 #include "volumes/grid_volume.h"
+#include "core/platform/path.h"
 
 // Depoda izlenen önceden derlenmiş SPIR-V başlıkları (sıfır Vulkan SDK bağımlılığı).
 #include "engine/shaders/pathtracer_rt_spv.h"
@@ -41,6 +44,7 @@
 #include <numeric>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 #if defined(_WIN32)
@@ -150,6 +154,9 @@ bool loadVulkanDevice(VkDevice device, VulkanApi& api, bool loadRayQuery) {
     VK_DEV_FN(destroyPipelineLayout, vkDestroyPipelineLayout);
     VK_DEV_FN(createComputePipelines, vkCreateComputePipelines);
     VK_DEV_FN(destroyPipeline, vkDestroyPipeline);
+    VK_DEV_FN(createPipelineCache, vkCreatePipelineCache);
+    VK_DEV_FN(destroyPipelineCache, vkDestroyPipelineCache);
+    VK_DEV_FN(getPipelineCacheData, vkGetPipelineCacheData);
     VK_DEV_FN(createDescriptorPool, vkCreateDescriptorPool);
     VK_DEV_FN(destroyDescriptorPool, vkDestroyDescriptorPool);
     VK_DEV_FN(allocateDescriptorSets, vkAllocateDescriptorSets);
@@ -499,6 +506,8 @@ VulkanDevice::~VulkanDevice() {
     freeBuf(m_lightBuf);
     freeBuf(m_texInfoBuf);
     freeBuf(m_texPixBuf);
+    m_texUploaded.clear();
+    m_texUploadedInfo.clear();
     freeBuf(m_envPixBuf);
     freeBuf(m_linkBuf);
     freeBuf(m_motionBuf);
@@ -564,6 +573,22 @@ bool VulkanDevice::init(std::string* error) {
     for (uint32_t i = 0; i < m_memProps.memoryHeapCount; ++i)
         if ((m_memProps.memoryHeaps[i].flags & vk::VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
             m_vramBytes = std::max(m_vramBytes, m_memProps.memoryHeaps[i].size);
+    {
+        // VkPhysicalDeviceLimits 8 bayta hizalıdır (yapıda 296. bayt, bu alanın 4. baytı); maxStorageBufferRange
+        // sekizinci uint32'sidir. Belirtim en az 128 MB ister.
+        uint32_t range = 0;
+        std::memcpy(&range, props.limitsAndSparse + 4 + 7 * sizeof(uint32_t), sizeof(range));
+        m_texBudget = std::max<uint64_t>(128ull << 20, std::min<uint64_t>(range, m_vramBytes / 2));
+    }
+    {
+        KernelCacheTarget t;
+        t.vendorId = props.vendorID;
+        t.deviceId = props.deviceID;
+        t.driverVersion = props.driverVersion;
+        static_assert(sizeof(t.uuid) == sizeof(props.pipelineCacheUUID));
+        std::memcpy(t.uuid, props.pipelineCacheUUID, sizeof(t.uuid));
+        m_kernelCache = std::make_unique<KernelCache>(userDataDir() / "gpu_cache", t);
+    }
     m_queueFamily = selectComputeQueueFamily(m_vk, m_phys);
     m_hasRayQuery = queryRayQuerySupport(m_vk, m_phys, props);
 
@@ -677,7 +702,9 @@ bool VulkanDevice::init(std::string* error) {
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightSampBuf);
     uploadBuffer(dummy, sizeof(dummy), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightNodeBuf);
     // Disney/OpenPBR katman enerjisi, çoklu saçılma ve sheen tabloları: CPU ile birebir aynı sayılar.
-    const std::vector<float> lut = microfacetEnergyTables();
+    std::vector<float> lut = microfacetEnergyTables();
+    const std::vector<float> lambda = wavelengthSamplingTable(); // dispersiyon (pt_media.glsl LUT_LAMBDA_*)
+    lut.insert(lut.end(), lambda.begin(), lambda.end());
     uploadBuffer(lut.data(), lut.size() * sizeof(float), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_bsdfLutBuf);
     return true;
 }
@@ -948,8 +975,28 @@ bool VulkanDevice::compileComputePipe(const uint32_t* spv, size_t spvBytes,
     pci.stage.module = sm;
     pci.stage.pName = "main";
     pci.layout = pl;
-    const vk::VkResult r = m_vk.createComputePipelines(m_device, vk::VK_NULL_HANDLE, 1, &pci, nullptr, &out);
+    vk::VkPipelineCache cache = vk::VK_NULL_HANDLE;
+    std::vector<uint8_t> stored;
+    if (m_kernelCache && m_vk.createPipelineCache && m_vk.destroyPipelineCache && m_vk.getPipelineCacheData) {
+        stored = m_kernelCache->load(spv, spvBytes);
+        vk::VkPipelineCacheCreateInfo cci{};
+        cci.initialDataSize = stored.size();
+        cci.pInitialData = stored.empty() ? nullptr : stored.data();
+        if (m_vk.createPipelineCache(m_device, &cci, nullptr, &cache) != vk::VK_SUCCESS) cache = vk::VK_NULL_HANDLE;
+    }
+    const vk::VkResult r = m_vk.createComputePipelines(m_device, cache, 1, &pci, nullptr, &out);
     m_vk.destroyShaderModule(m_device, sm, nullptr);
+    if (cache) {
+        size_t size = 0;
+        if (r == vk::VK_SUCCESS && stored.empty() && m_vk.getPipelineCacheData(m_device, cache, &size, nullptr) == vk::VK_SUCCESS && size > 0) {
+            std::vector<uint8_t> data(size);
+            if (m_vk.getPipelineCacheData(m_device, cache, &size, data.data()) == vk::VK_SUCCESS) {
+                data.resize(size);
+                m_kernelCache->store(spv, spvBytes, data);
+            }
+        }
+        m_vk.destroyPipelineCache(m_device, cache, nullptr);
+    }
     return r == vk::VK_SUCCESS;
 }
 
@@ -978,6 +1025,15 @@ bool VulkanDevice::ensureWfPipelines(bool wantRt) {
     return compileComputePipe(shaders::kWfIntersectSpv, shaders::kWfIntersectSpvSize, m_plWf, m_pipeWfIntersect) &&
            compileComputePipe(shaders::kWfShadeSpv, shaders::kWfShadeSpvSize, m_plWf, m_pipeWfShade) &&
            compileComputePipe(shaders::kWfShadowSpv, shaders::kWfShadowSpvSize, m_plWf, m_pipeWfShadow);
+}
+
+void VulkanDevice::prepare(const RenderSettings& settings) {
+    // render() ile aynı seçim; donanım RT'nin kullanılacağı varsayılır (sahnede üçgen yoksa kalan
+    // çekirdekler ilk render'da derlenir).
+    if (settings.gpuMode == GpuMode::Wavefront || (settings.gpuMode == GpuMode::Auto && m_hardware))
+        ensureWfPipelines(m_hasRayQuery);
+    else if (settings.gpuMode == GpuMode::Megakernel || !ensureRtPipeline())
+        ensureComputePipeline();
 }
 
 void VulkanDevice::destroyPipelines() {
@@ -1841,37 +1897,32 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
     mats.reserve(std::max<size_t>(1, m_matMap.ordered.size()));
 
     std::vector<gpu::GpuTexInfo> texInfos;
-    std::vector<uint32_t> texPixels;
+    std::vector<std::pair<std::shared_ptr<const Image>, bool>> texImages; // texInfos ile aynı sırada; sette boş
     std::unordered_map<const Image*, int32_t> texMap;
     std::vector<gpu::GpuLabel> labels;
 
+    // Görüntüye numara verir; pikseller en sonda topluca yüklenir (uploadTexturePixels).
+    auto addTex = [&](std::shared_ptr<const Image> img, bool isSrgb) {
+        texInfos.push_back({});
+        texInfos.back().info = gpu::UVec4{0, 0, 0, isSrgb ? 1u : 0u};
+        texImages.emplace_back(std::move(img), isSrgb);
+    };
     auto packTex = [&](const std::shared_ptr<const Image>& img, bool isSrgb) -> int32_t {
         if (!img || img->width() <= 0 || img->height() <= 0) return -1;
         if (auto it = texMap.find(img.get()); it != texMap.end()) return it->second;
         const int32_t id = static_cast<int32_t>(texInfos.size());
-        const uint32_t w = static_cast<uint32_t>(img->width());
-        const uint32_t h = static_cast<uint32_t>(img->height());
-        const uint32_t offset = static_cast<uint32_t>(texPixels.size());
-        texPixels.resize(static_cast<size_t>(offset) + static_cast<size_t>(w) * h);
-        for (uint32_t y = 0; y < h; ++y) {
-            for (uint32_t x = 0; x < w; ++x) {
-                const Color3f c = img->getPixel(static_cast<int>(x), static_cast<int>(y));
-                auto enc = [isSrgb](float v) -> uint32_t {
-                    v = std::clamp(v, 0.0f, 1.0f);
-                    if (isSrgb) {
-                        v = v <= 0.0031308f ? (12.92f * v) : (1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
-                    }
-                    return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-                };
-                const uint32_t r = enc(c.r), g = enc(c.g), b = enc(c.b);
-                texPixels[static_cast<size_t>(offset) + static_cast<size_t>(y) * w + x] =
-                    r | (g << 8u) | (b << 16u) | (255u << 24u);
-            }
-        }
-        gpu::GpuTexInfo ti{};
-        ti.info = gpu::UVec4{w, h, offset, isSrgb ? 1u : 0u};
-        texInfos.push_back(ti);
         texMap[img.get()] = id;
+        const Image::UdimGrid* grid = img->udim();
+        if (!grid) {
+            addTex(img, isSrgb);
+            return id;
+        }
+        addTex(nullptr, false);
+        texInfos.back().info = gpu::UVec4{static_cast<uint32_t>(grid->cols), static_cast<uint32_t>(grid->rows), static_cast<uint32_t>(id + 1), 2u};
+        auto missing = std::make_shared<Image>(1, 1);
+        missing->setPixel(0, 0, grid->missing);
+        for (const auto& tile : grid->tiles) addTex(tile ? tile : missing, isSrgb);
+        addTex(missing, isSrgb);
         return id;
     };
 
@@ -1884,7 +1935,8 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         gm.sheenCol_type = gpu::Vec4{1.0f, 1.0f, 1.0f, u32ToF32(1u)};
         gm.emit_flags = gpu::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
         gm.tex0 = gpu::Vec4{i32ToF32(-1), i32ToF32(-1), i32ToF32(-1), i32ToF32(-1)};
-        gm.tex1 = gpu::Vec4{i32ToF32(-1), 1.0f, 0.0f, 0.0f};
+        gm.tex1 = gpu::Vec4{i32ToF32(-1), 0.0f, 0.0f, 0.0f};
+        gm.texXf = gpu::Vec4{1.0f, 0.0f, 0.0f, 1.0f};
         gm.edge_diffRough = gpu::Vec4{1.0f, 1.0f, 1.0f, 0.0f};
         gm.sheenR_dTrans = gpu::Vec4{0.3f, 0.0f, 0.0f, 0.0f};
         gm.thinFilm_emitTex = gpu::Vec4{0.0f, 1.4f, i32ToF32(-1), 0.0f};
@@ -1892,6 +1944,13 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         gm.flakeCol_ssScale = gpu::Vec4{0.9f, 0.9f, 0.9f, 0.1f};
         gm.ssRad_ssAniso = gpu::Vec4{1.0f, 0.2f, 0.1f, 0.0f};
         gm.labelMeta = gpu::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
+        const float kNoTex = i32ToF32(-1);
+        gm.mapRange = gpu::Vec4{0.0f, 1.0f, 0.0f, 1.0f};
+        gm.mapNormal = gpu::Vec4{1.0f, 1.0f, 0.0f, 0.0f};
+        gm.tint_specTex = gpu::Vec4{1.0f, 1.0f, 1.0f, kNoTex};
+        gm.specF_sheenTex = gpu::Vec4{0.04f, 0.04f, 0.04f, kNoTex};
+        gm.tex2 = gpu::Vec4{kNoTex, kNoTex, kNoTex, kNoTex};
+        gm.tex3 = gm.tex2;
 
         if (const auto* d = dynamic_cast<const DisneyMaterial*>(mptr)) {
             const Color3f emit = d->emission();
@@ -1899,6 +1958,18 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
             if (d->textureMapping() == DisneyMaterial::TextureMapping::Box) mf |= 2u;
             if (d->transmitsShadows()) mf |= 4u;
             if (d->hasCustomSheenColor()) mf |= 16u;
+            const PbrMaps& pm = d->pbrMaps();
+            const PbrImages& pi = d->pbrImages();
+            if (pi.any()) mf |= 32u;
+            if (pm.specGloss) mf |= 64u;
+            gm.mapRange = gpu::Vec4{pm.roughnessMin, pm.roughnessMax - pm.roughnessMin, pm.metalnessMin, pm.metalnessMax - pm.metalnessMin};
+            gm.mapNormal = gpu::Vec4{pm.normalStrength, pm.normalDirectX ? -pm.normalStrength : pm.normalStrength, pm.bumpStrength, pm.aoStrength};
+            gm.tint_specTex = makeC4(pm.tint, i32ToF32(pm.specGloss ? packTex(pi.specularColor, true) : -1));
+            gm.specF_sheenTex = makeC4(pm.specularFactor, i32ToF32(packTex(pi.sheenColor, true)));
+            gm.tex2 = gpu::Vec4{i32ToF32(pm.aoStrength > 0.0f ? packTex(pi.ao, false) : -1), i32ToF32(packTex(pi.bumpNormal, false)),
+                                i32ToF32(packTex(pi.coat, false)), i32ToF32(packTex(pi.coatRoughness, false))};
+            gm.tex3 = gpu::Vec4{i32ToF32(packTex(pi.transmission, false)), i32ToF32(packTex(pi.specular, false)),
+                                i32ToF32(packTex(pi.subsurface, false)), i32ToF32(packTex(pi.anisotropy, false))};
             gm.base_metallic = makeC4(d->baseColor(), d->metallic());
             gm.rough_spec_ior_t = gpu::Vec4{d->roughness(), d->specular(), d->ior(), d->specularTransmission()};
             gm.coat_cr_ci_sheen = gpu::Vec4{d->clearCoat(), d->clearCoatRoughness(), d->coatIor(), d->sheen()};
@@ -1912,7 +1983,9 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
                 i32ToF32(packTex(d->metalnessImage(), false)),
                 i32ToF32(packTex(d->normalImage(), false)),
             };
-            gm.tex1 = gpu::Vec4{i32ToF32(packTex(d->opacityImage(), false)), d->textureScale(), 0.0f, d->anisotropy()};
+            const TextureMatrix& tm = d->textureTransform();
+            gm.tex1 = gpu::Vec4{i32ToF32(packTex(d->opacityImage(), false)), tm.tx, tm.ty, d->anisotropy()};
+            gm.texXf = gpu::Vec4{tm.m00, tm.m01, tm.m10, tm.m11};
             gm.edge_diffRough = makeC4(d->edgeTint(), d->diffuseRoughness());
             gm.sheenR_dTrans = gpu::Vec4{d->sheenRoughness(), d->diffuseTransmission(), 0.0f, 0.0f};
             gm.thinFilm_emitTex = gpu::Vec4{
@@ -1937,6 +2010,16 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
             gm.sheenCol_type = gpu::Vec4{1.0f, 1.0f, 1.0f, u32ToF32(2u)};
             gm.emit_flags = gpu::Vec4{0.0f, 0.0f, 0.0f, u32ToF32(mf)};
             gm.thinFilm_emitTex = gpu::Vec4{g->thinFilmThickness(), g->ior(), i32ToF32(-1), 0.0f};
+            if (const Medium* med = g->interiorMedium()) {
+                mf |= gpu::kGpuMatMedium | (med->scatters() ? gpu::kGpuMatScatter : 0u);
+                gm.emit_flags.w = u32ToF32(mf);
+                gm.flakeCol_ssScale = makeC4(med->sigmaA, med->g);
+                gm.ssRad_ssAniso = makeC4(med->sigmaS, 0.0f);
+                m_features |= gpu::kGpuFeatureMedia;
+            }
+            gm.ssRad_ssAniso.w = g->thinWalled() ? 0.0f : g->abbe();
+            if (gm.ssRad_ssAniso.w > 0.0f) m_features |= gpu::kGpuFeatureDispersion;
+            m_hasThinWalls = m_hasThinWalls || g->thinWalled();
         } else if (const auto* m = dynamic_cast<const Mirror*>(mptr)) {
             gm.base_metallic = makeC4(m->reflectance(), 1.0f);
             gm.rough_spec_ior_t = gpu::Vec4{0.0f, 1.0f, 1.5f, 0.0f};
@@ -1944,6 +2027,8 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         }
     };
 
+    m_features = 0u;
+    m_hasThinWalls = false;
     for (const Material* mat : m_matMap.ordered) {
         gpu::GpuMaterial gm{};
         if (const auto* lm = dynamic_cast<const LabeledMaterial*>(mat)) {
@@ -1980,16 +2065,89 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
     m_hasSubsurface = std::any_of(mats.begin(), mats.end(),
                                   [](const gpu::GpuMaterial& m) { return m.thinFilm_emitTex.w > 0.0f; });
     uploadBuffer(mats.data(), mats.size() * sizeof(gpu::GpuMaterial), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_matBuf);
+    uploadTexturePixels(std::move(texImages), texInfos);
     uploadBuffer(texInfos.data(), texInfos.size() * sizeof(gpu::GpuTexInfo), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texInfoBuf);
-    uploadBuffer(texPixels.data(), texPixels.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texPixBuf);
     uploadBuffer(labels.data(), labels.size() * sizeof(gpu::GpuLabel), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_labelBuf);
     m_descriptorsDirty = true;
+}
+
+void VulkanDevice::uploadTexturePixels(std::vector<std::pair<std::shared_ptr<const Image>, bool>> images, std::vector<gpu::GpuTexInfo>& infos) {
+    // Bir kaydırıcı değişince malzemeler yeniden kurulur ama dokular aynıdır: büyük setlerde kopya saniyeler sürerdi.
+    // "Karo yok" görüntüleri her kurulumda yenidir; onlar rengiyle karşılaştırılır.
+    auto same = [](const auto& a, const auto& b) {
+        if (a.second != b.second) return false;
+        if (a.first == b.first) return true;
+        return a.first && b.first && a.first->pixelCount() == 1 && b.first->pixelCount() == 1 && a.first->getPixel(0, 0) == b.first->getPixel(0, 0);
+    };
+    if (images.size() == m_texUploaded.size() && std::equal(images.begin(), images.end(), m_texUploaded.begin(), same)) {
+        for (size_t i = 0; i < infos.size(); ++i)
+            if (images[i].first) infos[i] = m_texUploadedInfo[i];
+        return;
+    }
+    // Kenar sınırı, hepsi bütçeye sığana dek yarılanır; küçük dokular olduğu gibi kalır.
+    auto levelFor = [](const Image& img, int limit) {
+        int level = 0;
+        for (int side = std::max(img.width(), img.height()); side > limit && level + 1 < img.mipLevels(); side /= 2) ++level;
+        return level;
+    };
+    auto pixelsAt = [](const Image& img, int level) {
+        return static_cast<uint64_t>(std::max(1, img.width() >> level)) * static_cast<uint64_t>(std::max(1, img.height() >> level));
+    };
+    int limit = 1 << 16;
+    uint64_t total = 0;
+    for (;; limit /= 2) {
+        total = 0;
+        for (const auto& [img, srgb] : images)
+            if (img) total += pixelsAt(*img, levelFor(*img, limit));
+        if (total * sizeof(uint32_t) <= m_texBudget || limit <= 256) break;
+    }
+    if (limit < (1 << 16))
+        std::cerr << "Vulkan: dokular ekran kartı belleğine sığsın diye en çok " << limit << " piksele indirildi\n";
+
+    std::vector<uint32_t> pixels(static_cast<size_t>(total));
+    size_t offset = 0;
+    for (size_t i = 0; i < images.size(); ++i) {
+        const auto& [src, srgb] = images[i];
+        if (!src) continue;
+        const int level = levelFor(*src, limit);
+        const Image reduced = level > 0 ? src->mipImage(level) : Image();
+        const Image& img = level > 0 ? reduced : *src;
+        const uint32_t w = static_cast<uint32_t>(img.width()), h = static_cast<uint32_t>(img.height());
+        infos[i].info = gpu::UVec4{w, h, static_cast<uint32_t>(offset), srgb ? 1u : 0u};
+        uint32_t* out = pixels.data() + offset;
+        offset += static_cast<size_t>(w) * h;
+        const bool raw = img.storageFormat() == (srgb ? Image::StorageFormat::U8Srgb : Image::StorageFormat::U8Linear);
+        parallelFor2D(static_cast<int>(w), static_cast<int>(h), [&, isSrgb = srgb](int x0, int x1, int y0, int y1) {
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    const size_t at = static_cast<size_t>(y) * w + static_cast<size_t>(x);
+                    if (raw) { // aynı kodlama: baytlar olduğu gibi
+                        const uint8_t* p = img.dataU8() + at * 3;
+                        out[at] = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) | (static_cast<uint32_t>(p[2]) << 16u) | (255u << 24u);
+                        continue;
+                    }
+                    const Color3f c = img.getPixel(x, y);
+                    auto enc = [isSrgb](float v) -> uint32_t {
+                        v = std::clamp(v, 0.0f, 1.0f);
+                        if (isSrgb) v = v <= 0.0031308f ? (12.92f * v) : (1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
+                        return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+                    };
+                    out[at] = enc(c.r) | (enc(c.g) << 8u) | (enc(c.b) << 16u) | (255u << 24u);
+                }
+        }, 256);
+    }
+    m_texUploaded.clear();
+    if (!uploadBuffer(pixels.data(), pixels.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texPixBuf)) return;
+    m_texUploaded = std::move(images);
+    m_texUploadedInfo = infos;
 }
 
 void VulkanDevice::rebuildLightsAndLinks() {
     const auto& srcLights = m_scene->lights();
     std::vector<gpu::GpuLight> gpuLights;
     std::vector<gpu::GpuLinkEntry> linkTable;
+    std::vector<uint32_t> iesData; // IES profilleri (pt_lights.glsl iesEvaluate)
+    std::unordered_map<const IesProfile*, uint32_t> iesOffsets;
     gpuLights.reserve(srcLights.size());
     linkTable.reserve(srcLights.size());
 
@@ -2051,10 +2209,22 @@ void VulkanDevice::rebuildLightsAndLinks() {
         } else if (const auto* sl = dynamic_cast<const SpotLight*>(l)) {
             type = 3u;
             gl.pos_type = makeV4(sl->position(), 0.0f);
-            gl.u_area = makeV4(sl->direction(), 0.0f);
-            gl.v_cosIn = gpu::Vec4{0, 0, 0, sl->cosInner()};
+            uint32_t iesRef = 0u;
+            if (const IesProfile* pr = sl->profile(); pr && !pr->vertical.empty() && !pr->horizontal.empty()) {
+                // Aynı profili paylaşan armatürler tabloyu da paylaşır.
+                auto [it, fresh] = iesOffsets.try_emplace(pr, static_cast<uint32_t>(iesData.size()) + 1u);
+                if (fresh) {
+                    iesData.push_back(static_cast<uint32_t>(pr->horizontal.size()));
+                    iesData.push_back(static_cast<uint32_t>(pr->vertical.size()));
+                    for (const std::vector<float>* part : {&pr->horizontal, &pr->vertical, &pr->values})
+                        for (const float x : *part) iesData.push_back(f32ToU32(x));
+                }
+                iesRef = it->second;
+            }
+            gl.u_area = makeV4(sl->direction(), u32ToF32(iesRef));
+            gl.v_cosIn = makeV4(sl->frame().s, sl->cosInner());
             gl.rad_cosOut = makeC4(sl->intensity(), sl->cosOuter());
-            gl.norm_power = gpu::Vec4{0, 1, 0, sl->power().luminance()};
+            gl.norm_power = makeV4(sl->frame().t, sl->power().luminance());
         }
         const uint32_t meta = (type & 0xFFu) | ((static_cast<uint32_t>(gIdx) & 0xFFu) << 8u) |
                               ((static_cast<uint32_t>(i) & 0xFFFFu) << 16u);
@@ -2160,6 +2330,14 @@ void VulkanDevice::rebuildLightsAndLinks() {
             m_lightSel[3] = static_cast<uint32_t>(lightNodes.size());
         }
     }
+    m_iesOffset = static_cast<uint32_t>(lightSamp.size());
+    lightSamp.insert(lightSamp.end(), iesData.begin(), iesData.end());
+    // Gölge yakalayıcı ortamı MIS'siz örnekler: telafisiz dağılım da gerekir.
+    m_envFullOffset = 0xFFFFFFFFu;
+    if (m_envHasDist && m_scene->shadowCatcherShape()) {
+        const uint32_t off = static_cast<uint32_t>(lightSamp.size());
+        if (env->exportFullDistribution(lightSamp, m_envFullScale)) m_envFullOffset = off;
+    }
     uploadBuffer(lightSamp.data(), lightSamp.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightSampBuf);
     uploadBuffer(lightNodes.data(), lightNodes.size() * sizeof(gpu::GpuLightNode), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_lightNodeBuf);
     m_descriptorsDirty = true;
@@ -2223,7 +2401,7 @@ void VulkanDevice::rebuildVolumes() {
 // Çıktı tamponları, tanımlayıcı güncellemesi ve render
 // ═══════════════════════════════════════════════════════════════════════════
 
-bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, bool wantPasses, bool wantWavefront) {
+bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, uint32_t passStride, bool wantWavefront) {
     const vk::VkDeviceSize pix = static_cast<vk::VkDeviceSize>(w) * static_cast<vk::VkDeviceSize>(h);
     // Her tampon kendi boyutuna bakar: çözünürlük başka bir kipte (AOV'siz, kuyruksuz) değişmiş olabilir.
     // Biraz büyük tampon saklanır (etkileşimde çözünürlük merdiveni), çok büyüğü VRAM'i geri vermek için
@@ -2237,7 +2415,7 @@ bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, bool wantPas
     constexpr vk::VkFlags kStorage = vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     if (!fit(m_outBeautyBuf, pix * sizeof(gpu::Vec4), kStorage) ||
         !fit(m_outAovBuf, wantAovs ? pix * 3 * sizeof(gpu::Vec4) : 0, kStorage) ||
-        !fit(m_outPassBuf, wantPasses ? pix * gpu::kGpuPassVec4Stride * sizeof(gpu::Vec4) : 0, kStorage)) {
+        !fit(m_outPassBuf, pix * passStride * sizeof(gpu::Vec4), kStorage)) {
         return false;
     }
     // SSS'li sahnede gölge kuyruğunun ikinci yarısı çıkış köşelerinindir (wf_pathtracer.comp).
@@ -2251,7 +2429,7 @@ bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, bool wantPas
         return false;
     }
     // Geri okuma: beauty | AOV | geçişler
-    return fit(m_readbackBuf, pix * sizeof(gpu::Vec4) * (1u + (wantAovs ? 3u : 0u) + (wantPasses ? gpu::kGpuPassVec4Stride : 0u)),
+    return fit(m_readbackBuf, pix * sizeof(gpu::Vec4) * (1u + (wantAovs ? 3u : 0u) + passStride),
                0, BufferHome::Readback);
 }
 
@@ -2338,8 +2516,9 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     const bool wantPasses = (targets.passes != nullptr);
     if (wantAovs && (targets.aovs->albedo.width() != w || targets.aovs->albedo.height() != h))
         targets.aovs->resize(w, h);
+    const bool groupsOnly = wantPasses && targets.passes->groupsOnly;
     if (wantPasses) {
-        if (targets.passes->depth.width() != w || targets.passes->depth.height() != h) targets.passes->resize(w, h);
+        if (!targets.passes->sized(w, h)) targets.passes->resize(w, h);
         const auto& lgNames = m_scene->lightGroupNames();
         bool lgOk = (targets.passes->lightGroups.size() == lgNames.size());
         for (size_t i = 0; lgOk && i < lgNames.size(); ++i)
@@ -2347,7 +2526,11 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
                    targets.passes->lightGroups[i].second.width() == w &&
                    targets.passes->lightGroups[i].second.height() == h;
         if (!lgOk) targets.passes->initLightGroups(w, h, lgNames);
-
+    }
+    // Piksel başına geçiş vec4'ü (pathtracer_common.glsl passStride ile aynı).
+    const uint32_t groupCount = wantPasses ? static_cast<uint32_t>(std::min<size_t>(m_scene->lightGroupNames().size(), 16u)) : 0u;
+    const uint32_t passStride = !wantPasses ? 0u : groupsOnly ? std::max(groupCount, 1u) : gpu::kGpuPassVec4Stride;
+    if (wantPasses && !groupsOnly) {
         // Cryptomatte manifest ön-kayıt (CPU renderer.cpp ile birebir aynı)
         const auto& shapeNames = m_scene->shapeNames();
         const auto& shapeOwners = m_scene->shapeOwners();
@@ -2404,7 +2587,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     } else {
         if (!ensureComputePipeline()) return SampleBatchResult{false, 0};
     }
-    if (!ensureOutputBuffers(w, h, wantAovs, wantPasses, useWavefront)) return SampleBatchResult{false, 0};
+    if (!ensureOutputBuffers(w, h, wantAovs, passStride, useWavefront)) return SampleBatchResult{false, 0};
     if (m_descriptorsDirty || useWavefront) updateDescriptorSets(useWavefront);
     if (!m_uboBuf.mapped || !m_readbackBuf.mapped) return SampleBatchResult{false, 0};
 
@@ -2423,6 +2606,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     if (m_scene->hasShadowLinks()) bitFlags |= 32u;
     if (m_scene->hasLightLinks()) bitFlags |= 64u;
     if (settings.samplingPattern == SamplingPattern::BlueNoise) bitFlags |= 128u;
+    if (m_scene->backgroundLightGroupIndex() == 0) bitFlags |= 256u;
 
     const int bnBudget = settings.blueNoiseBudget > 0
                              ? settings.blueNoiseBudget
@@ -2436,7 +2620,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     ubo.counts = gpu::UVec4{m_primCount, m_bvhNodeCount, m_lightCount, static_cast<uint32_t>(std::max(1, settings.maxBounces))};
     ubo.envInfo = gpu::UVec4{m_envW, m_envH, static_cast<uint32_t>(bg.mode),
                              static_cast<uint32_t>(std::max(0, m_scene->envLightGroupIndex()))};
-    ubo.flags = gpu::UVec4{wantAovs ? 1u : 0u, wantPasses ? 1u : 0u,
+    ubo.flags = gpu::UVec4{wantAovs ? 1u : 0u, !wantPasses ? 0u : groupsOnly ? 2u : 1u,
                            static_cast<uint32_t>(m_scene->lightGroupNames().size()), bitFlags};
     ubo.camPos_lens = makeV4(cam0.position, cam0.lensRadius);
     ubo.camLL_ortho = makeV4(cam0.lowerLeft, cam0.orthographic ? 1.0f : 0.0f);
@@ -2459,6 +2643,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     ubo.camEndFwd_p = makeV4(cam1.forward, u32ToF32(bnLog2));
     ubo.lightSel = gpu::UVec4{m_lightSel[0], m_lightSel[1], m_lightSel[2], m_lightSel[3]};
     if (env) ubo.envSamp = gpu::Vec4{env->sunPdfWeight(), env->meanLuminance(), m_envHasDist ? 1.0f : 0.0f, 0.0f};
+    ubo.extra = gpu::UVec4{m_envFullOffset, m_iesOffset, m_features, f32ToU32(m_envFullScale)};
     std::memcpy(m_uboBuf.mapped, &ubo, sizeof(ubo));
 
     // Gönderim boyu: hedef ~0.1 sn. Tahmin yavaş parçada hemen düşer, hızlıda en çok 1.5 kat artar (boş
@@ -2520,7 +2705,9 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
                        vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
 
-            for (uint32_t bounce = 0; bounce <= maxB; ++bounce) {
+            // İnce camdan düz geçiş sekme sayılmaz ama kuyrukta bir tur harcar.
+            const uint32_t rounds = maxB + (m_hasThinWalls ? 8u : 0u);
+            for (uint32_t bounce = 0; bounce <= rounds; ++bounce) {
                 const uint32_t ping = bounce & 1u;
                 pc[0] = bounce;
                 pc[2] = ping;
@@ -2604,7 +2791,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     };
     copyOut(m_outBeautyBuf, 0, pixBytes);
     if (wantAovs) copyOut(m_outAovBuf, aovOff, pixBytes * 3);
-    if (wantPasses) copyOut(m_outPassBuf, passOff, pixBytes * gpu::kGpuPassVec4Stride);
+    if (wantPasses) copyOut(m_outPassBuf, passOff, pixBytes * passStride);
     memBarrier(vk::VK_PIPELINE_STAGE_TRANSFER_BIT, vk::VK_ACCESS_TRANSFER_WRITE_BIT,
                vk::VK_PIPELINE_STAGE_HOST_BIT, vk::VK_ACCESS_HOST_READ_BIT);
     m_vk.endCommandBuffer(m_cmdBuf);
@@ -2631,8 +2818,12 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
                     targets.aovs->alpha.addBatch(x, y, Color3f(a0.w), cnt, false);
                     targets.aovs->normal.addBatch(x, y, Color3f(a1.x, a1.y, a1.z), cnt, true);
                 }
-                if (wantPasses) {
-                    const size_t base = idx * gpu::kGpuPassVec4Stride;
+                if (groupsOnly) {
+                    const gpu::Vec4* lg = passPtr + idx * passStride;
+                    for (uint32_t g = 0; g < groupCount; ++g)
+                        targets.passes->lightGroups[g].second.addBatch(x, y, Color3f(lg[g].x, lg[g].y, lg[g].z), cnt, false);
+                } else if (wantPasses) {
+                    const size_t base = idx * passStride;
                     for (int k = 0; k < static_cast<int>(LightPass::Count); ++k) {
                         const gpu::Vec4& lp = passPtr[base + static_cast<size_t>(k)];
                         targets.passes->light[k].addBatch(x, y, Color3f(lp.x, lp.y, lp.z), cnt, false);

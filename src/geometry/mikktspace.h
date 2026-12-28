@@ -9,7 +9,8 @@
 
 namespace photon {
 
-/// MikkTSpace uyumlu köşe başına teğetler (xyz = birim teğet, w = +1 veya -1 bitangent yönü).
+/// MikkTSpace uyumlu köşe başına teğetler (xyz = birim teğet, w = +1 veya -1 bitangent yönü). cross(N, T) · w
+/// görüntünün yukarısına bakar: OpenGL normal haritası ve glTF TANGENT ile aynı kural.
 /// @param positions Köşe konumları (N)
 /// @param normals   Köşe normalleri (N; boşsa yüz normallerinden türetilir)
 /// @param uvs       Köşe UV koordinatları (N; boşsa ortonormal taban döner)
