@@ -22,7 +22,7 @@ bir stüdyo/HDRI seç, viewport'ta birkaç saniyede gürültüsüz önizlemeyi g
 yüksek çözünürlüklü render al. Aynı zamanda bir öğrenme projesidir: kod, bilgisayar
 grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılmıştır.
 
-![Arayüz](docs/screenshots/arayuz-v2.png)
+![Arayüz](docs/screenshots/arayuz-v4.png)
 
 ---
 
@@ -81,6 +81,24 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - 60+ hazır malzeme: plastik, ölçülmüş metaller (krom, alüminyum, altın, bakır, gümüş, platin...),
   cam ve sıvılar (şarap, bal, opal, kurşun kristal, elmas, sabun köpüğü), pullu araç boyaları,
   yarı saydamlar (SSS), kumaş, kauçuk, seramik, ışık.
+
+**Kendi malzemeleriniz ve PBR**
+
+![Malzeme atölyesi](docs/screenshots/malzeme-atolyesi.png)
+
+- **Malzeme atölyesi:** 14 başlangıçtan biriyle (plastik, metal, araç boyası, cam, ahşap, kumaş...) ya da boş
+  başlayın; top, küp, levha ya da halka üzerinde canlı önizleyip kütüphaneye kaydedin. Seçili parçanın ya da
+  hazır bir malzemenin kopyası da düzenlenebilir.
+- **İki PBR iş akışı:** Metal/Pürüzlülük ve Specular/Parlaklık. Taban rengi, metalik, pürüzlülük, yansıma,
+  geçirgenlik, opaklık, normal, kabartma, AO, yer değiştirme, vernik, anizotropi, kumaş, SSS ve ışıma yuvalarına
+  doku konur. Tek değerli haritalarda **kanal** (R, G, B, A), **ters** ve **aralık**; normalde şiddet ve
+  **OpenGL / DirectX** yönü seçilir.
+- **Doku setinden malzeme:** klasörü ya da dosyaları seçin; haritaların görevi dosya adından bulunur (Substance,
+  Poly Haven, ambientCG, Megascans, Unreal, Unity; paketli **ORM / ARM / MaskMap** dahil). Birden çok set ada göre
+  eşleşen parçalara tek adımda atanır.
+- **Paylaşım:** `.photonmat` malzemeyi dokularıyla tek dosyada taşır; **MaterialX** (`.mtlx`, OpenPBR) diğer
+  programlara verir. Aktarılamayan ayarlar (ör. metalik pullar) durum satırında adıyla söylenir.
+- CPU, Vulkan ve gerçek zamanlı görünüm aynı ayarları okur.
 
 **Aydınlatma**
 - HDRI ortamlar (Poly Haven, CC0) + prosedürel stüdyo gradyanları.
@@ -225,9 +243,19 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 ![Işın izleme (sol) ve gerçek zamanlı mod (sağ): HDRI'deki güneşin gölgeleri, dokular, cam](docs/img/v4-realtime.jpg)
 
 **Arayüz**
+- Kendi başlık çubuğu olan pencere, açılış ekranı ve son çalışmaları gösteren başlangıç ekranı; koyu ve açık tema.
+- **Yerleştirme:** seçince altta çıkan etiketli çubuk (zemine, yüzeye, 90° çevir, hizala, çoğalt, dizi, UV), taşırken
+  komşulara yapışan **akıllı kılavuzlar**, sıra / ızgara / çember **dizi**, ölçü çizgileri (M), ok tuşlarıyla adım.
+- **UV ve doku:** UV penceresi (**U**) açılımı ve üstündeki dokuyu gösterir; doku tutamaçlarla taşınır, boyutlanır,
+  döner ya da **D** ile doğrudan modelin üstünde sürüklenir. UV kontrol deseni gerilmeyi gösterir; UV'si olmayan
+  parçaya kutu, düzlem, silindir ya da küre izdüşümü verilir.
+- **Işık karışımı (LightMix):** ışıkların şiddeti ve rengi render sürerken, birikim silinmeden ayarlanır.
+- **Çekimler, geçmiş ve karşılaştırma:** küçük resimli kamera şeridi (**C**; Ctrl+1…9 saklar, Shift+1…9 döner),
+  görüntüyü geçmişe saklama (**K**), sürüklenen çizgiyle A/B karşılaştırma (**X**).
+- **Görüntü stilleri:** 9 hazır stil sizin görüntünüz üstünde önizlenir; kendi stilinizi kaydedebilirsiniz.
 - Kütüphane (malzeme / ortam / stüdyo / model / doku), sahne ağacı, özellikler (nesne, malzeme, ortam, ışıklar, kamera, görüntü).
 - **Malzeme kütüphanesi**: 248 hazır malzeme, 10 kategoride (plastik 41, metal 47, cam / mücevher / sıvı 36, boya 38, kumaş ve deri 23, kauçuk ve silikon 15, yarı saydam 16, seramik ve taş 13, ışık 14, dokulu 5). Metaller ölçülmüş yansıtma değerleriyle (F0 + kenar tonu), camlar gerçek kırılma indisi ve soğurmayla. Arama Türkçe ve İngilizce bulur, aksan ve büyük/küçük harfe bakmaz, sözcük sırası serbesttir ("celik", "ÇELİK", "steel", "fırçalanmış paslanmaz", "abs", "gem"). Sağ tıkla favorilere eklenen malzemeler **★ Favoriler** çipinde toplanır ve tercihlerde saklanır.
-- Viewport: orbit/pan/zoom, tıkla-seç, çift tıkla pivot, ImGuizmo ile taşı/döndür/ölçekle, yön küpü, seçim çerçevesi.
+- Viewport: orbit/pan/zoom, tıkla-seç, çift tıkla pivot, tutamaçla taşı/döndür/ölçekle, seçim çerçevesi; 26 yönlü **yön küpü** (yüze, kenara ya da köşeye tıklayınca o yönden baktırır, sürükleyince döndürür).
 - UI'ı asla bekletmeyen render thread'i; sürüklerken düşük çözünürlük + anlık OIDN (çözünürlük merdiveni).
 - Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.
 - Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable kare dizisi.
@@ -350,7 +378,7 @@ Kurulum gerektirmeyen paket: iki exe, DLL'ler, VC++ çalışma zamanı (uygulama
 ### Çalıştırma
 
 ```powershell
-build\release\src\app\photon_app.exe                 # masaüstü uygulaması (örnek sahneyle açılır)
+build\release\src\app\photon_app.exe                 # masaüstü uygulaması (başlangıç ekranıyla açılır)
 build\release\src\app\photon_app.exe model.obj       # bir modelle aç
 build\release\photon_render.exe sahne.photon --res 1920x1080 --spp 256 --out render.png
 build\release\photon_render.exe --hydra sahne.usda --camera /Kamera --spp 256 --out render.exr
@@ -410,7 +438,8 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    tutmadıysa **Özellikler → Nesne → Boyut**'ta ölçüyü yazın ya da birimi düzeltin. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
-   MaterialX (`.mtlx`) dosyası bırakılırsa malzemeleri kütüphaneye eklenir, seçili parçaya ilki uygulanır.
+   MaterialX (`.mtlx`; USD'li derlemede) ya da `.photonmat` dosyası bırakılırsa malzemeleri kütüphaneye eklenir.
+   Kendi malzemeniz için kütüphanedeki **Yeni malzeme**'ye basın; yanındaki okta doku setinden kurma ve dosyadan açma var.
 3. **Kütüphane → Ortam / Stüdyo** ile aydınlatmayı değiştirin. Ortamı **Özellikler → Ortam**'dan döndürün.
 4. Parçayı tıklayıp **W / E / R** ile taşıyın, döndürün, ölçekleyin (Ctrl+tık ile birden çok nesne;
    Ctrl basılıyken adımlı). Nesneyi başka bir nesnenin üstüne koymak için araç çubuğundaki **yüzeye oturarak
@@ -445,7 +474,8 @@ src/
 │                  (+ faz fonksiyonu), iş parçacıkları
 ├── geometry/      küre, üçgen, mesh, kendi BVH'miz
 ├── materials/     Lambert, ayna, cam (hacim, dispersiyon, ince duvar), Disney Principled (SSS, ince film,
-│                  pullar, kenar tonu), mikro-yüzey + Fresnel yardımcıları, GGX albedo tablosu
+│                  pullar, kenar tonu), mikro-yüzey + Fresnel yardımcıları, GGX albedo tablosu,
+│                  PBR haritaları (kanal, aralık, Specular/Parlaklık)
 ├── lights/        nokta, yönlü, spot + IES, alan (küresel dikdörtgen), disk/küre/tüp, üçgen ışığı, HDRI + güneş (MIS telafili),
 │                  fiziksel gök, ışık sınırları + ışık BVH'si
 ├── camera/        perspektif, ince mercek (alan derinliği), ortografik

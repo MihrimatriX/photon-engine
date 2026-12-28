@@ -1,4 +1,4 @@
-# package.ps1 — Release derlemesinden taşınabilir (kurulum gerektirmeyen) bir paket üretir:
+﻿# package.ps1 — Release derlemesinden taşınabilir (kurulum gerektirmeyen) bir paket üretir:
 #   dist\PhotonEngine-<sürüm>-win64\  ve  dist\PhotonEngine-<sürüm>-win64.zip
 # İçerik: iki exe, DLL'ler, VC++ çalışma zamanı (uygulama yanına, kurulum gerekmez),
 # assets\, örnek proje, 3ds Max / Maya / Blender eklentileri (integrations\), kullanım
@@ -72,6 +72,8 @@ Get-ChildItem "$out\integrations" -Recurse -Directory -Filter '__pycache__' | Re
 Copy-Item (Join-Path $repo 'docs\THIRD_PARTY.md') "$out\lisanslar"
 Copy-Item (Join-Path $repo 'third_party\oidn\LICENSE.txt') "$out\lisanslar\oidn.txt"
 Copy-Item (Join-Path $repo 'third_party\embree\LICENSE.txt') "$out\lisanslar\embree.txt"
+# oneTBB (tbb12.dll) USD'siz derlemede OIDN paketinden gelir; lisansı Embree'ninkiyle aynı Apache-2.0 metnidir.
+if (-not $hasUsd -and (Test-Path "$out\tbb12.dll")) { Copy-Item (Join-Path $repo 'third_party\embree\LICENSE.txt') "$out\lisanslar\onetbb.txt" }
 if ($hasUsd) {
     Copy-Item (Join-Path $repo 'third_party\usd\LICENSE.txt') "$out\lisanslar\openusd.txt"
     $mtlxLicense = Join-Path $repo 'third_party\materialx\LICENSE'

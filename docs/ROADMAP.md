@@ -1,6 +1,6 @@
 # PhotonEngine yol haritası
 
-Tarih: 2026-12-15.
+Tarih: 2026-12-28.
 
 Rakiplerle (V-Ray, Octane, Corona, Arnold, RenderMan) aradaki en büyük fark özellik sayısı değil, hız ve kanıttır: bu yüzden sıra 1 → 2 → 3, diğer aşamalar araya serpiştirilir.
 
@@ -38,7 +38,8 @@ flowchart TB
 | Hız (CPU) | Blender Cycles'a göre eşit sürede 1.2–2.2 kat temiz; Embree 8 ışınlı paket (SIMD) kesişimi, kalıcı iş parçacığı havuzu, kilit-dışı karo-yerel uyarlamalı örnekleme ve artımlı ortam güncellemesi eklendi |
 | Hız (GPU) | Vulkan 1.1 yolunda tüm malzeme lobları (anizotropi, normal haritası, ince film, pullar, SSS), hacimler, etiketler ve mavi gürültü; RTX 3070'te ölçüldü: 140 M örnek/sn (CPU 6.3), CPU ile aynı gürültü, 4K 64 spp + OIDN 4.6 sn (CPU 90 sn). Yalnız CPU'da: IES profili, gölge yakalayıcı, cam içi ortam, dispersiyon, saç (`F9.12`–`F9.14`) |
 | Ticari rakipler | V-Ray, Octane, Corona, Arnold, RenderMan ile yan yana ölçüm deneme lisansı bekler |
-| Testler | 427 C++ birim testi (419 geçti, 0 hata, 8 isteğe bağlı OpenVDB/OCCT atlandı), Python C ABI testi ve Xvfb GUI duman testi yeşil |
+| Testler | 496 C++ birim testi (488 geçti, 0 hata, 8 isteğe bağlı kitaplık testi atlandı; Windows, RTX 3070), 21 arayüz duman testi (70 denetim) yeşil |
+| Arayüz | Yeni pencere, başlangıç ekranı, malzeme atölyesi, UV penceresi, LightMix, çekimler ve stiller; rakiplerle madde madde durum [`RAKIP_ARAYUZ_ARASTIRMASI.md`](RAKIP_ARAYUZ_ARASTIRMASI.md) |
 
 ## 1. Hız
 
@@ -118,6 +119,12 @@ Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tam
 | F4.31 | Dokulu hazır malzemeler ve daha çok HDRI; indirme için ağ izni gerekiyor | Bekliyor (ağ izni) |
 | F4.27 | Malzeme şablonlarında regex + renk toleransı; sahnedeki atamalardan şablon üretme | Tamamlandı |
 | F4.17 | OBJ malzemelerinin (MTL) tam `DisneyMaterial`/`Dielectric` + doku eşlemesi | Tamamlandı |
+| F4.35 | Arayüzün baştan ele alınması: kendi penceresi ve logosu, açılış ve başlangıç ekranı, yan şeritler, yön küpü | Tamamlandı |
+| F4.36 | Yerleştirme (hızlı çubuk, dizi, hizalama, akıllı kılavuz, ölçü) ve UV penceresi, modelde doku sürükleme | Tamamlandı |
+| F4.37 | LightMix, çekim şeridi, görüntü geçmişi ve A/B karşılaştırma, görüntü stilleri, kalite basamakları | Tamamlandı |
+| F4.38 | Kendi malzemeleri: atölye, iki PBR iş akışı, doku setinden malzeme, `.photonmat`, MaterialX dışa aktarma | Tamamlandı |
+| F4.39 | Bölge render, histogram, geçmişi diske yazma, dörtlü karşılaştırma | Açık |
+| F4.40 | Kullanıcı malzemelerinde UDIM; malzeme düğüm grafiği | Açık |
 
 ## 6. Sağlamlık ve teknik borç
 

@@ -13,6 +13,15 @@ render etme. Şeritte sürüklemek zamanı değiştirir ve kamerayı o ana getir
 viewport etkileşimli modda (düşük çözünürlük + anlık gürültü giderme) izler, durunca temizlenir.
 Render, her kare için Final modlu bir RenderSession ile PNG dizisi yazar (turntable ile aynı yol).
 
+### `src/app/app_state.h`
+
+app_state.h — Uygulamanın tüm durumu: belge (sahne, ışıklar, ortam), görünüm
+(kamera, render ayarları), seçim, kütüphaneler ve arayüz bayrakları.
+
+"Belge" kaydedilen ve geri alınabilen kısımdır (DocSnapshot). Görünüm ve arayüz
+durumu geri al geçmişine girmez (kamera hariç tutulur: KeyShot'ta da kamera
+hareketi geri alınmaz, kamera kayıtları ayrıdır).
+
 ### `src/app/application.cpp`
 
 application.cpp — Pencere/ImGui kurulumu, ana döngü, kısayollar, sürükle-bırak,
@@ -29,15 +38,6 @@ Uygulama tek bir sınıf, ama kodu sorumluluklarına göre birkaç dosyaya böl�
   final_render.cpp  son render ve turntable (arka plan iş parçacığı)
   ui_*.cpp          paneller: menü, kütüphane, viewport, sahne, özellikler, render
 Hepsi aynı AppState'i paylaşır; paneller yalnız UI thread'inde çalışır.
-
-### `src/app/app_state.h`
-
-app_state.h — Uygulamanın tüm durumu: belge (sahne, ışıklar, ortam), görünüm
-(kamera, render ayarları), seçim, kütüphaneler ve arayüz bayrakları.
-
-"Belge" kaydedilen ve geri alınabilen kısımdır (DocSnapshot). Görünüm ve arayüz
-durumu geri al geçmişine girmez (kamera hariç tutulur: KeyShot'ta da kamera
-hareketi geri alınmaz, kamera kayıtları ayrıdır).
 
 ### `src/app/camera_keys.h`
 
@@ -78,6 +78,10 @@ Son render, viewport'tan bağımsız bir iş parçacığında, malzemeleri kopya
 gitsin. Örnek sayısı ya da süre sınırına ulaşınca OIDN (yüksek kalite) ile
 gürültü giderilir ve seçilen biçimde kaydedilir. Render, CLI ile aynı yoldan geçer:
 seçilen RenderDevice üzerinde Final modlu bir RenderSession.
+
+### `src/app/gl_texture.h`
+
+gl_texture.h — Sahipli OpenGL dokusu: son sahibi bırakınca silinir. Yalnız UI thread'inde kullanılır.
 
 ### `src/app/labels.cpp`
 
@@ -121,7 +125,7 @@ looks.cpp — Varyasyonlar (renk seçenekleri, model setleri) ve toplu render. B
 
 Varyasyon, sahnenin kaydedilmiş bir hâlidir (renk seçeneği, model seti); Özellikler → Varyasyonlar
 sekmesinden kaydedilir, tıklanınca uygulanır (geri alınabilir). Toplu render her varyasyonu sırayla
-ayrı dosyaya yazar: varyasyon yalnız render sahnesi kurulurken (startFinalRender'ın ilk adımı, UI
+(istenirse her çekimle, bkz. ui_shots.cpp) ayrı dosyaya yazar: varyasyon yalnız render sahnesi kurulurken (startFinalRender'ın ilk adımı, UI
 thread'inde) geçici olarak uygulanır ve hemen birebir geri alınır; kullanıcının sahnesi render
 boyunca değişmez.
 
@@ -130,10 +134,21 @@ boyunca değişmez.
 main_app.cpp — photon_app giriş noktası: komut satırı seçenekleri ve hata kutusu.
 
   photon_app [dosya.photon | model.obj]
-  photon_app --scene sample|cornell|empty
-  photon_app --screenshot cikti.png [--spp 16] [--size 1600x940] [--ui render]
+  photon_app --scene showcase|sample|cornell|empty
+  photon_app --screenshot cikti.png [--spp 16] [--size 1600x940] [--ui render] [--theme dark|light]
 --screenshot: arayüzü çizer, viewport en az --spp örneğe ulaşınca pencerenin
 ekran görüntüsünü alır ve çıkar (otomatik görsel kontrol için).
+  photon_app --bake-thumbs assets/thumbs
+Uygulamayla gelen malzeme kürelerini yeniden üretir (malzeme ya da motor değiştiğinde).
+
+### `src/app/material_preview.cpp`
+
+material_preview.cpp — Önizleme stüdyosu, önizleme nesneleri ve adım adım render.
+
+### `src/app/material_preview.h`
+
+material_preview.h — Malzeme önizlemesi: kütüphane kartlarının ve malzeme atölyesinin ortak stüdyosu ve
+atölyedeki büyük, adım adım netleşen önizleme.
 
 ### `src/app/material_templates.cpp`
 
@@ -221,6 +236,24 @@ scene_ops.cpp — Belge üzerindeki tüm işlemler: sahne derleme, geri al/yinel
 seçim, model içe aktarma, malzeme/ortam/stüdyo uygulama, ışıklar, kamera,
 proje kaydetme/açma ve viewport görüntüsünü dışa aktarma.
 
+### `src/app/showcase.cpp`
+
+showcase.cpp — İlk açılışta gelen ürün sahnesi: parfüm, serum ve krem, kemerli bir stüdyo fonunda.
+Ölçüler gerçektir (şişe 118 mm), parçalar ayrı ayrı seçilip malzeme alabilir. Modeller
+scripts/gen_product_models.py, baskılar scripts/gen_product_labels.ps1 ile üretilir.
+
+### `src/app/smoke.cpp`
+
+smoke.cpp — Etkileşim duman testleri (--screenshot … --ui <ad>): arayüzü kullanıcının yaptığı yoldan,
+ImGui'ye verilen gerçek fare ve tuş olaylarıyla dener; sonucu stdout'a "SMOKE <ad> OK/FAIL" yazar.
+Ekran görüntüsü adımlar bitince alınır. Olaylar GLFW arka ucundan SONRA verilir (aynı karede
+sonuncu geçerlidir).
+
+### `src/app/splash.cpp`
+
+splash.cpp — Açılış ekranı: ana pencere önce küçük ve başlıksız açılır, yükleme adımları gerçek işleri
+gösterir, ilk görüntü gelince aynı pencere çalışma alanına büyür ve arayüz üstüne belirir.
+
 ### `src/app/thumbnails.cpp`
 
 thumbnails.cpp — Küçük resimlerin arka planda render edilmesi ve GL'ye yüklenmesi.
@@ -235,11 +268,16 @@ fiziği kullanır. İş arka plan thread'inde yapılır, sonuçlar diske (kullan
 önbellek klasörü) yazılır: ikinci açılışta anında yüklenir. OpenGL dokuları
 yalnız UI thread'inde (uploadReady) oluşturulur.
 
+### `src/app/ui_arrange.cpp`
+
+ui_arrange.cpp — Sahneye yerleştirme araçları: seçilince viewport'un altında çıkan etiketli hızlı
+çubuk (zemine oturt, hizala, dizi, ölçü, doku ...), Dizi penceresi, ölçü çizgileri, ok tuşlarıyla
+kaydırma, malzeme damlalığı ve kütüphaneden sürüklerken yerin önizlemesi. Hesaplar scene/arrange.h.
+
 ### `src/app/ui_command_palette.cpp`
 
-ui_command_palette.cpp — Stüdyo Komut Paleti (Ctrl+K): Türkçe bulanık arama ile
-40+ anında eylem (cihaz değiştirme, GPU modu, görüntü modu, şekil/ışık ekleme,
-Path Guiding, Motion Blur, kamera açıları, dosya ve düzen işlemleri).
+ui_command_palette.cpp — Ctrl+K: tek kutudan komut, malzeme, ortam, stüdyo ve sahnedeki nesne araması
+(Türkçe harfler ve yazım farkları önemsenmez). Boşken son kullanılanlar ve sık işler üstte durur.
 
 ### `src/app/ui_common.cpp`
 
@@ -247,8 +285,12 @@ ui_common.cpp — Panel başlığı, küçük resim kartı ve TRS ayrıştırma/
 
 ### `src/app/ui_common.h`
 
-ui_common.h — Panellerin paylaştığı küçük yardımcılar: panel başlığı, küçük
+ui_common.h — Panellerin paylaştığı küçük yardımcılar: küçük
 resim kartı, dönüşümü konum/dönüş/ölçeğe ayırma ve geri birleştirme.
+
+### `src/app/ui_home.cpp`
+
+ui_home.cpp — Başlangıç ekranı (yeni iş, örnek sahneler, son kullanılanlar) ve Hakkında penceresi.
 
 ### `src/app/ui_import.cpp`
 
@@ -268,6 +310,23 @@ ui_library.cpp — Sol panel: malzeme, ortam (HDRI), stüdyo, model ve doku küt
 Her öğe sürüklenebilir (ImGui drag & drop yükü olarak kimliğini taşır) ve
 viewport'a ya da sahne ağacına bırakılabilir. Malzemeler çift tıkla seçili
 parçaya uygulanır.
+
+### `src/app/ui_light_mix.cpp`
+
+ui_light_mix.cpp — Işıklar sekmesindeki "Işık karışımı": her ışığın şiddeti ve rengi render sürerken,
+birikim sıfırlanmadan ayarlanır (Corona ve V-Ray'in LightMix'i). Hesap scene/light_mix.h ve
+RenderController::setLightMix'te; burada yalnız satırlar ve düğmeler var.
+
+### `src/app/ui_material.cpp`
+
+ui_material.cpp — Malzeme düzenleyici: Özellikler → Malzeme sekmesi ve malzeme atölyesi aynı düzenleyiciyi
+kullanır. Her ayarın yanında doku düğmesi durur; doku bağlanınca altında kanal, tersi ve aralık açılır.
+İki PBR iş akışı da vardır: Metal/Pürüzlülük ve Specular/Parlaklık.
+
+### `src/app/ui_material_studio.cpp`
+
+ui_material_studio.cpp — Kullanıcının kendi malzemeleri: sıfırdan malzeme yapılan "Malzeme atölyesi", doku
+setinden malzeme kuran pencere ve kütüphanedeki "Benim malzemelerim"in kaydetme, silme, taşıma işlemleri.
 
 ### `src/app/ui_properties.cpp`
 
@@ -304,6 +363,30 @@ Ağacı değiştiren işlemler (sil, taşı, grupla…) çizim sırasında deği
 çizildikten SONRA uygulanır: dolaşılan çocuk listesi çizim ortasında değişirse
 yineleyiciler geçersiz kalırdı.
 
+### `src/app/ui_shots.cpp`
+
+ui_shots.cpp — Çekim şeridi, görüntü geçmişi ve A/B karşılaştırma.
+
+Çekim = kayıtlı kamera + küçük resim (Lumion ve Twinmotion'ın çekim şeridi, KeyShot'ın kamera listesi).
+Küçük resimler gerçek zamanlı GPU görünümüyle, çıktının en-boy oranında çizilir: sahne değişince
+kendiliğinden tazelenir, render'ı bekletmez. Geçmiş, saklanan viewport görüntülerini ve biten son
+render'ları tutar (yalnız bu oturumda); seçilen görüntü canlı görüntüyle ya da bir başkasıyla
+sürüklenen bir çizgiyle karşılaştırılır (Corona ve V-Ray'in kare penceresi gibi).
+
+### `src/app/ui_styles.cpp`
+
+ui_styles.cpp — Görüntü sekmesinin başındaki stil ızgarası: her stil, kullanıcının KENDİ görüntüsünün
+küçültülmüşüne uygulanmış olarak gösterilir; tıklayınca ton eğrisi ve görüntüleyici ayarları değişir,
+render sürer. Stil tanımları scene/image_styles.h'de.
+
+### `src/app/ui_viewcube.cpp`
+
+ui_viewcube.cpp — Yön küpü (viewport'un sağ alt köşesi).
+
+Küpün görünen yüzleri 3×3 hücreye bölünür: orta hücre yüzün kendisi, kenar hücreleri iki yüzün arası,
+köşe hücreleri üç yüzün arasıdır (toplam 26 yön). Tıklanan yöne kamera hedefin çevresinde yumuşakça
+döner, uzaklık ve kadraj değişmez. Küpü sürüklemek sahneyi döndürür (CAD programlarındaki gibi).
+
 ### `src/app/ui_viewport.cpp`
 
 ui_viewport.cpp — Ortadaki render görünümü.
@@ -313,6 +396,30 @@ kamera kontrolü (orbit/pan/zoom), tıklayarak seçme, çift tıkla pivot,
 seçili parçanın 3B sınır kutusu, ImGuizmo ile taşı/döndür/ölçekle, sağ altta
 yön küpü, üstte araç çubuğu ve bilgi rozeti (HUD), boş sahnede karşılama
 kartı, kütüphaneden sürükle-bırak hedefi.
+
+### `src/app/uv_editor.cpp`
+
+uv_editor.cpp — Dokuyu parçaya yerleştirme: UV penceresi (açılım + üstünde kayan doku), Özellikler'deki
+"Yerleşim" kontrolleri, viewport'ta dokuyu elle sürükleme (D) ve UV'siz parçaya UV üretme.
+Açılım (tel) sabittir, hareket eden dokudur: kullanıcı görüntüyü parçanın üstüne oturtur.
+Bütün yollar aynı iki şeyi değiştirir: malzemenin TexturePlacement'ı ve düğümün UvProjection'ı.
+
+### `src/app/viewport_math.h`
+
+viewport_math.h — Viewport'un kamera matrisleri ve dünya → ekran izdüşümü (çizilen bindirmeler,
+tutamaçlar ve yerleştirme araçları aynı işlevleri kullanır).
+
+### `src/app/window_frame.cpp`
+
+window_frame.cpp — Win32 pencere yordamı: yalnız üst kenardaki başlık istemci alanına katılır; yan ve alt
+kenarlıklar sistemde kaldığı için boyutlandırma, gölge ve Snap davranışı değişmez.
+
+### `src/app/window_frame.h`
+
+window_frame.h — Uygulamanın kendi pencere çerçevesi: Windows başlığı kaldırılır, yerine üst çubuğumuz
+(logo, menüler, belge adı, küçült / büyüt / kapat) çizilir. Pencere yine gerçek bir Windows penceresidir:
+kenara yapıştırma, Snap düzenleri, çift tıkla büyütme, gölge ve boyutlandırma sistemden gelir.
+Windows dışındaki sistemlerde attach() false döner ve yerel başlık kalır.
 
 ### `src/camera/camera.h`
 
@@ -529,6 +636,16 @@ Path tracer fiziksel radyans üretir: güneşli bir pencere 1000, gölge 0.01 ol
 Ekran yalnız 0..1 gösterebildiği için bir "ton eşleme" eğrisi gerekir.
 Sıra: pozlama (EV, 2^EV ile çarpım) → eğri → sRGB kodlama (OETF) → 8 bit.
 
+### `src/core/image/uv_checker.cpp`
+
+uv_checker.cpp — UV kontrol deseninin çizimi (bkz. uv_checker.h).
+
+### `src/core/image/uv_checker.h`
+
+uv_checker.h — UV kontrol deseni: 8×8 renkli kare, her karede sütun harfi ve satır numarası (A1…H8).
+Karelerin boyu dokunun ne kadar gerildiğini, harfler aynalanma ve dönmeyi, kalın çerçeve karonun
+(0–1) sınırını gösterir. Viewport'un UV görünümü ve UV penceresi kullanır.
+
 ### `src/core/io/zip.cpp`
 
 zip.cpp — ZIP yerel/merkezi başlıkları, CRC-32, stb zlib ile DEFLATE.
@@ -591,6 +708,11 @@ photon_scene (TransformTrack) tarafından kullanılır.
 ray.h — Işın: P(t) = origin + t·direction, geçerli aralık [tMin, tMax].
 Kesişim testleri tMax'ı en yakın isabete kısaltarak ilerler; tMin > 0 ise yüzeyden
 çıkan ışının aynı yüzeye tekrar çarpmasını ("shadow acne") önler.
+
+### `src/core/math/texture_placement.h`
+
+texture_placement.h — Dokunun yüzeydeki yeri: kaydırma, döndürme, tekrar. Tek kaynak: CPU malzemesi,
+yer değiştirme haritası, Vulkan gölgelendiricisi, gerçek zamanlı görünüm ve UV penceresi aynı matrisi kullanır.
 
 ### `src/core/math/transform.cpp`
 
@@ -743,6 +865,10 @@ gürültüyü temizler; albedo ve normal kanalları (AOV) verilirse dokuları ve
 kenarları çok daha iyi korur. OIDN derlemede yoksa yalnız 3×3 yumuşatma
 uygulanır (gerçek bir gürültü giderici değildir; arayüz bunu açıkça söyler).
 
+Cihaz: desteklenen bir NVIDIA kart (Turing ve sonrası) ve CUDA modülü varsa OIDN ekran kartında
+çalışır, yoksa CPU'da. Kartta çalışma anında hata (ör. VRAM yetmedi) aynı görüntüyü CPU'da yineler.
+PHOTON_OIDN_DEVICE=cpu ortam değişkeni CPU'yu zorlar.
+
 ### `src/engine/embree_accel.cpp`
 
 embree_accel.cpp — Sahne şekillerini Embree 4 geometrilerine çevirme (BLAS/TLAS instancing,
@@ -791,6 +917,10 @@ Bir örnek partisini [firstSample, firstSample + gpuCount) ve [firstSample + gpu
 ayrık dilimlerine bölerek Vulkan GPU ile CPU'yu aynı anda çalıştırır; dinamik EMA hız
 oranıyla iş yükünü otomatik dengeler ve Film / AovFilms / RenderPassFilms sonuçlarını birleştirir.
 
+### `src/engine/quality_preset.h`
+
+quality_preset.h — Son render'ın dört kalite basamağı. Sayılar elle değiştirilince "Özel" olur.
+
 ### `src/engine/render_device.cpp`
 
 render_device.cpp — CPU, Vulkan GPU (Compute/RT/Wavefront) ve Hibrit cihaz kaydı ve seçimi.
@@ -814,25 +944,6 @@ Cihazlar enumerateDevices() ile listelenir: CPU her zaman, NVIDIA GPU'lar CUDA s
 varsa (sürücü dinamik yüklenir, derlemede bağımlılık yok). Arka ucu bu derlemede olmayan
 cihazlar "kullanılamaz" olarak, nedeniyle birlikte listelenir: kullanıcı makinesinde
 neyin mümkün olduğunu görür (ör. GTX 1080: RT çekirdeği yok → OptiX/DXR yolu kapalı).
-
-### `src/engine/renderer.cpp`
-
-renderer.cpp — Piksel örnekleme, karo dağıtımı, iptal ve gürültü giderme akışı.
-
-### `src/engine/renderer.h`
-
-renderer.h — Karo tabanlı, çok iş parçacıklı render sürücüsü.
-
-Renderer kameradan her piksel için ışın üretir, integrator'e (path tracer)
-verir ve sonucu Film'e biriktirir. Temel işlem renderSamples(): her piksele
-[first, first + count) aralığındaki örnekler, karo karo (karo önce, sonra örnek:
-sahnenin o bölgesi önbellekte kalır; 1 örneklik pass'lere göre ~%7 hızlı). Örnekleyici
-(piksel, örnek indeksi)'ne göre deterministik olduğundan 8 örneklik bir parti, sekiz
-tek örneklik pass ile aynı görüntüyü verir. Üstündeki yardımcılar:
-  * render():            tüm örnekler tek partide (testler, basit kullanım)
-  * renderSamplePass():  piksel başına 1 örnek (viewport'un ilerlemeli pass'i)
-Uygulama ve CLI bunları doğrudan değil, RenderDevice + RenderSession üzerinden kullanır.
-Partiler `cancel` bayrağıyla satır düzeyinde durdurulabilir.
 
 ### `src/engine/render_session.cpp`
 
@@ -863,6 +974,25 @@ olmalıdır. Bir oturum tek iş parçacığından kullanılır.
 
 render_settings.h — Render kalite ve çıktı ayarları: çözünürlük, örnek sayısı, sekme
 sayısı, ton eşleme, pozlama, gürültü giderme. Viewport ve son render aynı yapıyı kullanır.
+
+### `src/engine/renderer.cpp`
+
+renderer.cpp — Piksel örnekleme, karo dağıtımı, iptal ve gürültü giderme akışı.
+
+### `src/engine/renderer.h`
+
+renderer.h — Karo tabanlı, çok iş parçacıklı render sürücüsü.
+
+Renderer kameradan her piksel için ışın üretir, integrator'e (path tracer)
+verir ve sonucu Film'e biriktirir. Temel işlem renderSamples(): her piksele
+[first, first + count) aralığındaki örnekler, karo karo (karo önce, sonra örnek:
+sahnenin o bölgesi önbellekte kalır; 1 örneklik pass'lere göre ~%7 hızlı). Örnekleyici
+(piksel, örnek indeksi)'ne göre deterministik olduğundan 8 örneklik bir parti, sekiz
+tek örneklik pass ile aynı görüntüyü verir. Üstündeki yardımcılar:
+  * render():            tüm örnekler tek partide (testler, basit kullanım)
+  * renderSamplePass():  piksel başına 1 örnek (viewport'un ilerlemeli pass'i)
+Uygulama ve CLI bunları doğrudan değil, RenderDevice + RenderSession üzerinden kullanır.
+Partiler `cancel` bayrağıyla satır düzeyinde durdurulabilir.
 
 ### `src/engine/scene.cpp`
 
@@ -912,9 +1042,15 @@ Sıfır Vulkan SDK bağımlılığıyla çalışır (vulkan_abi.h üzerinden din
   * Donanım RT (VK_KHR_ray_query + VK_KHR_acceleration_structure + VK_KHR_buffer_device_address):
     TriangleMesh başına önbellekli BLAS + tek TLAS (görünürlük maskeli) + ikincil BVH2 (küre/hareket).
   * Vulkan 1.1 Compute yedek yolu: tüm GPU'larda (GTX 1080 Pascal dahil) SAH BVH2 Megakernel.
-  * 4 aşamalı Wavefront yürütme: wf_gen → wf_intersect (RT/BVH2) → wf_shade → wf_shadow.
+  * 4 aşamalı Wavefront yürütme: wf_gen → wf_intersect → wf_shade → wf_shadow (RT ya da BVH2). Ekran
+    kartında Auto bunu seçer: RTX 3070'te megakernel'in ~2 katı hızlı ve ilk derlemesi daha kısa.
   * Artımlı güncelleme (F3.8): Materials → yalnız m_matBuf; Lights → yalnız m_lightBuf/m_linkBuf;
     Transforms → önbellekli BLAS'lar korunarak yalnız TLAS yeniden kurulur.
+  * Bellek: sahne, hızlandırma yapısı, kuyruklar ve çıktı VRAM'dedir. Ayrık kartta sistem belleğindeki
+    bir BVH her düğüm okumasında PCIe'den geçer. Yükleme ara tamponla, geri okuma CPU önbellekli
+    (HOST_CACHED) tamponla yapılır; VRAM yetmezse sistem belleğine düşülür.
+  * Gönderim: bir parti ~0.1 sn'lik parçalara bölünür. Windows ~2 sn süren tek bir gönderimde ekran
+    kartını sıfırlar (TDR); kısa parçalar masaüstünü akıcı tutar ve iptali hızlandırır.
 
 ### `src/geometry/bvh.cpp`
 
@@ -1046,6 +1182,17 @@ teğet enterpolasyonu. Mesh dışındaki bağımsız üçgenler (ör. alan ış�
 triangle.h — Tek üçgen şekli. Mesh dışındaki bağımsız üçgenler (alan ışığı dörtgenleri)
 bunu kullanır; mesh üçgenleri de isabet sonrası yüzey verisi için geçici olarak kurulur.
 
+### `src/geometry/uv_projection.cpp`
+
+uv_projection.cpp — UV üretme ve çözümleme (bkz. uv_projection.h).
+
+### `src/geometry/uv_projection.h`
+
+uv_projection.h — Bir üçgen ağına UV üretme (kutu, düzlem, silindir, küre) ve UV çözümlemesi.
+CAD/STL gibi UV'siz ya da UV'si bozuk parçalara doku konabilsin diye. Koordinatlar nesnenin yerel
+uzayında hesaplanıp köşelere yazılır: nesne taşınınca doku onunla gider (malzemedeki "Kutu"
+eşleme dünya uzayındadır, kayar). Dikişlerde köşeler çoğaltılır; normaller aynen kalır.
+
 ### `src/hydra/delegate_factory.h`
 
 delegate_factory.h — RenderDelegate'i motor başlıkları olmadan oluşturur. renderer_plugin.cpp,
@@ -1085,15 +1232,6 @@ render_delegate.cpp — hdPhoton render delegesi.
 
 render_delegate.h — hdPhoton render delegesi: prim fabrikası, render ayarları ve AOV varsayılanları.
 
-### `src/hydra/renderer_plugin.cpp`
-
-renderer_plugin.cpp — hdPhoton eklenti kaydı.
-
-### `src/hydra/renderer_plugin.h`
-
-renderer_plugin.h — hdPhoton'un Hydra eklenti girişi (plugInfo.json'daki "HdPhotonRendererPlugin").
-TfType adı plugInfo'daki adla birebir eşleşmeli: sınıf bu yüzden genel ad alanındadır.
-
 ### `src/hydra/render_pass.cpp`
 
 render_pass.cpp — hdPhoton render geçişi.
@@ -1102,6 +1240,15 @@ render_pass.cpp — hdPhoton render geçişi.
 
 render_pass.h — hdPhoton render geçişi: sahne, ayar, kamera ya da AOV değişince arka plan
 iş parçacığında render'ı yeniden başlatır ve renk tamponunu her partide günceller (aşamalı).
+
+### `src/hydra/renderer_plugin.cpp`
+
+renderer_plugin.cpp — hdPhoton eklenti kaydı.
+
+### `src/hydra/renderer_plugin.h`
+
+renderer_plugin.h — hdPhoton'un Hydra eklenti girişi (plugInfo.json'daki "HdPhotonRendererPlugin").
+TfType adı plugInfo'daki adla birebir eşleşmeli: sınıf bu yüzden genel ad alanındadır.
 
 ### `src/hydra/scene_state.cpp`
 
@@ -1320,6 +1467,10 @@ RGBA16_SFLOAT, RGBA32_SFLOAT, BC1/DXT1, BC3/DXT5) çözer.
 
 mtlx_exporter.cpp — Yerel MaterialX 1.39 (.mtlx) XML dışa aktarıcı uygulaması (F7.17).
 
+Malzemenin PBR ayarları (kanal, aralık, ters, renk çarpanı, tekrar ve döndürme, AO, DirectX normal,
+Specular/Glossiness) standart kütüphane düğümleriyle yazılır; dokuya dokunulmaz, hesap alıcı programda
+yapılır. Karşılığı olmayan özellikler MtlxExport::notes'ta sayılır, sessizce düşmez.
+
 ### `src/io/mtlx_exporter.h`
 
 mtlx_exporter.h — Yerel MaterialX 1.39 (.mtlx) XML dışa aktarıcısı (F7.17).
@@ -1505,6 +1656,13 @@ C tipi fotometri: dikey açı γ armatürün ekseninden (0° = nadir, aşağı; 
 yatay açı φ eksen etrafında. Dosya simetriyi son yatay açıyla bildirir: 0 → eksenel
 simetrik, 90 → dörtte bir, 180 → iki taraflı, 360 → tam.
 
+### `src/lights/light.h`
+
+light.h — Tüm ışık kaynaklarının ortak arayüzü (Light) ve örnek sonucu (LightSample).
+Path tracer her yüzey noktasında bir ışık seçip sampleLi ile ona doğru bir yön örnekler
+(next-event estimation, NEE). Tahminci: f · Li · |cos θ| / pdf. Bu yüzden pdf'in KATI AÇI
+(solid angle, sr⁻¹) cinsinden olması şart; alan ışıkları kendi alan pdf'lerini çevirip verir.
+
 ### `src/lights/light_bounds.cpp`
 
 light_bounds.cpp — Işık sınırlarının önem tahmini ve birleşimi (PBRT-v4 LightBounds,
@@ -1520,13 +1678,6 @@ Işık BVH'si her düğümde bunu tutar; bir yüzey noktası için importance() 
 buraya en fazla ne kadar ışık gönderebilir"in ucuz bir tahminidir: güç / uzaklık², noktanın
 yayım konisine ne kadar dışında kaldığına ve alıcının normaline göre kısılmış. Seçim olasılığı
 buna orantılı olunca yakındaki, bize bakan, güçlü ışık grupları daha sık örneklenir.
-
-### `src/lights/light.h`
-
-light.h — Tüm ışık kaynaklarının ortak arayüzü (Light) ve örnek sonucu (LightSample).
-Path tracer her yüzey noktasında bir ışık seçip sampleLi ile ona doğru bir yön örnekler
-(next-event estimation, NEE). Tahminci: f · Li · |cos θ| / pdf. Bu yüzden pdf'in KATI AÇI
-(solid angle, sr⁻¹) cinsinden olması şart; alan ışıkları kendi alan pdf'lerini çevirip verir.
 
 ### `src/lights/light_sampler.cpp`
 
@@ -1693,6 +1844,19 @@ ham soğurma katsayısı σ_a ile parametrelendirilebilir.
 
 label.cpp — Etiket görüntüsü yükleme ve nesne uzayındaki etiket ekseni. Bkz. label.h.
 
+### `src/materials/label.h`
+
+label.h — Etiketler (logo, çıkartma, ürün etiketi): bir malzemenin üstüne düzlemsel izdüşümle
+konan görüntü katmanları (KeyShot "Labels", V-Ray "Decal").
+
+Etiket malzemeye aittir ve parçanın NESNE uzayında tanımlıdır: merkez, yüzey normali (izdüşüm
+doğrultusu), yukarı yönü ve genişliği. Böylece parça taşınınca etiket onunla gider; aynı malzemeyi
+paylaşan parçaların her biri etiketi kendi uzayında alır. Render derlemesi (scene_graph) etiketli
+malzemeyi parçanın dünya dönüşümüyle LabeledMaterial'a (labeled_material.h) sarar.
+
+Görüntünün alfası kapsamadır: saydam yerde alttaki malzeme görünür. Etiket yüzeyi kendi malzemesidir
+(kâğıt, metal folyo: pürüzlülük / metaliklik / speküler); alttaki cam ya da boya etikete karışmaz.
+
 ### `src/materials/labeled_material.cpp`
 
 labeled_material.cpp — Etiket izdüşümü ve kesişimde malzeme seçimi. Bkz. labeled_material.h.
@@ -1708,19 +1872,6 @@ kapsamada (yumuşak alfa kenarı, yarı saydam etiket) seçim noktanın karması
 beklenen değer "üstüne koyma" (over) karışımının kendisidir (PBRT-v4 MixMaterial ile aynı yol).
 Bu yüzden etiket her malzemenin üstüne konabilir (cam şişe, krom, kumaş) ve integratör tek bir
 BSDF görür; delta loblar, ortam takibi ve geçirgen gölgeler alttaki malzemede olduğu gibi kalır.
-
-### `src/materials/label.h`
-
-label.h — Etiketler (logo, çıkartma, ürün etiketi): bir malzemenin üstüne düzlemsel izdüşümle
-konan görüntü katmanları (KeyShot "Labels", V-Ray "Decal").
-
-Etiket malzemeye aittir ve parçanın NESNE uzayında tanımlıdır: merkez, yüzey normali (izdüşüm
-doğrultusu), yukarı yönü ve genişliği. Böylece parça taşınınca etiket onunla gider; aynı malzemeyi
-paylaşan parçaların her biri etiketi kendi uzayında alır. Render derlemesi (scene_graph) etiketli
-malzemeyi parçanın dünya dönüşümüyle LabeledMaterial'a (labeled_material.h) sarar.
-
-Görüntünün alfası kapsamadır: saydam yerde alttaki malzeme görünür. Etiket yüzeyi kendi malzemesidir
-(kâğıt, metal folyo: pürüzlülük / metaliklik / speküler); alttaki cam ya da boya etikete karışmaz.
 
 ### `src/materials/lambertian.cpp`
 
@@ -1759,6 +1910,16 @@ mirror.cpp — Delta yansıma: wi = yansıma(wo), ağırlık = reflectance.
 
 mirror.h — Mükemmel ayna: gelen ışık tek bir yöne (yansıma yönüne) gider.
 BRDF bir Dirac deltasıdır: isDelta() true, eval/pdf 0 döner, ışık yalnız sample() ile izlenir.
+
+### `src/materials/pbr_maps.cpp`
+
+pbr_maps.cpp — Kanal ayırma ve yükseklikten normal üretme.
+
+### `src/materials/pbr_maps.h`
+
+pbr_maps.h — PBR iş akışları: dokuların nasıl okunacağı (kanal, aralık, normal biçimi), Specular/Glossiness
+ve taban dışındaki haritalar (AO, kabartma, vernik, geçirgenlik...). DisneyMaterial ve MaterialPreset aynı
+yapıyı taşır; CPU, Vulkan ve gerçek zamanlı görünüm aynı değerleri okur.
 
 ### `src/python/photon_c.cpp`
 
@@ -1858,6 +2019,15 @@ stratified_sampler.h — Tabakalı (jittered) örnekleyici: alanı nx × ny hüc
 hücreye bir örnek düşürür. Örnek sayısı nx·ny ile sabittir; sayı önceden bilinmeyen
 ilerlemeli render'da Owen-karıştırmalı Sobol daha uygundur.
 
+### `src/scene/arrange.cpp`
+
+
+### `src/scene/arrange.h`
+
+arrange.h — Sahnedeki nesneleri dizme yardımcıları: hizalama, eşit aralıklı dağıtma, dizi (sıra,
+ızgara, çember) ve taşırken komşulara yapışma (akıllı kılavuzlar). Hepsi sınır kutuları ve dünya
+matrisleri üzerinde saf işlevlerdir (arayüz yok); uygulama ui_arrange.cpp'de kullanır.
+
 ### `src/scene/camera_animation.cpp`
 
 camera_animation.cpp — Hermite ara değerleme ve JSON.
@@ -1942,6 +2112,28 @@ bozulmaz. Merkezler her uygulamada birleşik halde ölçülür, sonuç yalnız a
 Kural: bir patlatma kökü tüm alt ağacının sahibidir. Kök uygulanınca alt ağaçtaki eski ötelemeler
 kaldırılır ve iç içe kökler kapatılır (iç içe patlatma için "Kademeli" seviye vardır).
 
+### `src/scene/image_styles.cpp`
+
+image_styles.cpp — Hazır görüntü stilleri, kullanıcı stillerinin dosyası ve küçük resimleri.
+
+### `src/scene/image_styles.h`
+
+image_styles.h — Tek tıkla uygulanan görüntü stilleri (KeyShot'ın "Image Styles"ı, Lumion'un stilleri):
+ton eğrisi + görüntüleyici ayarları. Pozlamaya dokunmaz: o sahnenin ışığına bağlıdır, stil değil.
+
+### `src/scene/light_mix.cpp`
+
+light_mix.cpp — Işık karışımının kanalları, nötr sahne kopyası ve kazançların ışıklara işlenmesi.
+
+### `src/scene/light_mix.h`
+
+light_mix.h — Canlı ışık karışımı: ışıkların şiddeti ve rengi render sırasında, birikimi
+sıfırlamadan ayarlanır (Corona ve V-Ray'in "LightMix"i). Her ışık (ya da aynı EXR grubundaki
+ışıklar) bir kanaldır; viewport her kanalı ayrı biriktirir ve ekrandaki görüntü
+Σ kazanç · kanal olur. Kazançlar belgede durur (LightDesc::mixGain / mixTint,
+EnvironmentDesc::mixGain): karışım kapalıyken, son render'da ve CLI'da ışığa çarpan olarak
+girer, yani her yol aynı görüntüyü verir.
+
 ### `src/scene/look.cpp`
 
 look.cpp — Varyasyonları kaydetme, uygulama ve toplu render dosya adları. Bkz. look.h.
@@ -1992,6 +2184,24 @@ parametreler. Kütüphane panelinde küçük resimleriyle listelenir; bir parça
 sürüklenince createMaterial() ile gerçek bir Material nesnesine dönüşür.
 Dokusuz preset'lerin çoğu scripts/gen_material_library.py ile üretilir (<n>g_*.json); "tags"
 İngilizce arama sözcükleridir, presetMatchesSearch bunlarla birlikte Türkçe katlamalı arar.
+
+### `src/scene/material_package.cpp`
+
+material_package.cpp — .photonmat yazma ve okuma.
+
+### `src/scene/material_package.h`
+
+material_package.h — Tek dosyada malzeme (.photonmat): malzeme.json ve kullandığı dokular bir ZIP içinde.
+Malzemeyi başka bir bilgisayara ya da ekip arkadaşına vermek için.
+
+### `src/scene/material_starters.cpp`
+
+material_starters.cpp — Başlangıç malzemeleri tablosu.
+
+### `src/scene/material_starters.h`
+
+material_starters.h — Malzeme atölyesinde "nereden başlayalım?" sorusunun yanıtları: her biri türünün doğru
+fiziksel ayarlarıyla gelir, kullanıcı rengi ve dokuyu değiştirerek kendi malzemesine ulaşır.
 
 ### `src/scene/material_template.cpp`
 
@@ -2163,6 +2373,25 @@ Her düğümün hiç tekrar kullanılmayan bir kimliği (uid) vardır: seçim, g
 ve viewport'ta tıklayarak seçme bu kimlikle çalışır; ham işaretçiler silinen
 düğümlerde sarkık (dangling) kalacağı için saklanmaz.
 
+### `src/scene/texture_set.cpp`
+
+texture_set.cpp — Doku adlarını sözcüklere ayırıp görev tablosunda arama.
+
+### `src/scene/texture_set.h`
+
+texture_set.h — Doku setini dosya adlarından tanıma: Substance, Poly Haven, ambientCG, Megascans, Unreal ve
+Unity adlandırmaları, paketli dokular (ORM, ARM, MaskMap), Metal/Pürüzlülük ve Specular/Glossiness.
+
+### `src/scene/texture_slots.cpp`
+
+texture_slots.cpp — Yuva ↔ malzeme alanı eşlemesi ve harita atarken yapılan otomatik ayarlar.
+
+### `src/scene/texture_slots.h`
+
+texture_slots.h — Malzemenin doku yuvaları tek listede: arayüz, sürükle-bırak ve eşzamansız yükleme hepsi
+buradan geçer. Harita atanınca kanal, normal yönü ve parlaklık terslemesi dosya adından (yön, ad söylemiyorsa
+görüntünün kendisinden) kurulur; kapalı duran katman açılır, yani atanan doku hemen görünür.
+
 ### `src/scene/transform_animation.cpp`
 
 transform_animation.cpp — TransformTrack anahtar kare değerlendirmesi (Catmull-Rom + SLERP).
@@ -2193,6 +2422,17 @@ OpenUSD SDK bağımlılığı olmadan doğrudan USDA 1.0 metni üretir: düğüm
 (Xform/Mesh/Sphere), UsdPreviewSurface malzemeleri, UsdLux ışıkları (RectLight, DiskLight,
 SphereLight, CylinderLight, DistantLight, DomeLight), kamera ve zaman örnekli (timeSamples)
 dönüşüm / kamera animasyonu.
+
+### `src/ui/brand.cpp`
+
+brand.cpp — İşaretin çizimi. Ölçüler 100 birimlik karede: yörünge yarıçapı 33, iz kalınlığı 1,5 → 16,
+baş yarıçapı 11, iz −15° → 310° (scripts/gen_brand.ps1 ile aynı).
+
+### `src/ui/brand.h`
+
+brand.h — PhotonEngine'in işareti: bir kürenin çevresinde dönen ışık ve incelen izi.
+Vektör olarak çizilir (her boyutta keskin) ve döndürülünce yükleme göstergesi olur. Dosya hâli
+(simge, PNG, SVG) scripts/gen_brand.ps1 ile aynı ölçülerden üretilir.
 
 ### `src/ui/drag_drop.h`
 
@@ -2242,7 +2482,8 @@ theme.h — Arayüzün renk paleti, yazı tipleri ve ImGui stil ayarları.
 
 Tüm renkler tek yerde (Palette) tanımlıdır; paneller sabit renk yazmak yerine
 buradaki adlandırılmış renkleri kullanır. Tek vurgu rengi (turuncu, "foton")
-yalnız ana eylemlerde ve seçimde görünür; geri kalan her şey nötr gri tonlar.
+yalnız ana eylemde ve seçili olanda görünür; başlık ve süs için kullanılmaz.
+Yüzeyler dört basamaktır: çerçeve (bg0) < panel (bg1) < girdi ve kart (bg2) < üzerine gelme (bg3).
 
 ### `src/ui/widgets.cpp`
 
