@@ -124,7 +124,8 @@ Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tam
 | F4.37 | LightMix, çekim şeridi, görüntü geçmişi ve A/B karşılaştırma, görüntü stilleri, kalite basamakları | Tamamlandı |
 | F4.38 | Kendi malzemeleri: atölye, iki PBR iş akışı, doku setinden malzeme, `.photonmat`, MaterialX dışa aktarma | Tamamlandı |
 | F4.39 | Bölge render, histogram, geçmişi diske yazma, dörtlü karşılaştırma | Tamamlandı |
-| F4.40 | Kullanıcı malzemelerinde UDIM; malzeme düğüm grafiği | Açık |
+| F4.40 | Kullanıcı malzemelerinde UDIM | Tamamlandı |
+| F4.41 | Malzeme düğüm grafiği | Açık |
 
 ## 6. Sağlamlık ve teknik borç
 

@@ -1,6 +1,7 @@
 // texture_set.cpp — Doku adlarını sözcüklere ayırıp görev tablosunda arama.
 #include "scene/texture_set.h"
 
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 
 #include <algorithm>
@@ -81,7 +82,7 @@ bool allDigits(const std::string& w) { return !w.empty() && std::all_of(w.begin(
 /// Görevden sonra gelebilen, anlam taşımayan sözcükler: çözünürlük, biçim, normal yönü, sürüm.
 bool isNoise(const std::string& w) {
     static const char* const kWords[] = {"gl", "ogl", "opengl", "dx", "directx", "d3d", "jpg", "jpeg", "png", "tga", "tif", "tiff", "exr", "8b", "16b", "8bit", "16bit",
-                                         "srgb", "raw", "linear", "acescg", "utility", "map", "tex", "texture", "lod0", "seamless", "tile", "tiled", "s", "l", "xl"};
+                                         "srgb", "raw", "linear", "acescg", "utility", "map", "tex", "texture", "lod0", "seamless", "tile", "tiled", "s", "l", "xl", "udim"};
     if (std::any_of(std::begin(kWords), std::end(kWords), [&](const char* k) { return w == k; })) return true;
     if (w.size() >= 2 && w.back() == 'k' && allDigits(w.substr(0, w.size() - 1))) return true; // 2k, 16k
     if (w.size() >= 2 && w[0] == 'v' && allDigits(w.substr(1))) return true;                   // v2
@@ -168,7 +169,7 @@ TextureRole textureRoleFromName(const std::string& path, std::string* stem, bool
 std::vector<TextureSet> recognizeTextureSets(const std::vector<std::string>& paths) {
     std::map<std::string, TextureSet> sets;
     std::map<std::string, std::string> normalKind; // set → "gl", "dx", ""
-    for (const std::string& path : paths) {
+    for (const std::string& path : collapseUdim(paths)) {
         std::string stem;
         bool dx = false, gl = false;
         const TextureRole role = textureRoleFromName(path, &stem, &dx, &gl);
@@ -220,6 +221,9 @@ std::vector<std::string> imagesInFolder(const std::string& folder) {
 }
 
 bool detectDirectXNormal(const Image& normal, float* confidence) {
+    if (const Image::UdimGrid* g = normal.udim()) // karoların hepsi aynı programdan çıkar: ilki yeter
+        for (const auto& t : g->tiles)
+            if (t) return detectDirectXNormal(*t, confidence);
     const int w = normal.width(), h = normal.height();
     if (confidence) *confidence = 0.0f;
     if (w < 32 || h < 32) return false;

@@ -587,7 +587,25 @@ void Application::drawUvEditor() {
             }
     }
     const TextureMatrix tm = d->textureTransform();
-    if (const unsigned int tex = m_raster.previewTexture(maps[shown].image, maps[shown].srgb)) {
+    const Image::UdimGrid* udim = maps[shown].image ? maps[shown].image->udim() : nullptr;
+    if (const unsigned int tex = m_raster.previewTexture(maps[shown].image, maps[shown].srgb); tex && udim) {
+        // Doku bütün karoların özetidir: u ∈ [0, sütun], v ∈ [1 − satır, 1].
+        const float cols = static_cast<float>(udim->cols), top = 1.0f - static_cast<float>(udim->rows);
+        const Vec2f c[4] = {{0.0f, top}, {cols, top}, {cols, 1.0f}, {0.0f, 1.0f}};
+        ImVec2 s[4];
+        for (int i = 0; i < 4; ++i) s[i] = toScreen(tm.applyInverse(c[i]));
+        dl->AddImageQuad(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), s[0], s[1], s[2], s[3], ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1),
+                         IM_COL32(255, 255, 255, 210));
+        for (int r = 0; r < udim->rows; ++r)
+            for (int col = 0; col < udim->cols; ++col) {
+                const bool have = udim->tiles[static_cast<size_t>(r) * static_cast<size_t>(udim->cols) + static_cast<size_t>(col)] != nullptr;
+                const ImVec2 at = toScreen(tm.applyInverse(Vec2f(static_cast<float>(col), static_cast<float>(-r))));
+                const std::string label = std::to_string(1001 + col + 10 * r) + (have ? "" : " yok");
+                const ImVec2 size = ImGui::CalcTextSize(label.c_str());
+                dl->AddRectFilled(ImVec2(at.x + 4.0f, at.y + 4.0f), ImVec2(at.x + size.x + 14.0f, at.y + size.y + 8.0f), IM_COL32(0, 0, 0, 150), 4.0f);
+                dl->AddText(ImVec2(at.x + 9.0f, at.y + 6.0f), have ? IM_COL32_WHITE : ui::col(pal.textFaint), label.c_str());
+            }
+    } else if (tex) {
         const ImVec2 c[4] = {p0, ImVec2(p1.x, p0.y), p1, ImVec2(p0.x, p1.y)};
         ImVec2 t[4];
         for (int i = 0; i < 4; ++i) {

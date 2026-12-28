@@ -57,7 +57,8 @@ struct TextureSet {
 };
 
 /// Dosyaları ortak adlarına göre setlere ayırır ve her birinin görevini adından bulur. Aynı görevde birden çok
-/// dosya varsa çözünürlüğü yüksek olan kalır; OpenGL ve DirectX normali birlikteyse OpenGL alınır.
+/// dosya varsa çözünürlüğü yüksek olan kalır; OpenGL ve DirectX normali birlikteyse OpenGL alınır. UDIM karoları
+/// tek dosya sayılır (yolu "<UDIM>" desenidir).
 std::vector<TextureSet> recognizeTextureSets(const std::vector<std::string>& paths);
 
 /// Klasördeki resim dosyaları (alt klasörlere inmez), ada göre sıralı.

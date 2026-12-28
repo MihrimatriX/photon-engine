@@ -3,6 +3,7 @@
 #include "app/application.h"
 #include "app/ui_common.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 #include "io/mtlx_exporter.h"
 #include "materials/disney.h"
@@ -449,7 +450,8 @@ void Application::openTextureSets(const std::vector<std::string>& images) {
         if (!n || set.normalFromName) continue;
         const std::string path = n->path;
         runAsync("Normal haritası inceleniyor", [this, path]() -> std::function<void()> {
-            const auto img = loadImageLDR(path, TextureEncoding::Linear);
+            const std::vector<std::string> files = textureFiles(path);
+            const auto img = files.empty() ? std::nullopt : loadImageLDR(files.front(), TextureEncoding::Linear);
             const bool dx = img && detectDirectXNormal(*img);
             return [this, path, dx] {
                 for (TextureSet& s : m_texSets.sets)
@@ -571,7 +573,7 @@ void Application::drawTextureSetsWindow() {
             const float nameW = ImGui::GetContentRegionAvail().x - comboW - 10.0f, x = ImGui::GetCursorPosX();
             ImGui::SetCursorPosY(rowY);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(off ? pal.textFaint : pal.text, "%s", ui::Elide(ui::fileName(f.path), nameW).c_str());
+            ImGui::TextColored(off ? pal.textFaint : pal.text, "%s", ui::Elide(ui::textureLabel(f.path), nameW).c_str());
             ImGui::SameLine();
             ImGui::SetCursorPosX(x + nameW + 10.0f);
             ImGui::SetNextItemWidth(comboW);

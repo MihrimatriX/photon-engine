@@ -625,6 +625,8 @@ image.h — RGB görüntü: dokular, ortam (HDR) haritaları, çözülmüş rend
   - U8Srgb / U8Linear: 24-bit 8-bit RGB + 256 girişli LUT (~4× RAM tasarrufu; LDR dokular).
 İsteğe bağlı mipmap piramidi (buildMipmaps / sampleMip) ışın konisi LOD için doğrusal
 ışıkta 2×2 kutu süzgeciyle kurulur.
+UDIM setinde (fromUdim) örnekleme karolardan yapılır; görüntünün kendi pikselleri bütün karoların küçük bir
+özetidir: küçük resim, UV penceresi ve gerçek zamanlı görünüm onu tek doku gibi kullanır.
 
 ### `src/core/image/image_io.cpp`
 
@@ -690,6 +692,16 @@ tone_mapping.h — HDR (sınırsız parlaklık) görüntüyü ekranın [0,1] ara
 Path tracer fiziksel radyans üretir: güneşli bir pencere 1000, gölge 0.01 olabilir.
 Ekran yalnız 0..1 gösterebildiği için bir "ton eşleme" eğrisi gerekir.
 Sıra: pozlama (EV, 2^EV ile çarpım) → eğri → sRGB kodlama (OETF) → 8 bit.
+
+### `src/core/image/udim.cpp`
+
+udim.cpp — Karo dosyalarını klasör listesinden bulma.
+
+### `src/core/image/udim.h`
+
+udim.h — UDIM doku setleri: "deri_<UDIM>.png" deseni diskteki deri_1001.png, deri_1002.png... karolarını
+anlatır. Malzeme, proje ve paket deseni tek bir dosya yolu gibi taşır; dosyaya inen her yer buradan geçer.
+Karo numarası 1001 + sütun + 10 · satır; satırlar UV'de yukarı doğru artar.
 
 ### `src/core/image/uv_checker.cpp`
 

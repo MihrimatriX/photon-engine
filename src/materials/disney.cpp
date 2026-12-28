@@ -12,15 +12,20 @@
 #include "materials/microfacet.h"
 #include "materials/fresnel.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "core/math/frame.h"
 #include "core/platform/path.h"
 #include "core/math/utils.h"
 #include "core/sampling/sampling.h"
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 namespace photon {
@@ -653,6 +658,38 @@ std::shared_ptr<Image> readMapFile(const std::string& path, TextureEncoding enco
     return nullptr;
 }
 
+/// UDIM seti: karolar koşut okunur (her biri kendi önbelleğinden), set görüntüsü karolar aynı kaldıkça paylaşılır.
+std::shared_ptr<Image> loadUdim(const std::string& pattern, const std::function<std::shared_ptr<Image>(const std::string&)>& loadTile) {
+    const std::vector<UdimFile> files = udimFiles(pattern);
+    if (files.empty()) return nullptr;
+    std::vector<std::pair<int, std::shared_ptr<const Image>>> tiles(files.size());
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t i; (i = next.fetch_add(1)) < files.size();) tiles[i] = {files[i].number, loadTile(files[i].path)};
+    };
+    // Karo başına çözme belleği (4K: 64 MB) yüzünden iş parçacığı sayısı sınırlı.
+    const size_t count = std::min<size_t>({files.size(), 6, std::max(1u, std::thread::hardware_concurrency() / 2)});
+    std::vector<std::thread> pool;
+    for (size_t i = 1; i < count; ++i) pool.emplace_back(work);
+    work();
+    for (std::thread& t : pool) t.join();
+
+    static std::mutex mutex;
+    static std::map<std::vector<std::pair<int, const Image*>>, std::weak_ptr<Image>> sets;
+    std::vector<std::pair<int, const Image*>> key;
+    for (const auto& [number, img] : tiles) key.emplace_back(number, img.get());
+    std::lock_guard<std::mutex> lock(mutex);
+    // Karolar yaşadığı sürece adresleri değişmez; set de karoları tuttuğundan canlı girişin anahtarı geçerlidir.
+    std::weak_ptr<Image>& slot = sets[key];
+    if (auto have = slot.lock()) return have;
+    Image image = Image::fromUdim(tiles);
+    if (image.width() <= 0) return nullptr;
+    auto made = std::make_shared<Image>(std::move(image));
+    slot = made;
+    for (auto it = sets.begin(); it != sets.end();) it = it->second.expired() ? sets.erase(it) : std::next(it);
+    return made;
+}
+
 } // namespace
 
 // Aynı dosyayı kullanan malzemeler görüntüyü paylaşır (yükleme bir kez, bellek bir kez). Görüntü
@@ -660,6 +697,7 @@ std::shared_ptr<Image> readMapFile(const std::string& path, TextureEncoding enco
 // Anahtarda değişiklik zamanı ve boyut var: dosya değişince yeniden okunur.
 std::shared_ptr<Image> DisneyMaterial::loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe) {
     if (path.empty()) return nullptr;
+    if (isUdimPattern(path)) return loadUdim(path, [&](const std::string& tile) { return loadMap(tile, encoding, recipe); });
     // Türetilmiş görüntü (kanal, ters, kabartma) kaynağından kurulur ve onun gibi önbelleklenir.
     auto read = [&]() -> std::shared_ptr<Image> {
         if (recipe.plain()) return readMapFile(path, encoding);
@@ -769,7 +807,11 @@ void DisneyMaterial::setOpacityMap(const std::string& p) {
         m_opacityTex = loadScalar(p, m_pbr.opacityChannel, false, MapChannel::R);
         return;
     }
-    if (auto mask = loadOpacityImage(p)) m_opacityTex = std::make_shared<Image>(std::move(*mask));
+    auto load = [](const std::string& file) -> std::shared_ptr<Image> {
+        auto mask = loadOpacityImage(file);
+        return mask ? std::make_shared<Image>(std::move(*mask)) : nullptr;
+    };
+    m_opacityTex = isUdimPattern(p) ? loadUdim(p, load) : load(p);
 }
 
 namespace {
@@ -827,8 +869,7 @@ namespace {
 Color3f sampleTex(const Image& img, const Vec2f& uv, const SurfaceInteraction& si, float texScale) {
     if (si.rayFootprint > 0.0f && img.hasMipmaps()) {
         const float density = si.uvDensity > 0.0f ? si.uvDensity : 1.0f;
-        const float texelExtent = std::sqrt(static_cast<float>(img.width()) * static_cast<float>(img.height()));
-        const float footprintTexels = si.rayFootprint * density * texScale * texelExtent;
+        const float footprintTexels = si.rayFootprint * density * texScale * img.texelExtent();
         const float lod = footprintTexels > 1.0f ? std::log2(footprintTexels) : 0.0f;
         return img.sampleMip(uv.x, uv.y, lod);
     }

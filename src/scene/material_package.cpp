@@ -1,6 +1,7 @@
 // material_package.cpp — .photonmat yazma ve okuma.
 #include "scene/material_package.h"
 
+#include "core/image/udim.h"
 #include "core/io/zip.h"
 #include "core/platform/path.h"
 
@@ -41,24 +42,33 @@ bool isMaterialPackage(const std::string& path) { return lowerExt(pathFromUtf8(p
 
 bool exportMaterialPackage(const MaterialPreset& preset, const std::string& path, std::string* error) {
     MaterialPreset p = preset;
-    std::vector<std::pair<std::string, std::string>> files; // kaynak yol → paketteki ad
+    std::vector<std::pair<std::string, std::string>> files;  // kaynak dosya → paketteki ad
+    std::vector<std::pair<std::string, std::string>> packed; // malzemedeki yol (UDIM'de desen) → paketteki ad
     for (auto& [key, map] : presetMapSlots(p)) {
         if (map->empty()) continue;
-        const auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.first == *map; });
+        const auto it = std::find_if(packed.begin(), packed.end(), [&](const auto& f) { return f.first == *map; });
         std::string name;
-        if (it != files.end()) {
+        if (it != packed.end()) {
             name = it->second;
         } else {
-            std::error_code ec;
-            if (!fs::is_regular_file(pathFromUtf8(*map), ec)) {
+            const std::vector<std::string> sources = textureFiles(*map);
+            if (sources.empty()) {
                 if (error) *error = "Doku bulunamadı: " + *map;
                 return false;
             }
-            name = "textures/" + std::to_string(files.size() + 1) + lowerExt(pathFromUtf8(*map));
-            // Okunur ad da kalsın; güvensiz karakter varsa yalnız sıra numarası.
-            const std::string nice = "textures/" + std::to_string(files.size() + 1) + "_" + pathToUtf8(pathFromUtf8(*map).filename());
-            if (isSafeZipEntryName(nice)) name = nice;
-            files.emplace_back(*map, name);
+            const std::string prefix = "textures/" + std::to_string(files.size() + 1);
+            const bool udim = isUdimPattern(*map);
+            // Okunur ad da kalsın; güvensiz karakter varsa yalnız sıra numarası (UDIM'de karo numarasıyla).
+            const std::string leaf = "_" + pathToUtf8(pathFromUtf8(udim ? udimTilePath(*map, 1001) : *map).filename());
+            const bool nice = isSafeZipEntryName(prefix + leaf);
+            if (udim) {
+                name = prefix + (nice ? "_" + pathToUtf8(pathFromUtf8(*map).filename()) : std::string("_") + kUdimToken + lowerExt(pathFromUtf8(sources.front())));
+                for (const UdimFile& t : udimFiles(*map)) files.emplace_back(t.path, udimTilePath(name, t.number));
+            } else {
+                name = prefix + (nice ? leaf : lowerExt(pathFromUtf8(*map)));
+                files.emplace_back(*map, name);
+            }
+            packed.emplace_back(*map, name);
         }
         *map = name;
     }
@@ -114,19 +124,28 @@ std::string importMaterialPackage(const std::string& path, MaterialLibrary& libr
         if (map->empty()) continue;
         std::string name = *map;
         std::replace(name.begin(), name.end(), '\\', '/');
-        const ZipReader::Entry* t = zip.find(name);
-        // Paketin dışını gösteren yol (mutlak ya da eksik) kabul edilmez; resim olmayan dosya çıkarılmaz.
-        if (!t || t->uncompressed > kMaxTexture || !isImage(pathFromUtf8(name))) return fail("Paketteki doku eksik: " + name);
-        const fs::path out = tmp / pathFromUtf8(name).filename();
-        std::error_code ec;
-        if (!fs::exists(out, ec)) {
-            if (!zip.read(*t, bytes, error)) return fail("Paketteki doku okunamadı: " + name);
+        std::vector<std::string> entries;
+        if (isUdimPattern(name)) {
+            for (int n = 1001; n <= 1999; ++n)
+                if (std::string tile = udimTilePath(name, n); zip.find(tile)) entries.push_back(std::move(tile));
+        } else {
+            entries.push_back(name);
+        }
+        if (entries.empty()) return fail("Paketteki doku eksik: " + name);
+        for (const std::string& entry : entries) {
+            const ZipReader::Entry* t = zip.find(entry);
+            // Paketin dışını gösteren yol (mutlak ya da eksik) kabul edilmez; resim olmayan dosya çıkarılmaz.
+            if (!t || t->uncompressed > kMaxTexture || !isImage(pathFromUtf8(entry))) return fail("Paketteki doku eksik: " + entry);
+            const fs::path out = tmp / pathFromUtf8(entry).filename();
+            std::error_code ec;
+            if (fs::exists(out, ec)) continue;
+            if (!zip.read(*t, bytes, error)) return fail("Paketteki doku okunamadı: " + entry);
             fs::create_directories(tmp, ec);
             std::ofstream f(out, std::ios::binary);
             f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             if (!f) return fail("Doku yazılamadı");
         }
-        *map = pathToUtf8(out);
+        *map = pathToUtf8(tmp / pathFromUtf8(name).filename());
     }
     p.user = false; // yeni kimlik alsın
     p.file.clear();

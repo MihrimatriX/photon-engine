@@ -17,6 +17,7 @@ target_sources(photon_core PRIVATE
     image/histogram.cpp
     image/image.cpp
     image/image_io.cpp
+    image/udim.cpp
     image/cryptomatte.cpp
     image/tone_mapping.cpp
     image/imager.cpp

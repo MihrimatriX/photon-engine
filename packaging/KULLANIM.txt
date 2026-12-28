@@ -40,6 +40,8 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
     "Kütüphaneye kaydet" deyin. Her ayarın yanındaki resim düğmesi o ayara doku bağlar.
   - Yanındaki ok > "Doku setinden…": klasörü seçin; renk, normal, pürüzlülük, metalik, AO, opaklık haritaları
     dosya adından tanınır (ORM / ARM / MaskMap paketleri dahil).
+  - UDIM: setin bir karosunu seçin (deri_1001.png); kalanı adından bulunur. Tek dosya olarak kullanmak için
+    doku adına sağ tıklayın.
   - İş akışı "Metal" ya da "Specular" olabilir. Normal haritası ters görünüyorsa OpenGL / DirectX'i değiştirin.
   - Sağ tık > "Dışa aktar…" dokuları içinde tek dosya (.photonmat), "MaterialX olarak aktar…" diğer programlar
     için .mtlx yazar. MaterialX dokuları dosyanın yanındaki "<ad>_dokular" klasöründedir; ikisini birlikte taşıyın.

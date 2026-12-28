@@ -250,6 +250,17 @@ void main() {
 // Ortam, SH ışınımı ve ekran dönüşümü: yüzey ve arka plan gölgelendiricilerinde ortak.
 // equirect(): directionToEquirect ile aynı (phi = atan2(−z, x) + π). display(): beyaz dengesi,
 // pozlama ve viewport'un ton eşleme LUT'u (log2 shaper; realtime_scene.h ToneLut).
+/// Malzeme dokusu okuma. UDIM setinde doku bütün karoların özetidir (Image::fromUdim): uv ızgaraya bölünür.
+const char* kMapTexSrc = R"(
+uniform vec2 uUdim[9]; // doku başına UDIM sütun ve satırı; 0: sıradan doku
+vec4 mapTex(sampler2D t, int slot, vec2 uv) {
+    vec2 n = uUdim[slot];
+    if (n.x < 0.5) return texture(t, uv);
+    vec2 a = vec2(uv.x, uv.y + n.y - 1.0) / n; // en üst satır dokunun üstünde
+    vec4 c = texture(t, a);
+    return any(lessThan(a, vec2(0.0))) || any(greaterThan(a, vec2(1.0))) ? textureLod(t, vec2(0.5), 20.0) : c;
+}
+)";
 const char* kRealtimeCommonSrc = R"(
 const float PI = 3.14159265359;
 uniform sampler2D tEnv;
@@ -635,34 +646,34 @@ void main() {
     }
     uv = vec2(dot(uTexM.xy, uv), dot(uTexM.zw, uv)) + uTexT;
     float alpha = uOpacity;
-    if ((uMaps & 32) != 0) alpha *= texture(tOpacity, uv).r;
+    if ((uMaps & 32) != 0) alpha *= mapTex(tOpacity, 4, uv).r;
     if (alpha <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
-    if ((uMaps & 1) != 0) base = texture(tAlbedo, uv).rgb * uMapTint;
-    if ((uMaps & 2) != 0) rough = max(0.001, uMapRange.x + uMapRange.y * texture(tRough, uv).g);
-    if ((uMaps & 4) != 0) metal = clamp(uMapRange.z + uMapRange.w * texture(tMetal, uv).b, 0.0, 1.0);
+    if ((uMaps & 1) != 0) base = mapTex(tAlbedo, 0, uv).rgb * uMapTint;
+    if ((uMaps & 2) != 0) rough = max(0.001, uMapRange.x + uMapRange.y * mapTex(tRough, 1, uv).g);
+    if ((uMaps & 4) != 0) metal = clamp(uMapRange.z + uMapRange.w * mapTex(tMetal, 2, uv).b, 0.0, 1.0);
     float specVal = uSpec;
     float coat = uCoat;
     if ((uMaps & 64) != 0) {
         vec3 spec = uSpecF;
 #ifdef EXTRA_MAPS
-        if ((uMaps & 128) != 0) spec *= texture(tSpecColor, uv).rgb;
+        if ((uMaps & 128) != 0) spec *= mapTex(tSpecColor, 5, uv).rgb;
 #endif
         specGlossToMetalRough(base, spec, base, metal);
         specVal = 0.5;
     }
 #ifdef EXTRA_MAPS
-    if ((uMaps & 256) != 0) base *= 1.0 - uMapNormal.w * (1.0 - texture(tAo, uv).r);
-    if ((uMaps & 1024) != 0) coat *= texture(tCoat, uv).r;
+    if ((uMaps & 256) != 0) base *= 1.0 - uMapNormal.w * (1.0 - mapTex(tAo, 6, uv).r);
+    if ((uMaps & 1024) != 0) coat *= mapTex(tCoat, 8, uv).r;
 #endif
     if ((uMaps & (8 | 512)) != 0) {
         vec3 t = vec3(0.0, 0.0, 1.0);
         if ((uMaps & 8) != 0) {
-            t = texture(tNormal, uv).rgb * 2.0 - 1.0;
+            t = mapTex(tNormal, 3, uv).rgb * 2.0 - 1.0;
             t.xy *= uMapNormal.xy;
         }
 #ifdef EXTRA_MAPS
         if ((uMaps & 512) != 0) {
-            vec3 b = texture(tBump, uv).rgb * 2.0 - 1.0;
+            vec3 b = mapTex(tBump, 7, uv).rgb * 2.0 - 1.0;
             t.xy += b.xy * (uMapNormal.z * t.z / max(b.z, 0.05));
         }
 #endif
@@ -852,11 +863,11 @@ void main() {
     gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
 }
 )";
-const char* kDepthFragmentSrc = R"(#version 330 core
+const char* kDepthFragmentSrc = R"(
 in vec2 vUV;
 uniform sampler2D tOpacity;
 uniform int uCutout;
-void main() { if (uCutout != 0 && texture(tOpacity, vUV).r < 0.5) discard; }
+void main() { if (uCutout != 0 && mapTex(tOpacity, 4, vUV).r < 0.5) discard; }
 )";
 
 // Tam ekran üçgen: köşeler gl_VertexID'den, tampon yok.
@@ -1435,6 +1446,13 @@ void setTexMatrix(GLuint p, const TextureMatrix& m) {
     gl_glUniform2f(loc(p, "uTexT"), m.tx, m.ty);
 }
 
+/// kMapTexSrc'deki @p slot dokusunun UDIM ızgarası.
+void setUdim(GLuint p, int slot, const Image* img) {
+    const Image::UdimGrid* g = img ? img->udim() : nullptr;
+    const std::string name = "uUdim[" + std::to_string(slot) + "]";
+    gl_glUniform2f(loc(p, name.c_str()), g ? static_cast<float>(g->cols) : 0.0f, g ? static_cast<float>(g->rows) : 0.0f);
+}
+
 /// Görüntü → RGBA8 (en uzun kenar ≤ maxSize, kutu süzgeçli küçültme). sRGB: doğrusal değerler
 /// sRGB kodlanır (GPU'da GL_SRGB8_ALPHA8 okurken geri çözer).
 std::vector<uint8_t> imageBytes(const Image& img, bool srgb, int maxSize, int& w, int& h) {
@@ -1488,8 +1506,8 @@ bool RasterView::init() {
     GLint units = 0;
     glGetIntegerv(0x8872 /* GL_MAX_TEXTURE_IMAGE_UNITS */, &units);
     m_extraMaps = units >= 20; // GL 3.3 yalnız 16'yı güvence eder; o kartlarda AO, kabartma ve vernik haritası bu görünümde çizilmez
-    m_progPbr = linkSources(kPbrVertexSrc, head + (m_extraMaps ? "#define EXTRA_MAPS\n" : "") + kRealtimeCommonSrc + kPbrFragmentSrc);
-    m_progDepth = link(kDepthVertexSrc, kDepthFragmentSrc);
+    m_progPbr = linkSources(kPbrVertexSrc, head + (m_extraMaps ? "#define EXTRA_MAPS\n" : "") + kRealtimeCommonSrc + kMapTexSrc + kPbrFragmentSrc);
+    m_progDepth = linkSources(kDepthVertexSrc, std::string("#version 330 core\n") + kMapTexSrc + kDepthFragmentSrc);
     m_progBg = linkSources(kBgVertexSrc, head + kRealtimeCommonSrc + kBgFragmentSrc);
     m_progGtao = link(kBgVertexSrc, kGtaoFragmentSrc);
     m_progAoBlur = link(kBgVertexSrc, kAoBlurFragmentSrc);
@@ -1732,7 +1750,7 @@ unsigned int RasterView::texture(const std::shared_ptr<const Image>& image, int 
         map.erase(it);
     }
     int w = 0, h = 0;
-    const std::vector<uint8_t> bytes = imageBytes(*image, srgb, 2048, w, h);
+    const std::vector<uint8_t> bytes = imageBytes(*image, srgb, image->udim() ? 4096 : 2048, w, h);
     GpuTexture t;
     t.source = image;
     glGenTextures(1, &t.tex);
@@ -2222,6 +2240,7 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
                 setTexMatrix(m_progDepth, it.material->tex);
                 gl_glActiveTexture(kTexture0 + 9);
                 glBindTexture(GL_TEXTURE_2D, texture(it.material->opacityMap, 0));
+                setUdim(m_progDepth, 4, it.material->opacityMap.get());
             }
             setMat(m_progDepth, "uModel", it.model);
             drawMesh(*g);
@@ -2399,6 +2418,8 @@ void RasterView::renderRealtime(const Frame& f, const std::vector<Item>& items) 
     auto bindMap = [&](int unit, const std::shared_ptr<const Image>& img, bool srgb) {
         const GLuint t = texture(img, srgb);
         if (!t) return false;
+        // Doku birimi → kMapTexSrc'deki sıra.
+        setUdim(p, unit <= 6 ? unit - 3 : unit == 9 ? 4 : unit - 11, img.get());
         gl_glActiveTexture(kTexture0 + static_cast<GLenum>(unit));
         glBindTexture(GL_TEXTURE_2D, t);
         return true;

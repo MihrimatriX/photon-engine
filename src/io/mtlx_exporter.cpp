@@ -6,6 +6,7 @@
 #include "io/mtlx_exporter.h"
 
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
@@ -225,9 +226,10 @@ Value normalNodes(Graph& g, const std::string& path, const PbrMaps& maps) {
 MapChannel opacityChannel(const std::string& path) {
     std::vector<uint8_t> px;
     int w = 0, h = 0;
-    if (loadRGBA8(path, px, w, h))
-        for (size_t i = 3; i < px.size(); i += 4)
-            if (px[i] != 255) return MapChannel::A;
+    for (const std::string& file : textureFiles(path))
+        if (loadRGBA8(file, px, w, h))
+            for (size_t i = 3; i < px.size(); i += 4)
+                if (px[i] != 255) return MapChannel::A;
     return MapChannel::Gray;
 }
 
@@ -446,7 +448,14 @@ bool exportMaterialToMtlx(const std::string& path, const Material& mat, const st
         const fs::path to = file.parent_path() / folder / pathFromUtf8(leaf);
         std::error_code ec;
         fs::create_directories(to.parent_path(), ec);
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        if (isUdimPattern(src)) { // MaterialX de aynı "<UDIM>" desenini kullanır
+            const std::vector<UdimFile> tiles = udimFiles(src);
+            for (const UdimFile& t : tiles)
+                if (!ec) fs::copy_file(pathFromUtf8(t.path), to.parent_path() / pathFromUtf8(udimTilePath(leaf, t.number)), fs::copy_options::overwrite_existing, ec);
+            if (tiles.empty()) ec = std::make_error_code(std::errc::no_such_file_or_directory);
+        } else {
+            fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        }
         if (ec) missing.push_back(leaf);
         return done[src] = ec ? src : pathToUtf8(folder) + "/" + leaf;
     });

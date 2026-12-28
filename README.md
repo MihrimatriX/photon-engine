@@ -96,6 +96,9 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Doku setinden malzeme:** klasörü ya da dosyaları seçin; haritaların görevi dosya adından bulunur (Substance,
   Poly Haven, ambientCG, Megascans, Unreal, Unity; paketli **ORM / ARM / MaskMap** dahil). Birden çok set ada göre
   eşleşen parçalara tek adımda atanır.
+- **UDIM:** setin herhangi bir karosunu (`deri_1001.png`) seçin; öteki karolar adından bulunur, küçük resmin
+  yanında "UDIM, 4 karo" yazar. Bütün yuvalarda, UV penceresinde, proje ve malzeme dosyalarında çalışır; eksik
+  karo ortalama renkle dolar. Dosya adına sağ tık: tek dosya ile set arasında geçiş.
 - **Paylaşım:** `.photonmat` malzemeyi dokularıyla tek dosyada taşır; **MaterialX** (`.mtlx`, OpenPBR) diğer
   programlara verir. Aktarılamayan ayarlar (ör. metalik pullar) durum satırında adıyla söylenir.
 - CPU, Vulkan ve gerçek zamanlı görünüm aynı ayarları okur.

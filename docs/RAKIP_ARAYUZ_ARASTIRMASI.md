@@ -42,7 +42,7 @@ erişime kapalıydı: kullanıcı memnuniyeti hakkında yeterli veri yok.
 | Bölge render | V-Ray | Yapıldı | B: viewport'ta çizilen alan; son renderda "Yalnız bölge" (kırpılmış ya da tam kare). |
 | Histogram | V-Ray | Yapıldı | J: RGB ve parlaklık; beyaza ve siyaha dayanan pikseller görüntüde boyanır. |
 | Düğüm tabanlı malzeme grafiği | KeyShot | Açık | Katmanlar ve haritalar panelden; serbest düğüm grafiği yok. |
-| UDIM dokular | Marmoset | Açık | Kullanıcı malzemelerinde yok; yalnız USD'li derlemede MaterialX içe aktarmada var. |
+| UDIM dokular | Marmoset | Yapıldı | Bir karo seçilince set adından bulunur; bütün yuvalar, UV penceresi, proje ve malzeme dosyaları, CPU ve GPU. |
 | Bulut malzeme kütüphanesi | KeyShot, Lumion | Açık | Barındırma ve içerik lisansı kararı gerekir. |
 | Doku boyama ve harita pişirme | Marmoset | Açık | Kapsam dışı bırakıldı; doku setleri başka programdan gelir. |
 

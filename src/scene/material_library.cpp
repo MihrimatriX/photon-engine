@@ -5,6 +5,7 @@
 #include "materials/hair_bsdf.h"
 #include "materials/lambertian.h"
 #include "materials/mirror.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 
 #include <nlohmann/json.hpp>
@@ -589,6 +590,28 @@ bool MaterialLibrary::saveUserPreset(MaterialPreset& p, const std::string& dir, 
             name = done->second;
         } else if (fs::equivalent(src.parent_path(), own, ec) && !ec) {
             name = src.filename();
+            copied.emplace_back(map, name);
+        } else if (isUdimPattern(map)) {
+            const std::vector<UdimFile> tiles = udimFiles(map);
+            if (tiles.empty()) return fail("Doku bulunamadı: " + map);
+            fs::create_directories(own, ec);
+            // Karolardan biri başka bir setinkiyle çakışıyorsa bütün set yeni ad alır.
+            const std::string leaf = pathToUtf8(src.filename());
+            std::string target = leaf;
+            auto clash = [&] {
+                return std::any_of(tiles.begin(), tiles.end(), [&](const UdimFile& t) {
+                    const fs::path to = own / pathFromUtf8(udimTilePath(target, t.number));
+                    return fs::exists(to, ec) && !sameContent(to, pathFromUtf8(t.path));
+                });
+            };
+            for (int n = 2; clash(); ++n) target = std::to_string(n) + "_" + leaf;
+            for (const UdimFile& t : tiles) {
+                const fs::path to = own / pathFromUtf8(udimTilePath(target, t.number));
+                if (fs::exists(to, ec)) continue;
+                fs::copy_file(pathFromUtf8(t.path), to, ec);
+                if (ec) return fail("Doku kopyalanamadı: " + t.path);
+            }
+            name = pathFromUtf8(target);
             copied.emplace_back(map, name);
         } else {
             if (!fs::is_regular_file(src, ec)) return fail("Doku bulunamadı: " + map);

@@ -77,7 +77,7 @@ struct GraphImage {
     Value sample(float s, float t) const;      ///< MaterialX UV'si (t yukarı; UDIM destekli)
 };
 
-/// "<UDIM>" içeren bir dosya yolundan diskte var olan 1001..1099 karolarını (udim, yol) olarak bulur.
+/// "<UDIM>" içeren bir dosya yolunun diskteki karoları, (numara, yol) olarak (bkz. core/image/udim.h).
 std::vector<std::pair<int, std::string>> resolveUdimTiles(const std::string& pattern);
 
 enum class Op : uint8_t {

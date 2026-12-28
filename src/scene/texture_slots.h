@@ -38,6 +38,8 @@ const char* textureSlotName(TextureSlot slot); ///< arayüz adı
 bool textureSlotIsScalar(TextureSlot slot);
 
 std::string textureSlotPath(const DisneyMaterial& d, TextureSlot slot);
+/// Yuvadaki yüklü görüntü; yoksa nullptr.
+std::shared_ptr<const Image> textureSlotImage(const DisneyMaterial& d, TextureSlot slot);
 /// Yuvada harita var mı: dosyası bilinen ya da modele gömülü gelen.
 bool textureSlotUsed(const DisneyMaterial& d, TextureSlot slot);
 /// Haritayı yuvaya koyar; boş yol kaldırır. Dosya okunamazsa false (yuva yine de yolu taşır).

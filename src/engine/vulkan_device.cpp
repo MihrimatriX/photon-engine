@@ -7,6 +7,7 @@
 #include "core/math/constants.h"
 #include "core/math/frame.h"
 #include "core/math/quat.h"
+#include "core/threading/parallel.h"
 #include "geometry/cylinder.h"
 #include "geometry/disk.h"
 #include "geometry/mesh.h"
@@ -505,6 +506,8 @@ VulkanDevice::~VulkanDevice() {
     freeBuf(m_lightBuf);
     freeBuf(m_texInfoBuf);
     freeBuf(m_texPixBuf);
+    m_texUploaded.clear();
+    m_texUploadedInfo.clear();
     freeBuf(m_envPixBuf);
     freeBuf(m_linkBuf);
     freeBuf(m_motionBuf);
@@ -570,6 +573,13 @@ bool VulkanDevice::init(std::string* error) {
     for (uint32_t i = 0; i < m_memProps.memoryHeapCount; ++i)
         if ((m_memProps.memoryHeaps[i].flags & vk::VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
             m_vramBytes = std::max(m_vramBytes, m_memProps.memoryHeaps[i].size);
+    {
+        // VkPhysicalDeviceLimits 8 bayta hizalıdır (yapıda 296. bayt, bu alanın 4. baytı); maxStorageBufferRange
+        // sekizinci uint32'sidir. Belirtim en az 128 MB ister.
+        uint32_t range = 0;
+        std::memcpy(&range, props.limitsAndSparse + 4 + 7 * sizeof(uint32_t), sizeof(range));
+        m_texBudget = std::max<uint64_t>(128ull << 20, std::min<uint64_t>(range, m_vramBytes / 2));
+    }
     {
         KernelCacheTarget t;
         t.vendorId = props.vendorID;
@@ -1887,37 +1897,32 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
     mats.reserve(std::max<size_t>(1, m_matMap.ordered.size()));
 
     std::vector<gpu::GpuTexInfo> texInfos;
-    std::vector<uint32_t> texPixels;
+    std::vector<std::pair<std::shared_ptr<const Image>, bool>> texImages; // texInfos ile aynı sırada; sette boş
     std::unordered_map<const Image*, int32_t> texMap;
     std::vector<gpu::GpuLabel> labels;
 
+    // Görüntüye numara verir; pikseller en sonda topluca yüklenir (uploadTexturePixels).
+    auto addTex = [&](std::shared_ptr<const Image> img, bool isSrgb) {
+        texInfos.push_back({});
+        texInfos.back().info = gpu::UVec4{0, 0, 0, isSrgb ? 1u : 0u};
+        texImages.emplace_back(std::move(img), isSrgb);
+    };
     auto packTex = [&](const std::shared_ptr<const Image>& img, bool isSrgb) -> int32_t {
         if (!img || img->width() <= 0 || img->height() <= 0) return -1;
         if (auto it = texMap.find(img.get()); it != texMap.end()) return it->second;
         const int32_t id = static_cast<int32_t>(texInfos.size());
-        const uint32_t w = static_cast<uint32_t>(img->width());
-        const uint32_t h = static_cast<uint32_t>(img->height());
-        const uint32_t offset = static_cast<uint32_t>(texPixels.size());
-        texPixels.resize(static_cast<size_t>(offset) + static_cast<size_t>(w) * h);
-        for (uint32_t y = 0; y < h; ++y) {
-            for (uint32_t x = 0; x < w; ++x) {
-                const Color3f c = img->getPixel(static_cast<int>(x), static_cast<int>(y));
-                auto enc = [isSrgb](float v) -> uint32_t {
-                    v = std::clamp(v, 0.0f, 1.0f);
-                    if (isSrgb) {
-                        v = v <= 0.0031308f ? (12.92f * v) : (1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
-                    }
-                    return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-                };
-                const uint32_t r = enc(c.r), g = enc(c.g), b = enc(c.b);
-                texPixels[static_cast<size_t>(offset) + static_cast<size_t>(y) * w + x] =
-                    r | (g << 8u) | (b << 16u) | (255u << 24u);
-            }
-        }
-        gpu::GpuTexInfo ti{};
-        ti.info = gpu::UVec4{w, h, offset, isSrgb ? 1u : 0u};
-        texInfos.push_back(ti);
         texMap[img.get()] = id;
+        const Image::UdimGrid* grid = img->udim();
+        if (!grid) {
+            addTex(img, isSrgb);
+            return id;
+        }
+        addTex(nullptr, false);
+        texInfos.back().info = gpu::UVec4{static_cast<uint32_t>(grid->cols), static_cast<uint32_t>(grid->rows), static_cast<uint32_t>(id + 1), 2u};
+        auto missing = std::make_shared<Image>(1, 1);
+        missing->setPixel(0, 0, grid->missing);
+        for (const auto& tile : grid->tiles) addTex(tile ? tile : missing, isSrgb);
+        addTex(missing, isSrgb);
         return id;
     };
 
@@ -2060,10 +2065,81 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
     m_hasSubsurface = std::any_of(mats.begin(), mats.end(),
                                   [](const gpu::GpuMaterial& m) { return m.thinFilm_emitTex.w > 0.0f; });
     uploadBuffer(mats.data(), mats.size() * sizeof(gpu::GpuMaterial), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_matBuf);
+    uploadTexturePixels(std::move(texImages), texInfos);
     uploadBuffer(texInfos.data(), texInfos.size() * sizeof(gpu::GpuTexInfo), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texInfoBuf);
-    uploadBuffer(texPixels.data(), texPixels.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texPixBuf);
     uploadBuffer(labels.data(), labels.size() * sizeof(gpu::GpuLabel), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_labelBuf);
     m_descriptorsDirty = true;
+}
+
+void VulkanDevice::uploadTexturePixels(std::vector<std::pair<std::shared_ptr<const Image>, bool>> images, std::vector<gpu::GpuTexInfo>& infos) {
+    // Bir kaydırıcı değişince malzemeler yeniden kurulur ama dokular aynıdır: büyük setlerde kopya saniyeler sürerdi.
+    // "Karo yok" görüntüleri her kurulumda yenidir; onlar rengiyle karşılaştırılır.
+    auto same = [](const auto& a, const auto& b) {
+        if (a.second != b.second) return false;
+        if (a.first == b.first) return true;
+        return a.first && b.first && a.first->pixelCount() == 1 && b.first->pixelCount() == 1 && a.first->getPixel(0, 0) == b.first->getPixel(0, 0);
+    };
+    if (images.size() == m_texUploaded.size() && std::equal(images.begin(), images.end(), m_texUploaded.begin(), same)) {
+        for (size_t i = 0; i < infos.size(); ++i)
+            if (images[i].first) infos[i] = m_texUploadedInfo[i];
+        return;
+    }
+    // Kenar sınırı, hepsi bütçeye sığana dek yarılanır; küçük dokular olduğu gibi kalır.
+    auto levelFor = [](const Image& img, int limit) {
+        int level = 0;
+        for (int side = std::max(img.width(), img.height()); side > limit && level + 1 < img.mipLevels(); side /= 2) ++level;
+        return level;
+    };
+    auto pixelsAt = [](const Image& img, int level) {
+        return static_cast<uint64_t>(std::max(1, img.width() >> level)) * static_cast<uint64_t>(std::max(1, img.height() >> level));
+    };
+    int limit = 1 << 16;
+    uint64_t total = 0;
+    for (;; limit /= 2) {
+        total = 0;
+        for (const auto& [img, srgb] : images)
+            if (img) total += pixelsAt(*img, levelFor(*img, limit));
+        if (total * sizeof(uint32_t) <= m_texBudget || limit <= 256) break;
+    }
+    if (limit < (1 << 16))
+        std::cerr << "Vulkan: dokular ekran kartı belleğine sığsın diye en çok " << limit << " piksele indirildi\n";
+
+    std::vector<uint32_t> pixels(static_cast<size_t>(total));
+    size_t offset = 0;
+    for (size_t i = 0; i < images.size(); ++i) {
+        const auto& [src, srgb] = images[i];
+        if (!src) continue;
+        const int level = levelFor(*src, limit);
+        const Image reduced = level > 0 ? src->mipImage(level) : Image();
+        const Image& img = level > 0 ? reduced : *src;
+        const uint32_t w = static_cast<uint32_t>(img.width()), h = static_cast<uint32_t>(img.height());
+        infos[i].info = gpu::UVec4{w, h, static_cast<uint32_t>(offset), srgb ? 1u : 0u};
+        uint32_t* out = pixels.data() + offset;
+        offset += static_cast<size_t>(w) * h;
+        const bool raw = img.storageFormat() == (srgb ? Image::StorageFormat::U8Srgb : Image::StorageFormat::U8Linear);
+        parallelFor2D(static_cast<int>(w), static_cast<int>(h), [&, isSrgb = srgb](int x0, int x1, int y0, int y1) {
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    const size_t at = static_cast<size_t>(y) * w + static_cast<size_t>(x);
+                    if (raw) { // aynı kodlama: baytlar olduğu gibi
+                        const uint8_t* p = img.dataU8() + at * 3;
+                        out[at] = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) | (static_cast<uint32_t>(p[2]) << 16u) | (255u << 24u);
+                        continue;
+                    }
+                    const Color3f c = img.getPixel(x, y);
+                    auto enc = [isSrgb](float v) -> uint32_t {
+                        v = std::clamp(v, 0.0f, 1.0f);
+                        if (isSrgb) v = v <= 0.0031308f ? (12.92f * v) : (1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
+                        return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+                    };
+                    out[at] = enc(c.r) | (enc(c.g) << 8u) | (enc(c.b) << 16u) | (255u << 24u);
+                }
+        }, 256);
+    }
+    m_texUploaded.clear();
+    if (!uploadBuffer(pixels.data(), pixels.size() * sizeof(uint32_t), vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_texPixBuf)) return;
+    m_texUploaded = std::move(images);
+    m_texUploadedInfo = infos;
 }
 
 void VulkanDevice::rebuildLightsAndLinks() {

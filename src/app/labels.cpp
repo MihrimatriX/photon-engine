@@ -6,6 +6,7 @@
 // yukarısına bakar (kullanıcı gördüğü gibi yapıştırır).
 #include "app/application.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "ui/file_dialog.h"
 #include "ui/icons.h"
 #include "ui/drag_drop.h"
@@ -94,6 +95,10 @@ void Application::setLabelPlacement(Label& l, const SceneNode& node, const Vec3f
 
 bool Application::addLabel(uint64_t nodeUid, const std::string& image, const Vec3f* pointW, const Vec3f* normalW,
                            bool backFace) {
+    if (isUdimPattern(image)) { // etiket tek resimdir
+        const std::vector<std::string> files = textureFiles(image);
+        return !files.empty() && addLabel(nodeUid, files.front(), pointW, normalW, backFace);
+    }
     SceneNode* node = m_s.graph.findByUid(nodeUid);
     if (!node || !node->material) {
         setStatus("Etiket için önce malzemeli bir parça seçin", true);
@@ -135,7 +140,7 @@ bool Application::addLabel(uint64_t nodeUid, const std::string& image, const Vec
     }
     pushUndo();
     node->material->labels().push_back(std::move(l));
-    if (std::find(m_s.textures.begin(), m_s.textures.end(), image) == m_s.textures.end()) m_s.textures.push_back(image);
+    addTexture(image);
     // Viewport'a bırakınca bırakılan parça seçilir; panelden eklerken seçim zaten doğru (grup
     // seçiliyse grup kalır).
     if (pointW) selectNode(nodeUid);

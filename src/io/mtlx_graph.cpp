@@ -6,6 +6,7 @@
 // HSV dönüşümleri mx_hsv.glsl'den (yine OSL opcolor.cpp kökenli).
 #include "io/mtlx_graph.h"
 
+#include "core/image/udim.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
 #include "core/threading/parallel.h"
@@ -343,16 +344,7 @@ Value worleyNoise3d(Vec3f p, float jitter, int style, int components) {
 
 std::vector<std::pair<int, std::string>> resolveUdimTiles(const std::string& pattern) {
     std::vector<std::pair<int, std::string>> out;
-    const size_t pos = pattern.find("<UDIM>");
-    if (pos == std::string::npos) return out;
-    std::error_code ec;
-    for (int udim = 1001; udim <= 1099; ++udim) {
-        std::string cand = pattern;
-        cand.replace(pos, 6, std::to_string(udim));
-        if (std::filesystem::is_regular_file(pathFromUtf8(cand), ec)) {
-            out.emplace_back(udim, std::move(cand));
-        }
-    }
+    for (UdimFile& f : udimFiles(pattern)) out.emplace_back(f.number, std::move(f.path));
     return out;
 }
 

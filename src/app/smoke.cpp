@@ -5,6 +5,7 @@
 #include "app/application.h"
 #include "app/viewport_math.h"
 #include "core/image/image_io.h"
+#include "geometry/mesh.h"
 #include "core/platform/path.h"
 #include "materials/disney.h"
 #include "scene/placement.h"
@@ -27,7 +28,7 @@ namespace photon {
 bool isSmokeUi(const std::string& ui) {
     for (const char* s : {"surfacedrag", "reimport", "pivot", "texdrag", "quickbar", "matdrag", "snapdrag", "lightmix", "shots",
                           "compare", "styles", "uvhandles", "shotbatch", "chrome", "snapmenu", "cammenu",
-                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history"})
+                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history", "udim", "udimrt"})
         if (ui == s) return true;
     return false;
 }
@@ -539,6 +540,94 @@ bool Application::smokeScript() {
             });
             s.run([=, this] { check("viewcube-drag", std::abs(m_s.camera.phi - 1.0f) > 0.1f && m_s.selNodes.size() == 1, text("%.2f", m_s.camera.phi)); });
             s.wait(6);
+        } else if (ui == "udim" || ui == "udimrt") {
+            // Her yüzü ayrı karoda olan kutu: tek karo seçilince set gelir, pürüzlülük seti bağlanır, tek dosyaya dönülür.
+            const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("photon_" + ui + "_smoke");
+            auto uid = [this] { return m_s.selNodes.empty() ? uint64_t{0} : m_s.selNodes.back(); };
+            auto material = [=, this] {
+                const SceneNode* n = m_s.graph.findByUid(uid());
+                return n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
+            };
+            auto tiles = [](const std::shared_ptr<const Image>& img) {
+                return !img || !img->udim() ? 0 : static_cast<int>(std::count_if(img->udim()->tiles.begin(), img->udim()->tiles.end(), [](const auto& t) { return t != nullptr; }));
+            };
+            s.run([=, this] {
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                const int numbers[6] = {1001, 1002, 1003, 1011, 1012, 1013};
+                const Color3f colors[6] = {{0.72f, 0.20f, 0.14f}, {0.86f, 0.55f, 0.16f}, {0.20f, 0.42f, 0.30f}, {0.16f, 0.32f, 0.55f}, {0.80f, 0.76f, 0.68f}, {0.35f, 0.20f, 0.42f}};
+                constexpr int N = 256;
+                std::vector<uint8_t> px(static_cast<size_t>(N) * N * 4, 255);
+                for (int k = 0; k < 6; ++k)
+                    for (const bool rough : {false, true}) {
+                        for (int y = 0; y < N; ++y)
+                            for (int x = 0; x < N; ++x) {
+                                const bool edge = std::min({x, y, N - 1 - x, N - 1 - y}) < 10, dot = (x - 64) * (x - 64) + (y - 64) * (y - 64) < 900; // nokta: sol üst
+                                const Color3f c = rough ? Color3f(edge ? 0.9f : 0.15f + 0.1f * static_cast<float>(k)) : edge ? Color3f(0.95f) : dot ? Color3f(0.05f) : colors[k];
+                                for (int i = 0; i < 3; ++i) px[(static_cast<size_t>(y) * N + static_cast<size_t>(x)) * 4 + static_cast<size_t>(i)] = static_cast<uint8_t>((i == 0 ? c.r : i == 1 ? c.g : c.b) * 255.0f);
+                            }
+                        saveRGBA8PNG(px.data(), N, N, pathToUtf8(dir / ((rough ? "kutu_Roughness_" : "kutu_BaseColor_") + std::to_string(numbers[k]) + ".png")), false);
+                    }
+                std::vector<Vec3f> pos, nrm;
+                std::vector<Vec2f> uv;
+                std::vector<uint32_t> idx;
+                const Vec3f face[6][3] = {{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}},  {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}, {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}},
+                                          {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}}, {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}};
+                for (int k = 0; k < 6; ++k) {
+                    const auto base = static_cast<uint32_t>(pos.size());
+                    for (const auto& [a, b] : {std::pair{0.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{1.0f, 1.0f}, std::pair{0.0f, 1.0f}}) {
+                        pos.push_back((face[k][0] + face[k][1] * (2.0f * a - 1.0f) + face[k][2] * (2.0f * b - 1.0f)) * 0.5f);
+                        nrm.push_back(face[k][0]);
+                        uv.push_back(Vec2f(static_cast<float>(k % 3) + a, 1.0f - b - static_cast<float>(k / 3)));
+                    }
+                    for (const uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) idx.push_back(base + i);
+                }
+                for (auto& c : m_s.graph.root()->children) {
+                    if (c->name != "Küp") continue;
+                    std::function<SceneNode*(SceneNode&)> first = [&](SceneNode& n) -> SceneNode* {
+                        if (n.mesh) return &n;
+                        for (auto& k : n.children)
+                            if (SceneNode* f = first(*k)) return f;
+                        return nullptr;
+                    };
+                    SceneNode* n = first(*c);
+                    const Vec3f size = n->mesh->bounds().diagonal();
+                    for (Vec3f& v : pos) v = Vec3f(v.x * size.x, v.y * size.y, v.z * size.z) + n->mesh->bounds().centroid();
+                    n->mesh = std::make_shared<TriangleMesh>(pos, nrm, uv, idx, nullptr);
+                    n->material = std::make_shared<DisneyMaterial>(Color3f(0.8f), 0.0f, 0.4f, 0.5f);
+                    selectNode(n->uid);
+                }
+                m_s.camera.phi += 0.5f;
+                rebuildScene();
+                m_s.rightTab = 1;
+                setMaterialMap(MaterialEdit{material(), uid()}, TextureSlot::Albedo, pathToUtf8(dir / "kutu_BaseColor_1002.png"));
+            });
+            s.then([=, this] { return m_jobs.empty() && material() && material()->albedoImage(); });
+            s.run([=, this] {
+                check("udim-set", tiles(material()->albedoImage()) == 6 && m_s.statusText.find("6 karo") != std::string::npos, m_s.statusText);
+                connectTextureSet(MaterialEdit{material(), uid()}, material()->albedoMap());
+            });
+            s.then([=, this] { return m_jobs.empty() && material() && material()->roughnessImage(); });
+            s.run([=, this] {
+                check("udim-connect", tiles(material()->roughnessImage()) == 6 && tiles(material()->albedoImage()) == 6, material()->roughnessMap());
+                setMaterialMap(MaterialEdit{material(), uid()}, TextureSlot::Albedo, pathToUtf8(dir / "kutu_BaseColor_1003.png"), false);
+            });
+            s.then([=, this] { return m_jobs.empty() && material() && material()->albedoImage() && !material()->albedoImage()->udim(); });
+            s.run([=, this] {
+                check("udim-single", material()->albedoMap().find("1003") != std::string::npos, material()->albedoMap());
+                undo();
+                check("udim-undo", tiles(material()->albedoImage()) == 6);
+                if (ui == "udimrt") setViewMode(ViewMode::Realtime);
+                m_s.showUvEditor = ui == "udim";
+            });
+            s.wait(20);
+            s.then([=] { return ui == "udimrt" || spp() >= 16; });
+            s.run([=] {
+                std::error_code ec; // yalnız bu denemenin yazdığı on iki dosya
+                for (const int n : {1001, 1002, 1003, 1011, 1012, 1013})
+                    for (const char* k : {"kutu_BaseColor_", "kutu_Roughness_"}) std::filesystem::remove(dir / (k + std::to_string(n) + ".png"), ec);
+                std::filesystem::remove(dir, ec);
+            });
         } else if (ui == "region") {
             // B ile bölge çizilir, kenarından büyütülür, başlığından taşınır; histogram ve kırpılma; bölge dosyası.
             auto handle = [this](const char* id, float dx = 0.0f, float dy = 0.0f) {

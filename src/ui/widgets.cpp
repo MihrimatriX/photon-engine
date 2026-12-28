@@ -383,6 +383,12 @@ std::string fileName(const std::string& path) {
     return pathToUtf8(pathFromUtf8(path).filename());
 }
 
+std::string textureLabel(const std::string& path) {
+    std::string name = fileName(path);
+    if (const size_t at = name.find("<UDIM>"); at != std::string::npos) name.replace(at, 6, "UDIM");
+    return name;
+}
+
 std::string formatCount(size_t n) {
     char buf[32];
     if (n < 1000) std::snprintf(buf, sizeof(buf), "%zu", n);

@@ -130,6 +130,9 @@ private:
     void destroyAllBlas();
 
     void rebuildMaterialsAndTextures();
+    /// @p images'ın piksellerini tek tampona yükler, @p infos'un boyut ve yerini doldurur. Bütçeyi aşarsa en büyük
+    /// görüntüler yarılanır.
+    void uploadTexturePixels(std::vector<std::pair<std::shared_ptr<const Image>, bool>> images, std::vector<gpu::GpuTexInfo>& infos);
     void rebuildLightsAndLinks();
     void rebuildVolumes();
     void rebuildGeometryAndBvh(bool keepBlasCache);
@@ -196,6 +199,9 @@ private:
     GpuBuffer m_lightBuf;
     GpuBuffer m_texInfoBuf;
     GpuBuffer m_texPixBuf;
+    /// m_texPixBuf'taki görüntüler ve sRGB bayrakları; liste değişmediyse pikseller yeniden yüklenmez.
+    std::vector<std::pair<std::shared_ptr<const Image>, bool>> m_texUploaded;
+    std::vector<gpu::GpuTexInfo> m_texUploadedInfo;
     GpuBuffer m_envPixBuf;
     GpuBuffer m_linkBuf;
     GpuBuffer m_motionBuf;
@@ -246,6 +252,7 @@ private:
     uint32_t m_features = 0;     ///< GpuUniforms::extra.z
     bool m_hasThinWalls = false; ///< ince duvarlı cam var: düz geçişler wavefront'ta ek tur ister
     bool m_descriptorsDirty = true;
+    uint64_t m_texBudget = 0; ///< dokulara ayrılabilen bayt: tek tampon sınırı ve kart belleğinin yarısı
     VulkanUploadStats m_stats{};
 };
 

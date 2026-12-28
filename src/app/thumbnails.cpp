@@ -6,6 +6,7 @@
 #include "geometry/mesh.h"
 #include "geometry/sphere.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "core/color/transfer.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
@@ -350,7 +351,8 @@ ThumbnailBaker::Result ThumbnailBaker::bakeImage(const Job& job) {
     r.key = job.key;
     std::vector<uint8_t> src;
     int sw = 0, sh = 0;
-    if (!loadRGBA8(job.imagePath, src, sw, sh) || sw <= 0 || sh <= 0) return r;
+    const std::vector<std::string> files = textureFiles(job.imagePath); // UDIM setinde ilk karo
+    if (files.empty() || !loadRGBA8(files.front(), src, sw, sh) || sw <= 0 || sh <= 0) return r;
     const int side = std::min(sw, sh), ox = (sw - side) / 2, oy = (sh - side) / 2, n = std::min(kMaterialSize, side);
     r.w = r.h = n;
     r.rgba.resize(static_cast<size_t>(n) * static_cast<size_t>(n) * 4);

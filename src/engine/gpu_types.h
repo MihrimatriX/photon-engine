@@ -130,7 +130,8 @@ static_assert(sizeof(GpuLight) == 5 * 16, "GpuLight layout");
 
 /// binding = 5 (SSBO): Doku havuzu dizini (8-bit RGBA8 paketlenmiş pikseller binding 6'da).
 struct alignas(16) GpuTexInfo {
-    UVec4 info; ///< x=width, y=height, z=pixelOffset, w=isSrgb (0/1)
+    UVec4 info; ///< x=width, y=height, z=pixelOffset, w=bayrak: 1 sRGB, 2 UDIM seti (x=sütun, y=satır, z=ilk karonun
+                ///< dizini; karolar satır satır, ardından "karo yok" rengi)
 };
 static_assert(sizeof(GpuTexInfo) == 16, "GpuTexInfo layout");
 

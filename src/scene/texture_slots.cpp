@@ -1,6 +1,7 @@
 // texture_slots.cpp — Yuva ↔ malzeme alanı eşlemesi ve harita atarken yapılan otomatik ayarlar.
 #include "scene/texture_slots.h"
 
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 #include "scene/texture_set.h"
 
@@ -42,30 +43,7 @@ MapChannel packedChannel(TextureRole role, TextureSlot slot) {
     }
 }
 
-bool loaded(const DisneyMaterial& d, TextureSlot slot) {
-    const PbrImages& p = d.pbrImages();
-    switch (slot) {
-        case TextureSlot::Albedo: return d.albedoImage() != nullptr;
-        case TextureSlot::Metalness: return d.metalnessImage() != nullptr;
-        case TextureSlot::Roughness: return d.roughnessImage() != nullptr;
-        case TextureSlot::Specular: return p.specular != nullptr;
-        case TextureSlot::SpecularColor: return p.specularColor != nullptr;
-        case TextureSlot::Transmission: return p.transmission != nullptr;
-        case TextureSlot::Opacity: return d.opacityImage() != nullptr;
-        case TextureSlot::Normal: return d.normalImage() != nullptr;
-        case TextureSlot::Bump: return p.bumpNormal != nullptr;
-        case TextureSlot::Ao: return p.ao != nullptr;
-        case TextureSlot::Displacement: return d.displacementImage() != nullptr;
-        case TextureSlot::Coat: return p.coat != nullptr;
-        case TextureSlot::CoatRoughness: return p.coatRoughness != nullptr;
-        case TextureSlot::Anisotropy: return p.anisotropy != nullptr;
-        case TextureSlot::SheenColor: return p.sheenColor != nullptr;
-        case TextureSlot::Subsurface: return p.subsurface != nullptr;
-        case TextureSlot::Emission: return d.emissionImage() != nullptr;
-        case TextureSlot::Count: break;
-    }
-    return false;
-}
+bool loaded(const DisneyMaterial& d, TextureSlot slot) { return textureSlotImage(d, slot) != nullptr; }
 
 } // namespace
 
@@ -94,6 +72,31 @@ std::string textureSlotPath(const DisneyMaterial& d, TextureSlot slot) {
         case TextureSlot::Emission: return d.emissionMap();
         default: return {};
     }
+}
+
+std::shared_ptr<const Image> textureSlotImage(const DisneyMaterial& d, TextureSlot slot) {
+    const PbrImages& p = d.pbrImages();
+    switch (slot) {
+        case TextureSlot::Albedo: return d.albedoImage();
+        case TextureSlot::Metalness: return d.metalnessImage();
+        case TextureSlot::Roughness: return d.roughnessImage();
+        case TextureSlot::Specular: return p.specular;
+        case TextureSlot::SpecularColor: return p.specularColor;
+        case TextureSlot::Transmission: return p.transmission;
+        case TextureSlot::Opacity: return d.opacityImage();
+        case TextureSlot::Normal: return d.normalImage();
+        case TextureSlot::Bump: return p.bumpNormal;
+        case TextureSlot::Ao: return p.ao;
+        case TextureSlot::Displacement: return d.displacementImage();
+        case TextureSlot::Coat: return p.coat;
+        case TextureSlot::CoatRoughness: return p.coatRoughness;
+        case TextureSlot::Anisotropy: return p.anisotropy;
+        case TextureSlot::SheenColor: return p.sheenColor;
+        case TextureSlot::Subsurface: return p.subsurface;
+        case TextureSlot::Emission: return d.emissionImage();
+        case TextureSlot::Count: break;
+    }
+    return nullptr;
 }
 
 bool textureSlotUsed(const DisneyMaterial& d, TextureSlot slot) { return !textureSlotPath(d, slot).empty() || loaded(d, slot); }
@@ -270,7 +273,8 @@ std::vector<std::string> unusedSiblingTextures(const DisneyMaterial& d, const st
     if (path.empty()) return out;
     const std::string folder = pathToUtf8(pathFromUtf8(path).parent_path());
     if (folder.empty()) return out;
-    auto normalized = [](const std::string& p) {
+    auto normalized = [](std::string p) {
+        if (std::string set = udimPatternOf(p); !set.empty()) p = std::move(set); // setler karoları desen olarak tutar
         std::error_code ec;
         const auto canon = std::filesystem::weakly_canonical(pathFromUtf8(p), ec);
         return ec ? p : pathToUtf8(canon);

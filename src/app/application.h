@@ -656,7 +656,10 @@ private:
     void materialRebuild(const MaterialEdit& e);
     void materialReplace(MaterialEdit& e, const std::shared_ptr<Material>& fresh);
     /// Haritayı arka planda okuyup yuvaya koyar; boş yol kaldırır.
-    void setMaterialMap(const MaterialEdit& e, TextureSlot slot, const std::string& path);
+    /// @p findUdim: dosya bir UDIM setinin karosuysa setin tamamı bağlanır.
+    void setMaterialMap(const MaterialEdit& e, TextureSlot slot, const std::string& path, bool findUdim = true);
+    /// Dokuyu kütüphanenin listesine ekler; UDIM karosu setiyle, var olan bir kez.
+    void addTexture(const std::string& file);
     /// Dokunun setindeki öteki haritaları da bağlar.
     void connectTextureSet(const MaterialEdit& e, const std::string& path);
     void drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, bool wide = false);

@@ -13,6 +13,7 @@
 #include "scene/placement.h"
 #include "materials/disney.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 
 #include <nlohmann/json.hpp>
@@ -353,6 +354,7 @@ void Application::scanFolderAssets() {
     for (const auto& e : fs::directory_iterator(pathFromUtf8(m_s.assetsRoot) / "textures", ec))
         if (hasExt(e.path(), {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}))
             m_s.textures.push_back(pathToUtf8(e.path()));
+    m_s.textures = collapseUdim(m_s.textures);
 }
 
 void Application::loadAssets() {
@@ -447,7 +449,7 @@ void Application::processDrops() {
         } else if (hasExt(fp, {".photon", ".photonpack"})) {
             confirmDiscard([this, p] { openProject(p); });
         } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})) {
-            if (std::find(m_s.textures.begin(), m_s.textures.end(), p) == m_s.textures.end()) m_s.textures.push_back(p);
+            addTexture(p);
             const ImVec2 mp = ImGui::GetIO().MousePos;
             const ImVec4& sr = m_studio.rect;
             if (m_studio.open && m_studio.mat && !m_studio.starting && mp.x >= sr.x && mp.y >= sr.y && mp.x < sr.z && mp.y < sr.w) {

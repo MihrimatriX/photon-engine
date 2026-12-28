@@ -68,7 +68,7 @@ struct GpuLight {
 };
 
 struct GpuTexInfo {
-    uvec4 info; // x=w, y=h, z=offset, w=isSrgb
+    uvec4 info; // x=w, y=h, z=offset, w: 1 sRGB, 2 UDIM seti (gpu_types.h)
 };
 
 struct GpuLinkEntry {
@@ -340,26 +340,42 @@ vec2 rotateNormalXY(vec2 n, vec4 xf) {
     return vec2(cs.x * n.x - cs.y * n.y, cs.y * n.x + cs.x * n.y);
 }
 
+// UDIM setinde uv'nin karosu (Image::UdimGrid::find): set = (sütun, satır, ilk karo, ·). Karolar satır satır
+// durur; sonuncunun ardındaki girdi "karo yok" rengidir. uv karonun içine taşınır.
+uint udimTile(uvec4 set, inout vec2 uv) {
+    vec2 c = floor(uv);
+    vec2 n = vec2(set.xy);
+    uv -= c;
+    if (c.x == n.x && uv.x < 1e-5) { c.x -= 1.0; uv.x = 1.0; } // son karonun tam sağ ve alt kenarı
+    if (c.y == 1.0 && uv.y < 1e-5) { c.y = 0.0; uv.y = 1.0; }
+    if (!(c.x >= 0.0 && c.x < n.x && c.y <= 0.0 && -c.y < n.y)) return set.z + set.x * set.y;
+    return set.z + uint(-c.y) * set.x + uint(c.x);
+}
+
 vec4 sampleTexture(int texId, vec2 uv) {
     if (texId < 0) return vec4(1.0);
     uvec4 info = texInfos[texId].info;
+    bool tile = (info.w & 2u) != 0u;
+    if (tile) info = texInfos[udimTile(info, uv)].info;
+    else uv = fract(uv);
     uint w = info.x;
-    uint h = info.y;
     uint off = info.z;
-    bool isSrgb = info.w != 0u;
-    if (w == 0u || h == 0u) return vec4(1.0);
-    float fu = fract(uv.x) * float(w) - 0.5;
-    float fv = fract(uv.y) * float(h) - 0.5;
-    int x0 = int(floor(fu));
-    int y0 = int(floor(fv));
-    float fx = fu - float(x0);
-    float fy = fv - float(y0);
-    int iw = int(w);
-    int ih = int(h);
-    uint ux0 = uint(((x0 % iw) + iw) % iw);
-    uint uy0 = uint(((y0 % ih) + ih) % ih);
-    uint ux1 = (ux0 + 1u) % w;
-    uint uy1 = (uy0 + 1u) % h;
+    bool isSrgb = (info.w & 1u) != 0u;
+    if (w == 0u || info.y == 0u) return vec4(1.0);
+    ivec2 n = ivec2(info.xy);
+    vec2 f = uv * vec2(n) - 0.5;
+    ivec2 p0 = ivec2(floor(f));
+    float fx = f.x - float(p0.x);
+    float fy = f.y - float(p0.y);
+    ivec2 p1 = p0 + 1;
+    if (tile) { // karo komşusuna taşmaz
+        p0 = max(p0, ivec2(0));
+        p1 = min(p1, n - 1);
+    } else {
+        p0 = (p0 % n + n) % n;
+        p1 = (p0 + 1) % n;
+    }
+    uint ux0 = uint(p0.x), uy0 = uint(p0.y), ux1 = uint(p1.x), uy1 = uint(p1.y);
     vec4 c00 = decodeTexel(texPixels[off + uy0 * w + ux0], isSrgb);
     vec4 c10 = decodeTexel(texPixels[off + uy0 * w + ux1], isSrgb);
     vec4 c01 = decodeTexel(texPixels[off + uy1 * w + ux0], isSrgb);

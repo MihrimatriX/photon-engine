@@ -248,7 +248,8 @@ Nasıl okunur:
 - [x] **F4.37** (2026-12-28) LightMix (`scene/light_mix.*`), çekimler ve karşılaştırma (`ui_shots`), stiller (`scene/image_styles.*`), kalite basamakları (`engine/quality_preset.h`). Kanıt: `test_light_mix`, `test_image_styles`; duman testleri `lightmix`, `shots`, `compare`, `styles`, `shotbatch`.
 - [x] **F4.38** (2026-12-28) Kendi malzemeleri: `materials/pbr_maps.*` (CPU = Vulkan = gerçek zamanlı), atölye (`ui_material_studio`), doku seti tanıma (`scene/texture_set.*`), `.photonmat` (`scene/material_package.*`), MaterialX dışa aktarma (`io/mtlx_exporter`). Kanıt: `test_pbr_workflow`, `Stage4Interop.MaterialXExportKeepsPbrSettings`; duman testleri `studiomake`, `studiosave`, `texsetmake`, `mappick`.
 - [x] **F4.39** (2026-12-28) Bölge render (`camera/crop_camera.h`, `camera/render_region.h`, `ui_region`), histogram ve patlama gösterimi (`core/image/histogram.*`, `ui_histogram`), diskte geçmiş (`render_history`), dörtlü karşılaştırma. Kanıt: `test_render_region` (bölge = tam karenin aynı parçası, CPU ve GPU); duman testleri `region`, `history`.
-- [ ] **F4.40** Kullanıcı malzemelerinde UDIM; serbest malzeme düğüm grafiği.
+- [x] **F4.40** (2026-12-28) Kullanıcı malzemelerinde UDIM: `core/image/udim.*` (`<UDIM>` deseni tek dosya yolu gibi taşınır), `Image::fromUdim` (görüntü karoları taşır, kendi pikselleri küçük bir genel görünümdür), GPU'da karo tablosu (`pathtracer_common.glsl` `udimTile`), proje, `.photonmat`, MaterialX ve paket bütün karoları taşır. GPU'ya sığmayan setlerde en büyük dokular yarıya iner ve bunu söyler. Kanıt: `test_udim` (CPU = GPU), duman testleri `udim`, `udimrt`.
+- [ ] **F4.41** Serbest malzeme düğüm grafiği.
 
 **Kod**
 

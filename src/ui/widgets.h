@@ -102,6 +102,8 @@ std::string Elide(const std::string& text, float width);
 
 /// Bir dosya yolunun yalnız dosya adı.
 std::string fileName(const std::string& path);
+/// Doku yolunun kullanıcıya görünen adı: "deri_<UDIM>.png" → "deri_UDIM.png".
+std::string textureLabel(const std::string& path);
 
 /// Saniyeyi "1 dk 05 sn" biçiminde yazar.
 std::string formatDuration(double seconds);

@@ -386,7 +386,7 @@ void Application::drawLibraryTextures() {
     if (ui::GhostButton(ICON_IMAGE_PLUS "  Doku ekle…", ImVec2(-FLT_MIN, 0))) {
         std::string path;
         FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
-        if (showFileDialog(path, FileDialogMode::Open, "Doku seç", f, 1)) m_s.textures.push_back(path);
+        if (showFileDialog(path, FileDialogMode::Open, "Doku seç", f, 1)) addTexture(path);
     }
     ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);
     if (m_s.textures.empty()) ui::Hint("Henüz doku yok. Yukarıdan ekleyin ya da resmi pencereye sürükleyin.");
@@ -394,7 +394,7 @@ void Application::drawLibraryTextures() {
     Grid grid;
     grid.begin(cardWidth(), spacing);
     for (const auto& t : m_s.textures) {
-        const std::string name = ui::fileName(t);
+        const std::string name = ui::textureLabel(t);
         if (!matches(name, m_s.librarySearch)) continue;
         const std::string key = "tex:" + t;
         m_s.thumbs.requestImage(key, t);

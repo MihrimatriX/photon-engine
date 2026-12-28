@@ -5,6 +5,7 @@
 #include "app/ui_common.h"
 #include "core/platform/path.h"
 #include "core/image/image_io.h"
+#include "core/image/udim.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
 #include "ui/drag_drop.h"
@@ -163,10 +164,19 @@ void Application::applyTextureSlotAsync(uint64_t nodeUid, TextureSlot slot, cons
     setMaterialMap({holders.front()->material, nodeUid}, slot, path);
 }
 
-void Application::setMaterialMap(const MaterialEdit& e, TextureSlot slot, const std::string& path) {
+void Application::addTexture(const std::string& file) {
+    const std::string set = udimPatternOf(file);
+    const std::string& path = set.empty() ? file : set;
+    if (std::find(m_s.textures.begin(), m_s.textures.end(), path) == m_s.textures.end()) m_s.textures.push_back(path);
+}
+
+void Application::setMaterialMap(const MaterialEdit& e, TextureSlot slot, const std::string& file, bool findUdim) {
     const auto d = std::dynamic_pointer_cast<DisneyMaterial>(e.mat);
     if (!d) return;
     const std::string name = textureSlotName(slot);
+    // Bir setin karosu seçilince setin tamamı gelir.
+    const std::string set = findUdim ? udimPatternOf(file) : std::string();
+    const std::string path = set.empty() ? file : set;
     if (path.empty()) {
         materialUndo(e);
         materialLive(e, [&] { setTextureSlot(*d, slot, {}); });
@@ -177,18 +187,20 @@ void Application::setMaterialMap(const MaterialEdit& e, TextureSlot slot, const 
     // Dosya bir kopyada okunur; görüntüler önbellekte kaldığı için asıl malzemeye koymak anlıktır. Yükleme
     // sürerken yapılan öteki değişiklikler kaybolmaz.
     auto warm = std::make_shared<DisneyMaterial>(*d);
-    runAsync("Doku yükleniyor: " + ui::fileName(path), [this, e, d, warm, slot, path, name]() -> std::function<void()> {
+    runAsync("Doku yükleniyor: " + ui::textureLabel(path), [this, e, d, warm, slot, path, name]() -> std::function<void()> {
         const bool ok = setTextureSlot(*warm, slot, path);
         return [this, e, d, warm, slot, path, name, ok] {
             if (!ok) {
-                setStatus("Doku okunamadı: " + ui::fileName(path), true);
+                setStatus("Doku okunamadı: " + ui::textureLabel(path), true);
                 return;
             }
             if (!materialAlive(e)) return;
             materialUndo(e);
             materialLive(e, [&] { setTextureSlot(*d, slot, path); });
             materialRebuild(e);
-            std::string msg = name + ": " + ui::fileName(path);
+            std::string msg = name + ": " + ui::textureLabel(path);
+            if (const auto img = textureSlotImage(*d, slot); img && img->udim())
+                msg += "  ·  UDIM, " + std::to_string(std::count_if(img->udim()->tiles.begin(), img->udim()->tiles.end(), [](const auto& t) { return t != nullptr; })) + " karo";
             if (slot == TextureSlot::Normal) msg += d->pbrMaps().normalDirectX ? "  ·  DirectX yönü" : "  ·  OpenGL yönü";
             // UV'siz parçada doku tek renge çökerdi: kutu UV kendiliğinden gelir (aynı geri al adımında).
             if (!e.draft())
@@ -206,11 +218,14 @@ void Application::connectTextureSet(const MaterialEdit& e, const std::string& pa
         std::shared_ptr<Material> fresh;
         size_t count = 0;
         for (const TextureSet& set : recognizeTextureSets(imagesInFolder(folder))) {
-            const bool mine = std::any_of(set.files.begin(), set.files.end(), [&](const TextureSetFile& f) { return ui::fileName(f.path) == ui::fileName(path); });
+            const std::string udim = udimPatternOf(path);
+            const std::string own = ui::fileName(udim.empty() ? path : udim);
+            const bool mine = std::any_of(set.files.begin(), set.files.end(), [&](const TextureSetFile& f) { return ui::fileName(f.path) == own; });
             if (!mine) continue;
             MaterialPreset merged = mergeTextureSet(current, set);
             if (!set.normalFromName && !merged.normalMap.empty())
-                if (const auto img = loadImageLDR(merged.normalMap, TextureEncoding::Linear)) merged.pbr.normalDirectX = detectDirectXNormal(*img);
+                if (const auto files = textureFiles(merged.normalMap); !files.empty())
+                    if (const auto img = loadImageLDR(files.front(), TextureEncoding::Linear)) merged.pbr.normalDirectX = detectDirectXNormal(*img);
             fresh = MaterialLibrary::createMaterial(merged);
             count = set.files.size();
         }
@@ -308,11 +323,11 @@ void Application::drawMapButton(const MaterialEdit& e, const std::shared_ptr<Dis
             ImGui::PushID(t.c_str());
             if (ui::ThumbCard("t", m_s.thumbs.texture(key), nullptr, ImVec2(cell, cell), t == path, pal.track)) chosen = t;
             ImGui::PopID();
-            ui::Tooltip(name.c_str());
+            ui::Tooltip(ui::textureLabel(t).c_str());
         }
         ImGui::EndChild();
         if (!chosen.empty() || remove) {
-            if (!chosen.empty() && std::find(m_s.textures.begin(), m_s.textures.end(), chosen) == m_s.textures.end()) m_s.textures.push_back(chosen);
+            if (!chosen.empty()) addTexture(chosen);
             setMaterialMap(e, slot, chosen);
             ImGui::CloseCurrentPopup();
         }
@@ -330,12 +345,27 @@ void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<Di
     ImGui::TableSetColumnIndex(0);
     ImGui::Indent(10.0f);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(pal.textFaint, "%s", ui::Elide(path.empty() ? "modele gömülü doku" : ui::fileName(path), ImGui::GetContentRegionAvail().x).c_str());
-    ui::Tooltip(path.empty() ? "Doku model dosyasının içinden geldi" : path.c_str());
+    ImGui::TextColored(pal.textFaint, "%s", ui::Elide(path.empty() ? "modele gömülü doku" : ui::textureLabel(path), ImGui::GetContentRegionAvail().x).c_str());
+    ui::Tooltip(path.empty() ? "Doku model dosyasının içinden geldi" : (path + "\nSağ tık: UDIM seti ya da tek dosya").c_str());
+    if (!path.empty() && ImGui::BeginPopupContextItem("mapfile")) {
+        const auto files = textureFiles(path);
+        const std::string set = udimPatternOf(path);
+        const bool udim = isUdimPattern(path);
+        if (ImGui::MenuItem("UDIM seti olarak kullan", nullptr, udim, udim || !set.empty()) && !udim) setMaterialMap(e, slot, set);
+        if (ImGui::MenuItem("Tek dosya olarak kullan", nullptr, !udim) && udim && !files.empty()) setMaterialMap(e, slot, files.front(), false);
+        ImGui::EndPopup();
+    }
     ImGui::Unindent(10.0f);
     ImGui::TableSetColumnIndex(1);
     const float h = ImGui::GetFrameHeight(), avail = ImGui::GetContentRegionAvail().x - h - kMapGap;
     const float x = ImGui::GetCursorPosX();
+    const auto udimNote = [&] {
+        const auto img = textureSlotImage(*d, slot);
+        if (!img || !img->udim()) return;
+        const auto& t = img->udim()->tiles;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(pal.textDim, "UDIM, %d karo", static_cast<int>(std::count_if(t.begin(), t.end(), [](const auto& i) { return i != nullptr; })));
+    };
     if (slot == TextureSlot::Normal) {
         int dx = d->pbrMaps().normalDirectX ? 1 : 0;
         const char* const kinds[] = {"OpenGL", "DirectX"};
@@ -384,7 +414,11 @@ void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<Di
         if (missing > 0) {
             if (ui::GhostButton((ICON_LAYERS "  Setin kalan " + std::to_string(missing) + " haritasını bağla").c_str(), ImVec2(avail, 0))) connectTextureSet(e, path);
             ui::Tooltip("Aynı klasördeki normal, pürüzlülük, AO… haritaları doğru yuvalara yerleşir");
+        } else {
+            udimNote();
         }
+    } else {
+        udimNote();
     }
     ImGui::SameLine(0, 0);
     ImGui::SetCursorPosX(x + avail + kMapGap);

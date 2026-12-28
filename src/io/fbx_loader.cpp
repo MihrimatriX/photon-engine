@@ -1,6 +1,7 @@
 // fbx_loader.cpp — FBX → ImportedModel (ufbx). Düğüm gezinmesi, malzeme dilimli üçgenleme,
 // örnek paylaşımı, PBR malzeme eşlemesi ve doku yolu çözümü.
 #include "io/fbx_loader.h"
+#include "core/image/udim.h"
 #include "core/platform/path.h"
 #include "materials/dielectric.h"
 #include "materials/disney.h"
@@ -60,8 +61,10 @@ std::string resolveTexture(const ufbx_texture* tex, Context& ctx) {
         candidates.push_back(ctx.baseDir / p.filename());
         candidates.push_back(ctx.baseDir / "textures" / p.filename());
     }
-    for (const fs::path& c : candidates)
+    for (const fs::path& c : candidates) {
         if (fs::is_regular_file(c, ec)) return pathToUtf8(c);
+        if (std::string p = pathToUtf8(c); isUdimPattern(p) && !udimFiles(p).empty()) return p;
+    }
     if (tex->content.size > 0) {
         const std::string cached = cacheEmbeddedTexture(tex->content.data, tex->content.size);
         if (!cached.empty()) return cached;
