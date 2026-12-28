@@ -195,7 +195,7 @@ std::shared_ptr<Material> MaterialLibrary::createMaterial(const MaterialPreset& 
     m->setSheen(p.sheen);
     m->setDiffuseTransmission(p.diffuseTransmission);
     m->setPbrMaps(p.pbr); // haritalardan önce: kanal seçimi yüklemede uygulanır
-    if (p.emissive > 0.0f) m->setEmission(p.baseColor * p.emissive);
+    if (p.emissive > 0.0f) m->setEmission(p.emission());
     if (!p.albedoMap.empty()) m->setAlbedoMap(p.albedoMap);
     if (!p.normalMap.empty()) m->setNormalMap(p.normalMap);
     if (!p.roughnessMap.empty()) m->setRoughnessMap(p.roughnessMap);
@@ -357,6 +357,7 @@ void presetAdvancedToJson(const MaterialPreset& p, json& j) {
     if (p.coatIor != def.coatIor) j["coatIor"] = p.coatIor;
     if (p.coatTint != def.coatTint) j["coatTint"] = colJson(p.coatTint);
     if (p.hasCustomSheenColor) j["sheenColor"] = colJson(p.sheenColor);
+    if (p.hasEmissionColor && p.emissive > 0.0f) j["emissionColor"] = colJson(p.emissionColor);
     if (p.diffuseRoughness > 0.0f) j["diffuseRoughness"] = p.diffuseRoughness;
     if (p.sheenRoughness != def.sheenRoughness) j["sheenRoughness"] = p.sheenRoughness;
     if (p.subsurface > 0.0f)
@@ -384,6 +385,10 @@ void presetAdvancedFromJson(const json& j, MaterialPreset& p) {
     if (j.contains("sheenColor")) {
         p.sheenColor = readColor(j, "sheenColor", p.sheenColor);
         p.hasCustomSheenColor = true;
+    }
+    if (j.contains("emissionColor")) {
+        p.emissionColor = readColor(j, "emissionColor", p.emissionColor);
+        p.hasEmissionColor = true;
     }
     if (auto a = j.find("absorption"); a != j.end() && a->is_object()) {
         p.absorbColor = readColor(*a, "color", p.absorbColor);
@@ -495,7 +500,8 @@ MaterialPreset MaterialLibrary::presetFromMaterial(const Material& mat, const st
         const float m = std::max(e.r, std::max(e.g, e.b));
         if (m > 0.0f) {
             p.emissive = m;
-            p.baseColor = e / m;
+            p.emissionColor = e / m;
+            p.hasEmissionColor = true;
         }
         p.diffuseRoughness = d->diffuseRoughness();
         p.sheenRoughness = d->sheenRoughness();

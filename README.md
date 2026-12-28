@@ -100,7 +100,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   yanında "UDIM, 4 karo" yazar. Bütün yuvalarda, UV penceresinde, proje ve malzeme dosyalarında çalışır; eksik
   karo ortalama renkle dolar. Dosya adına sağ tık: tek dosya ile set arasında geçiş.
 - **Paylaşım:** `.photonmat` malzemeyi dokularıyla tek dosyada taşır; **MaterialX** (`.mtlx`, OpenPBR) diğer
-  programlara verir. Aktarılamayan ayarlar (ör. metalik pullar) durum satırında adıyla söylenir.
+  programlara verir ve onlardan geri alır. Aktarılamayan ayarlar (ör. metalik pullar) durum satırında adıyla söylenir.
 - CPU, Vulkan ve gerçek zamanlı görünüm aynı ayarları okur.
 
 **Aydınlatma**
@@ -173,14 +173,16 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   half); ayarlar ızgara adlarından seçilir (yoğunluk; `temperature`/`heat` → kara cisim; `flame`/`fire` →
   emisyon). Özellikler panelinde **Duman / Bulut / Ateş** hazır ayarları, ızgara seçimi, yoğunluk, renk,
   yön, emisyon ve sıcaklık eşlemesi. Vektör ızgaraları (hız, renk) ve frustum dönüşümleri atlanır.
-- **MaterialX (.mtlx)** (MaterialX 1.39, USD'nin usdMtlx eklentisiyle): `.mtlx` dosyasını pencereye
-  bırakın ya da Dosya → MaterialX malzemesi aç; malzemeler Kütüphane → Malzeme → **MaterialX**
-  kategorisine eklenir, seçili parça varsa ilki ona uygulanır. USD sahnesindeki `@x.mtlx@` başvuruları da
-  okunur. Düğüm grafikleri (renk düzeltme, karışım, matematik, rampa, dama, Perlin / hücre / Worley /
-  fraktal gürültü, place2d, tiledimage, ...) MaterialX standart kütüphanesinin kendi tanımıyla açılıp
-  dokuya pişirilir: yalnız UV dönüşümü olan ağlar kaynak dokunun çözünürlüğünde (döşeme malzemeye
-  geçer), diğerleri 4K'ya kadar. Konum/normal isteyen 3B düğümler (noise3d, position, triplanar) henüz
-  pişirilmez; uyarı düğümün adını verir ve sabit değer kullanılır.
+- **MaterialX (.mtlx)** (1.39; OpenUSD gerekmez): dosyayı pencereye bırakın ya da Malzeme → Malzeme dosyası aç.
+  Malzemeler dokularıyla birlikte kütüphanenize kaydedilir (**MaterialX** kategorisi), atölyede düzenlenebilir;
+  seçili parça varsa ilki ona uygulanır. OpenPBR, Standard Surface, glTF PBR, UsdPreviewSurface ve Disney
+  Principled okunur. Alışılmış ağlar (doku, döşeme, döndürme, kanal, aralık, renk çarpanı, AO, normal, kabartma,
+  yer değiştirme) özgün dokuya ve ilgili ayara bağlanır; UDIM setleri set olarak kalır. Diğer düğümler (renk
+  düzeltme, karışım, rampa, dama, Perlin / hücre / Worley / fraktal gürültü, belgenin kendi düğümleri, ...)
+  standart kütüphanenin tanımıyla açılıp dokuya pişirilir: tek UV dönüşümlü ağlar kaynak çözünürlüğünde, diğerleri
+  4K'ya kadar. Bulunamayan doku, karşılığı olmayan ayar ve okunamayan düğüm durum satırında adıyla söylenir.
+  Konum isteyen 3B düğümler dokuya işlenemez, saç modeli (`simple_hair`) okunmaz. USD sahnesindeki `@x.mtlx@`
+  başvuruları USD yolundan okunur.
 - **CAD: STEP (.stp, .step) ve IGES (.igs, .iges)** (SolidWorks, CATIA, NX, Creo, Inventor, Fusion,
   Rhino, FreeCAD; Open CASCADE 8.0.2 ile): montaj ağacı, parça ve örnek adları; aynı parçanın örnekleri
   geometriyi paylaşır. Renkler parça, örnek ve yüz düzeyinde okunur: aynı renk aynı malzemedir, farklı
@@ -427,7 +429,8 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
 | `PHOTON_ENABLE_OIDN` | `ON` | `third_party/oidn` bulunursa gürültü giderme |
 | `PHOTON_ENABLE_SIMD` | `ON` | AVX2/FMA |
 | `PHOTON_ENABLE_ALEMBIC` | `ON` | `.abc` içe aktarma (kurulu Alembic ya da 1.8.12 kaynaktan; CMake ≥ 3.29) |
-| `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma; USD MaterialX desteğiyle derlendiyse `.mtlx` ve düğüm grafikleri de (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
+| `PHOTON_ENABLE_USD` | `ON` | `third_party/usd` bulunursa OpenUSD içe aktarma; USD MaterialX desteğiyle derlendiyse USD içindeki MaterialX ağları da (bir kez: `scripts/build_usd.ps1`, MSVC kabuğunda ~30 dk) |
+| `PHOTON_ENABLE_MATERIALX` | `ON` | `.mtlx` malzeme içe aktarma (MaterialX 1.39.5; USD'li derlemede `third_party/materialx`, yoksa ilk yapılandırmada indirilip yalnız Core + Format derlenir) |
 | `PHOTON_ENABLE_OCIO` | `ON` | `third_party/ocio` bulunursa OpenColorIO renk yönetimi: ACES 2.0, OCIO görünümleri, doku renk uzayları (bir kez: `scripts/build_ocio.ps1` / `build_ocio.sh`) |
 | `PHOTON_ENABLE_HYDRA` | `ON` | OpenUSD görüntüleme modülleriyle (Hydra, UsdImaging) derlenmişse hdPhoton render delegesi ve `photon_render --hydra` (`build_usd` bunları ve OpenSubdiv'i açar) |
 | `PHOTON_ENABLE_OPENVDB` | `ON` | `third_party/openvdb` bulunursa `.vdb` hacimleri (duman, bulut, ateş) ve USD hacimleri (bir kez: `scripts/build_openvdb.ps1` / `build_openvdb.sh`, oneTBB için önce `build_usd`) |
@@ -444,7 +447,7 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    tutmadıysa **Özellikler → Nesne → Boyut**'ta ölçüyü yazın ya da birimi düzeltin. Viewport'taki bir yüzeye bırakılan model oraya oturur; boş sahnede
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
-   MaterialX (`.mtlx`; USD'li derlemede) ya da `.photonmat` dosyası bırakılırsa malzemeleri kütüphaneye eklenir.
+   MaterialX (`.mtlx`) ya da `.photonmat` dosyası bırakılırsa malzemeleri kütüphaneye eklenir.
    Kendi malzemeniz için kütüphanedeki **Yeni malzeme**'ye basın; yanındaki okta doku setinden kurma ve dosyadan açma var.
 3. **Kütüphane → Ortam / Stüdyo** ile aydınlatmayı değiştirin. Ortamı **Özellikler → Ortam**'dan döndürün.
 4. Parçayı tıklayıp **W / E / R** ile taşıyın, döndürün, ölçekleyin (Ctrl+tık ile birden çok nesne;
@@ -492,7 +495,7 @@ src/
 ├── integrators/   yol izleyici (ortamlar, heterojen hacimler, SSS yürüyüşü, dispersiyon, ışık seçimi, gölge yakalayıcı)
 ├── volumes/       OpenVDB okuma/yazma (NanoVDB'ye), majorant ızgarası + DDA, delta/oran izleme, kara cisim
 ├── hydra/         hdPhoton: OpenUSD Hydra render delegesi (eklenti) ve başsız sürücü (photon_render --hydra)
-├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD, CAD (STEP/IGES, Open CASCADE; Rhino 3DM, openNURBS; ortak B-rep üçgenleyici brep_mesher) yükleyiciler; MaterialX düğüm grafikleri (mtlx_graph, mtlx_library); ortak içe aktarma katmanı
+├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD, CAD (STEP/IGES, Open CASCADE; Rhino 3DM, openNURBS; ortak B-rep üçgenleyici brep_mesher) yükleyiciler; MaterialX düğüm grafikleri, içe ve dışa aktarma (mtlx_graph, mtlx_library, mtlx_loader, mtlx_exporter); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
 ├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, varyasyonlar, proje dosyası, geri al
 ├── ui/            tema + fontlar, ortak widget'lar, orbit kamera, dosya diyaloğu

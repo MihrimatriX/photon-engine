@@ -777,7 +777,8 @@ void Application::applyMaterialPreset(uint64_t nodeUid, const MaterialPreset& pr
     setStatus(preset.name + " → " + node->name + (count > 1 ? " (" + std::to_string(count) + " parça)" : ""));
 }
 
-// MaterialX: düğüm grafikleri pişirilir (gürültü, büyük dokular), arka planda okunur.
+// MaterialX: düğüm grafikleri pişirilir (gürültü, büyük dokular), arka planda okunur. Malzemeler dokularıyla
+// birlikte kullanıcının kütüphanesine kaydedilir: kaynak dosya silinse de kalır, atölyede düzenlenebilir.
 void Application::importMaterialXFile(const std::string& path) {
     SceneNode* sel = selectedNode();
     const uint64_t target = sel ? sel->uid : 0;
@@ -791,25 +792,35 @@ void Application::importMaterialXFile(const std::string& path) {
                 return;
             }
             const std::string stem = pathToUtf8(pathFromUtf8(path).stem());
+            std::vector<std::string> notes = warnings;
             std::string firstId;
             for (const NamedMaterial& m : mats) {
                 MaterialPreset p = MaterialLibrary::presetFromMaterial(*m.material, m.name);
-                p.id = "mtlx:" + stem + "/" + m.name;
                 p.category = "MaterialX";
-                m_s.thumbs.requestMaterial("mat:" + p.id, libraryThumbnailPreset(p));
+                p.tags = {"mtlx", stem};
+                std::string error;
+                if (!m_s.materials.saveUserPreset(p, userMaterialDir(), &error)) {
+                    // Diske yazılamadı: bu oturumda yine kullanılabilir.
+                    notes.push_back(m.name + " kaydedilemedi: " + error);
+                    p.id = "mtlx:" + stem + "/" + m.name;
+                    m_s.materials.addOrReplace(p);
+                }
+                refreshMaterialThumb(p);
                 if (firstId.empty()) firstId = p.id;
-                m_s.materials.addOrReplace(std::move(p));
             }
-            std::string msg = std::to_string(mats.size()) + " MaterialX malzemesi kütüphanede (" + ui::fileName(path) + ")";
             const MaterialPreset* first = m_s.materials.findById(firstId);
-            if (target && first && m_s.graph.findByUid(target)) {
+            std::string msg = mats.size() == 1 ? "Kütüphaneye eklendi: " + first->name
+                                               : std::to_string(mats.size()) + " malzeme kütüphaneye eklendi (" + ui::fileName(path) + ")";
+            if (target && m_s.graph.findByUid(target)) {
                 applyMaterialPreset(target, *first);
                 msg = first->name + " → " + m_s.graph.findByUid(target)->name + "  ·  " + msg;
-            } else {
-                m_s.leftTab = 0;
             }
-            for (const auto& w : warnings) msg += "  ·  " + w;
-            setStatus(msg, !warnings.empty());
+            m_s.leftTab = 0;
+            m_s.materialCategory = first->category;
+            constexpr size_t kShown = 3;
+            for (size_t i = 0; i < std::min(notes.size(), kShown); ++i) msg += "  ·  " + notes[i];
+            if (notes.size() > kShown) msg += "  ·  ve " + std::to_string(notes.size() - kShown) + " uyarı daha";
+            setStatus(msg, !notes.empty());
         };
     });
 }

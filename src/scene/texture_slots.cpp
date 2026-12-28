@@ -334,7 +334,11 @@ MaterialPreset mergeTextureSet(MaterialPreset current, const TextureSet& set) {
     open(current.sheen, 1.0f, from.pbr.sheenColorMap);
     open(current.anisotropy, 1.0f, from.pbr.anisotropy.path);
     if (!from.pbr.coatRoughness.path.empty()) current.clearCoatRoughness = 1.0f;
-    if (!from.emissionMap.empty() && current.emissive <= 0.0f) current.emissive = 1.0f;
+    if (!from.emissionMap.empty() && current.emissive <= 0.0f) {
+        current.emissive = 1.0f; // haritanın kendi renkleri
+        current.emissionColor = Color3f(1.0f);
+        current.hasEmissionColor = true;
+    }
     current.kind = MaterialKind::Generic;
     return current;
 }

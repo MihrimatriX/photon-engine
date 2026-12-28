@@ -72,6 +72,9 @@ struct GraphImage {
     int uMode = 2, vMode = 2;                  ///< 0 constant, 1 clamp, 2 periodic, 3 mirror
     Value fallback;                            ///< "default": görüntü yoksa ya da constant kipte dışarıda
     std::string key;                           ///< önbellek anahtarı (dosya + renk uzayı)
+    /// Dosyanın değerleri nasıl okundu: olduğu gibi, sRGB çözülerek ya da başka bir renk uzayından çevrilerek.
+    enum class Encoding : uint8_t { Linear, Srgb, Converted } encoding = Encoding::Linear;
+    std::string file;                          ///< dosya ya da <UDIM> deseni
     int width() const { return rgb ? rgb->width() : (udimTiles.empty() || !udimTiles[0].rgb ? 0 : udimTiles[0].rgb->width()); }
     int height() const { return rgb ? rgb->height() : (udimTiles.empty() || !udimTiles[0].rgb ? 0 : udimTiles[0].rgb->height()); }
     Value sample(float s, float t) const;      ///< MaterialX UV'si (t yukarı; UDIM destekli)
@@ -136,6 +139,17 @@ private:
     std::vector<GraphImage> m_images;
 };
 
+/// Bir düğümün tek kaynağa (bir görüntü ya da UV) doğrusal bağlılığı: değer[k] = Σ a[k][c] · kaynak[c] + b[k].
+struct LinearMap {
+    int source = -1; ///< Op::Image ya da Op::TexCoord düğümü; -1: sabit
+    int n = 1;
+    float a[4][4] = {};
+    float b[4] = {};
+};
+
+/// @p i düğümünü doğrusal eşleme olarak çözer; kaynaklar birden çoksa ya da işlem doğrusal değilse boş döner.
+std::optional<LinearMap> linearMap(const Graph& g, int i, int depth = 0);
+
 /// Pişirme sonucu.
 struct BakeResult {
     enum class Kind { Constant, Texture } kind = Kind::Constant;
@@ -152,6 +166,8 @@ struct BakeOptions {
     int maxResolution = 4096;
     int proceduralResolution = 1024; ///< görüntüsüz (gürültü, rampa) grafiklerin çözünürlüğü
     bool allowTextureSpace = true;   ///< false: her zaman ağ UV'sinde [0, 1]² (dönüşüm dokuya işlenir)
+    /// UDIM karosu: pişirme alanının başlangıcı (tam sayı UV; (1, 0) = 1002).
+    Vec2f origin{0.0f, 0.0f};
     /// true: yalnız kip, çözünürlük ve UV dönüşümü belirlenir, piksel hesaplanmaz (önbellek denetimi için).
     bool planOnly = false;
 };

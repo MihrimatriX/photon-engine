@@ -996,7 +996,7 @@ unsigned int Application::renderRaster(const OrbitCamera& camera, int width, int
         r->specular = p.specular;
         r->clearCoat = p.clearCoat;
         r->clearCoatRoughness = p.clearCoatRoughness;
-        r->emission = p.baseColor * p.emissive;
+        r->emission = p.emission();
         if (p.kind == MaterialKind::Glass) {
             r->glass = true;
             r->ior = p.ior;

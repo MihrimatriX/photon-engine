@@ -200,6 +200,19 @@ void specGlossNodes(Graph& g, const Value& diffuse, const Value& specular, Value
     base = g.add("base_color", "clamp", "color3", {{"in", mixed}, {"low", constant(0.0f)}, {"high", constant(1.0f)}});
 }
 
+/// XML öznitelik değeri. Denetim karakterleri XML 1.0'da yazılamaz, atılır.
+std::string xmlText(const std::string& s) {
+    std::string out;
+    for (const char c : s) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else if (static_cast<unsigned char>(c) >= 0x20) out += c;
+    }
+    return out;
+}
+
 /// Teğet uzayı normali: şiddet, DirectX yeşili ve dokuyla birlikte dönen eksenler.
 Value normalNodes(Graph& g, const std::string& path, const PbrMaps& maps) {
     const Value img = g.image("normal", "vector3", path, false);
@@ -377,8 +390,16 @@ MtlxExport buildMtlx(const Material& matIn, const std::string& name, MtlxSurface
         params = {{"base_color", "base_color", constant(gl->tint())}, {"specular_roughness", "specular_roughness", constant(gl->roughness())},
                   {"specular_ior", "specular_IOR", constant(gl->ior())}, {"transmission_weight", "transmission", one},
                   {"transmission_color", "transmission_color", constant(absorbs ? gl->absorptionColor() : gl->tint())}};
-        if (absorbs) {
-            params.push_back({"transmission_depth", "transmission_depth", constant(gl->absorptionDistance())});
+        const bool scatters = gl->scatterDensity() > 0.0f;
+        if (absorbs || scatters) {
+            // MaterialX hacmi derinlikle tanımlar: soğurma = −ln(renk) / derinlik, saçılma = transmission_scatter / derinlik.
+            const float depth = absorbs ? gl->absorptionDistance() : 1.0f;
+            params[4].value = constant(gl->absorptionColor());
+            params.push_back({"transmission_depth", "transmission_depth", constant(depth)});
+            if (scatters) {
+                params.push_back({"transmission_scatter", "transmission_scatter", constant(gl->scatterColor() * (gl->scatterDensity() * depth))});
+                params.push_back({"transmission_scatter_anisotropy", "transmission_scatter_anisotropy", constant(gl->scatterAnisotropy())});
+            }
             if (gl->tint() != Color3f(1.0f)) note("Camın yüzey rengi (hacim rengi yazıldı)");
         }
         if (gl->abbe() > 0.0f) {
@@ -391,7 +412,6 @@ MtlxExport buildMtlx(const Material& matIn, const std::string& name, MtlxSurface
             params.push_back({"thin_film_ior", "thin_film_IOR", constant(gl->ior())});
         }
         if (gl->thinWalled()) params.push_back({"geometry_thin_walled", "thin_walled", {"boolean", "true"}});
-        if (gl->scatterDensity() > 0.0f) note("Cam içi saçılma");
     } else if (const auto* m = dynamic_cast<const Mirror*>(mat)) {
         params = {{"base_color", "base_color", constant(m->reflectance())}, {"base_metalness", "metalness", one}, {"specular_roughness", "specular_roughness", constant(0.0f)}};
     } else if (const auto* l = dynamic_cast<const Lambertian*>(mat)) {
@@ -420,7 +440,8 @@ MtlxExport buildMtlx(const Material& matIn, const std::string& name, MtlxSurface
     oss << "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\" colorspace=\"lin_rec709\">\n";
     if (!g.empty()) oss << "  <nodegraph name=\"NG_" << id << "\">\n" << g.text() << "  </nodegraph>\n";
     oss << shader.str();
-    oss << "  <surfacematerial name=\"M_" << id << "\" type=\"material\">\n";
+    // Düğüm adları ASCII'dir; malzemenin kendi adı uiname'de durur.
+    oss << "  <surfacematerial name=\"M_" << id << "\" type=\"material\" uiname=\"" << xmlText(name) << "\">\n";
     oss << "    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"SR_" << id << "\" />\n";
     oss << "  </surfacematerial>\n</materialx>\n";
     result.xml = oss.str();

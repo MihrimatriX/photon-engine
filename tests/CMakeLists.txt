@@ -80,6 +80,7 @@ add_executable(photon_tests
     test_light_mix.cpp
     test_render_region.cpp
     test_udim.cpp
+    test_mtlx_loader.cpp
     test_kernel_cache.cpp
     test_image_styles.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp
@@ -110,7 +111,7 @@ endif()
 
 if(PHOTON_MATERIALX_FOUND)
     target_compile_definitions(photon_tests PRIVATE
-        PHOTON_MTLX_SOURCE_LIBRARIES="${CMAKE_SOURCE_DIR}/third_party/materialx/libraries")
+        PHOTON_MTLX_SOURCE_LIBRARIES="${PHOTON_MTLX_LIBRARIES_DIR}")
 endif()
 
 # Set include directory so tests can find core/math/vec.h etc.

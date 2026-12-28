@@ -74,6 +74,7 @@ add_custom_command(TARGET photon_app POST_BUILD
     COMMENT "Copying assets to output directory"
 )
 photon_copy_usd_runtime(photon_app)
+photon_copy_mtlx_libraries(photon_app)
 photon_copy_ocio_runtime(photon_app)
 photon_copy_openvdb_runtime(photon_app)
 photon_copy_occt_runtime(photon_app)

@@ -41,7 +41,9 @@ struct MaterialPreset {
     float anisotropy = 0.0f;
     float sheen = 0.0f;
     float diffuseTransmission = 0.0f;
-    float emissive = 0.0f;  ///< Işık yayma gücü (baseColor ile çarpılır)
+    float emissive = 0.0f;  ///< Işık yayma gücü
+    Color3f emissionColor{1.0f};   ///< Yayılan ışığın rengi; hasEmissionColor kapalıyken baseColor kullanılır
+    bool hasEmissionColor = false;
     float ior = 1.5f;       ///< Yalnız cam: kırılma indisi
     std::string albedoMap;  ///< Mutlak yol (JSON'da assets/textures'a göreli)
     std::string normalMap;
@@ -90,6 +92,8 @@ struct MaterialPreset {
     PbrMaps pbr;                   ///< kanal ve aralık ayarları, Specular/Glossiness, AO, kabartma ve katman haritaları
     bool thinWalled = false;       ///< cam: ince duvar (pencere, köpük); film kalınlığı thinFilmThickness
     bool user = false;             ///< kullanıcının kendi malzemesi (düzenlenebilir, silinebilir); dosyaya yazılmaz
+
+    Color3f emission() const { return (hasEmissionColor ? emissionColor : baseColor) * emissive; }
 };
 
 /// Gelişmiş alanları JSON'a yaz / JSON'dan oku (yalnız varsayılandan farklı olanlar yazılır).

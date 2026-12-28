@@ -370,6 +370,56 @@ if(PHOTON_ENABLE_USD)
     endif()
 endif()
 
+# MaterialX (Apache-2.0), OpenUSD olmadan: .mtlx malzemeleri doğrudan okunur (io/mtlx_loader). Yalnız Core ve
+# Format derlenir (belge modeli + XML; pugixml MIT, kaynağın içinde); üreteçler, görüntüleyici ve Python yok.
+# USD'li derlemede aynı sürüm third_party/materialx'ten gelir (yukarıda).
+option(PHOTON_ENABLE_MATERIALX "MaterialX (.mtlx) material import" ON)
+set(PHOTON_MTLX_LIBRARIES_DIR "${CMAKE_SOURCE_DIR}/third_party/materialx/libraries")
+if(PHOTON_ENABLE_MATERIALX AND NOT PHOTON_MATERIALX_FOUND)
+    set(MATERIALX_MAJOR_VERSION 1)
+    set(MATERIALX_MINOR_VERSION 39)
+    set(MATERIALX_BUILD_VERSION 5)
+    set(MATERIALX_NAMESPACE "MaterialX_v${MATERIALX_MAJOR_VERSION}_${MATERIALX_MINOR_VERSION}_${MATERIALX_BUILD_VERSION}")
+    FetchContent_Declare(
+        materialx
+        GIT_REPOSITORY https://github.com/AcademySoftwareFoundation/MaterialX.git
+        GIT_TAG        v${MATERIALX_MAJOR_VERSION}.${MATERIALX_MINOR_VERSION}.${MATERIALX_BUILD_VERSION}
+        GIT_SHALLOW    TRUE
+        GIT_SUBMODULES ""
+        SOURCE_SUBDIR  photon-headers-only
+    )
+    FetchContent_MakeAvailable(materialx)
+    file(GLOB _mtlx_sources CONFIGURE_DEPENDS
+        "${materialx_SOURCE_DIR}/source/MaterialXCore/*.cpp"
+        "${materialx_SOURCE_DIR}/source/MaterialXFormat/*.cpp")
+    configure_file("${materialx_SOURCE_DIR}/source/MaterialXCore/Generated.h.in"
+                   "${CMAKE_BINARY_DIR}/materialx/MaterialXCore/Generated.h")
+    add_library(photon_materialx STATIC ${_mtlx_sources}
+        "${materialx_SOURCE_DIR}/source/MaterialXFormat/External/PugiXML/pugixml.cpp")
+    target_include_directories(photon_materialx SYSTEM PUBLIC
+        "${materialx_SOURCE_DIR}/source" "${CMAKE_BINARY_DIR}/materialx")
+    target_link_libraries(photon_materialx PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(photon_materialx PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set(PHOTON_MTLX_LIBRARIES_DIR "${materialx_SOURCE_DIR}/libraries")
+    set(PHOTON_MATERIALX_FOUND TRUE)
+    message(STATUS "MaterialX: building ${MATERIALX_MAJOR_VERSION}.${MATERIALX_MINOR_VERSION}.${MATERIALX_BUILD_VERSION} (Core + Format)")
+endif()
+
+# MaterialX standart kütüphanesi exe'nin yanına (materialx/libraries). Yalnız tanımlar ve düğüm grafikleri;
+# gen* klasörleri gölgelendirici üreteçlerinindir, motor okumaz.
+if(PHOTON_MATERIALX_FOUND AND EXISTS "${PHOTON_MTLX_LIBRARIES_DIR}")
+    file(COPY "${PHOTON_MTLX_LIBRARIES_DIR}" DESTINATION "${CMAKE_BINARY_DIR}/materialx"
+         FILES_MATCHING PATTERN "*.mtlx" PATTERN "gen*" EXCLUDE)
+endif()
+function(photon_copy_mtlx_libraries target)
+    if(EXISTS "${CMAKE_BINARY_DIR}/materialx/libraries")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_BINARY_DIR}/materialx/libraries" $<TARGET_FILE_DIR:${target}>/materialx/libraries
+            COMMENT "Copying MaterialX standard library for ${target}")
+    endif()
+endfunction()
+
 # Hydra: USD görüntüleme (hd, hdsi, usdImaging) ile derlenmişse. scripts/build_usd.* bunları açar.
 set(PHOTON_HYDRA_FOUND FALSE)
 if(PHOTON_ENABLE_HYDRA AND PHOTON_USD_FOUND)
@@ -680,6 +730,7 @@ if(PHOTON_BUILD_CLI)
         photon_copy_hydra_plugin(photon_render)
     endif()
     photon_copy_usd_runtime(photon_render)
+    photon_copy_mtlx_libraries(photon_render)
     photon_copy_ocio_runtime(photon_render)
     photon_copy_openvdb_runtime(photon_render)
     photon_copy_occt_runtime(photon_render)

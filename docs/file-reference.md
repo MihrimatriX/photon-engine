@@ -1602,6 +1602,27 @@ tanımıyla aynıdır ve elle yazılmış bir eşdeğere gerek kalmaz.
 MaterialX kitaplığı (MaterialXCore + MaterialXFormat) yalnız bu dosyanın .cpp'sinde kullanılır;
 başlık MaterialX türü içermez.
 
+### `src/io/mtlx_loader.cpp`
+
+mtlx_loader.cpp — .mtlx belgesi → motor malzemesi.
+
+Her malzeme iki geçişte okunur. Yoklama geçişinde dokuların pikseli okunmaz: grafik kurulur ve her girişin
+motorun ayarlarıyla anlatılıp anlatılamayacağına bakılır (LinearMap: değer = A · doku + b). Anlatılamayanlar
+için grafik gerçek görüntülerle yeniden kurulup pişirilir.
+
+Motorun malzemesinde tek UV dönüşümü vardır. Bütün haritalar aynı dönüşümü kullanıyorsa malzemeye geçer;
+kullanmıyorsa dönüşüm dokuya işlenir.
+
+### `src/io/mtlx_loader.h`
+
+mtlx_loader.h — MaterialX (.mtlx) malzemelerini OpenUSD olmadan okur.
+
+Yüzey modelleri (OpenPBR, Standard Surface, glTF PBR, UsdPreviewSurface, Disney Principled, surface_unlit)
+motorun malzemesine çevrilir. Dokuya giden ağ motorun kendi ayarlarıyla anlatılabiliyorsa (kanal, aralık,
+ters, renk çarpanı, AO, OpenGL/DirectX normal, tekrar/döndürme/kaydırma) özgün dosya o ayarlarla bağlanır ve
+malzeme panelde düzenlenebilir kalır. Anlatılamayan ağlar (gürültü, karışım, renk düzeltme) dokuya pişirilir
+(mtlx_graph.h).
+
 ### `src/io/obj_loader.cpp`
 
 obj_loader.cpp — tinyobjloader üzerine güvenli OBJ okuyucu.

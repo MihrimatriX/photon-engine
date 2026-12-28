@@ -522,8 +522,17 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   (place2d, tiledimage, colorcorrect, switch, ...) kütüphanenin kendi `nodegraph`'ından açılır, sabit
   koşullu dallar kurulurken katlanır. Grafik sabite ya da doğrusal EXR dokuya pişirilir: tüm görüntüler
   ortak bir afin UV zinciri kullanıyorsa doku uzayında (kaynak çözünürlüğü, döşeme malzemenin UV'sine
-  geçer), değilse ağ UV'sinde. Konum/normal isteyen düğümler pişirilmez (uyarı adı verir). `.mtlx`
-  dosyaları USD'nin usdMtlx eklentisiyle UsdShade'e çevrilip aynı yoldan okunur.
+  geçer), değilse ağ UV'sinde. Konum/normal isteyen düğümler pişirilmez (uyarı adı verir).
+- **`.mtlx` okuyucusu** (`io/mtlx_loader.*`; OpenUSD gerekmez, uygulama her derlemede bunu kullanır): MaterialX'in
+  belge modeli yalnız ayrıştırma içindir, bağlantılar `Reader::follow` ile grafik giriş/çıkışlarından izlenir.
+  Her yüzey girişi önce 1×1 görüntülerle bir *yoklama* grafiğine kurulur. `mtlx::linearMap` ağı "değer = A · kaynak
+  + b" olarak çözebilirse (`Surface::direct`) özgün dosya ve motorun ayarları (kanal, aralık, ters, çarpan, AO,
+  normal yönü) yazılır; çözemezse ağ gerçek görüntülerle kurulup pişirilir (`Surface::bake`; UDIM'de karo başına).
+  UV zinciri de aynı `linearMap`'le bulunur, `placementOf` onu tekrar + döndürme + kaydırmaya çevirir; haritaların
+  dönüşümleri farklıysa malzemeye özdeş dönüşüm yazılır ve her ağ kendi UV'siyle pişer. Motor normali dokuyla
+  döndürür, MaterialX döndürmez: dışa aktarıcının yazdığı telafi tanınır, dış dosyada normal ters çevrilip pişer.
+  Dokulu vernik rengi, vernik çarpanıyla taban rengine geçer. Eksik dokuda girişin varsayılanı kullanılır.
+  Dosyayı MaterialX'in kendisi açmaz (Windows'ta yolu ANSI sayar): `pathFromUtf8` ile okunup dizgiden ayrıştırılır.
   Pişmiş doku önbelleğe grafiğin yapısal özetiyle girer (`Graph::hash`; görüntü anahtarı dosya +
   renk uzayı + değişiklik zamanı): yeniden açılışta yalnız plan ve 128² ortalama hesaplanır.
 - `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili

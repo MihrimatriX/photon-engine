@@ -6,6 +6,7 @@
 #include "io/alembic_loader.h"
 #include "io/fbx_loader.h"
 #include "io/gltf_loader.h"
+#include "io/mtlx_loader.h"
 #include "io/obj_loader.h"
 #include "io/rhino_loader.h"
 #include "io/usd_loader.h"
@@ -157,8 +158,8 @@ std::unique_ptr<SceneNode> importVolumeFile(const std::string& path, std::string
 }
 
 bool materialFileImportAvailable() {
-#ifdef PHOTON_HAS_USD
-    return UsdLoader::materialXAvailable();
+#ifdef PHOTON_HAS_MATERIALX
+    return true;
 #else
     return false;
 #endif
@@ -171,9 +172,8 @@ bool isSupportedMaterialFile(const std::string& path) {
 std::vector<NamedMaterial> importMaterialFile(const std::string& path, std::string* error,
                                               std::vector<std::string>* warnings) {
     std::vector<NamedMaterial> out;
-#ifdef PHOTON_HAS_USD
-    for (UsdLoader::NamedMaterial& m : UsdLoader::loadMaterials(path, error, warnings))
-        out.push_back({std::move(m.name), std::move(m.material)});
+#ifdef PHOTON_HAS_MATERIALX
+    for (MtlxMaterial& m : loadMtlxMaterials(path, error, warnings)) out.push_back({std::move(m.name), std::move(m.material)});
 #else
     (void)warnings;
     if (error) *error = "Bu derlemede MaterialX desteği yok: " + path;

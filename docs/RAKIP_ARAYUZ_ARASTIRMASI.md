@@ -28,7 +28,7 @@ erişime kapalıydı: kullanıcı memnuniyeti hakkında yeterli veri yok.
 | Kendi malzemesini yapma | KeyShot, Marmoset | Yapıldı | Malzeme atölyesi: 14 başlangıç, canlı önizleme (top, küp, levha, halka), geri al, kütüphaneye kaydetme. |
 | PBR iş akışları | Marmoset | Yapıldı | Metal/Pürüzlülük ve Specular/Parlaklık; kanal, aralık, ters, OpenGL/DirectX normali; her yuvaya doku. |
 | Doku setinden malzeme | Marmoset, KeyShot | Yapıldı | Görev dosya adından bulunur (Substance, Poly Haven, ambientCG, Megascans, ORM/ARM/MaskMap). |
-| Malzemeyi başkasına verme | KeyShot (`.kmp`) | Yapıldı | `.photonmat` (dokular içinde) ve MaterialX (OpenPBR). |
+| Malzemeyi başkasına verme | KeyShot (`.kmp`) | Yapıldı | `.photonmat` (dokular içinde) ve MaterialX: OpenPBR yazar; OpenPBR, Standard Surface, glTF, UsdPreviewSurface ve Disney okur. |
 | UV'yi ve dokuyu görme, elle yerleştirme | V-Ray, KeyShot | Yapıldı | UV penceresi (U), UV kontrol deseni, dokuyu modelde sürükleme (D), UV'siz parçaya izdüşüm. |
 | Sahneye yerleştirme | Lumion | Yapıldı | Etiketli hızlı çubuk, hizalama, dizi, akıllı kılavuz, ölçü. Yüzeye oturtma vardı. |
 | Işık karışımı (LightMix) | Corona, V-Ray | Yapıldı | Işıklar sekmesinde; örnek birikimi silinmez, sahneye aktarılır. |

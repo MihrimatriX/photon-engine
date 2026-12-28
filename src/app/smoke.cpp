@@ -28,7 +28,7 @@ namespace photon {
 bool isSmokeUi(const std::string& ui) {
     for (const char* s : {"surfacedrag", "reimport", "pivot", "texdrag", "quickbar", "matdrag", "snapdrag", "lightmix", "shots",
                           "compare", "styles", "uvhandles", "shotbatch", "chrome", "snapmenu", "cammenu",
-                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history", "udim", "udimrt"})
+                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history", "udim", "udimrt", "mtlx"})
         if (ui == s) return true;
     return false;
 }
@@ -540,6 +540,58 @@ bool Application::smokeScript() {
             });
             s.run([=, this] { check("viewcube-drag", std::abs(m_s.camera.phi - 1.0f) > 0.1f && m_s.selNodes.size() == 1, text("%.2f", m_s.camera.phi)); });
             s.wait(6);
+        } else if (ui == "mtlx") {
+            // Dokulu malzeme .mtlx'e yazılıp geri açılır: kütüphaneye kaydedilir, seçili parçaya gelir, geri alınır, silinir.
+            const std::filesystem::path dir = std::filesystem::temp_directory_path() / "photon_mtlx_smoke";
+            auto uid = [this] { return m_s.selNodes.empty() ? uint64_t{0} : m_s.selNodes.back(); };
+            auto material = [=, this] {
+                const SceneNode* n = m_s.graph.findByUid(uid());
+                return n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
+            };
+            auto added = [this]() -> const MaterialPreset* {
+                for (const MaterialPreset& p : m_s.materials.presets())
+                    if (p.user && p.category == "MaterialX") return &p;
+                return nullptr;
+            };
+            s.run([=, this] {
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                std::function<SceneNode*(SceneNode&)> first = [&](SceneNode& n) -> SceneNode* {
+                    if (n.material && std::dynamic_pointer_cast<DisneyMaterial>(n.material)) return &n;
+                    for (auto& k : n.children)
+                        if (SceneNode* f = first(*k)) return f;
+                    return nullptr;
+                };
+                if (SceneNode* n = first(*m_s.graph.root())) selectNode(n->uid);
+                mem.f = material() ? material()->roughness() : -1.0f;
+                mem.spp = static_cast<int>(m_s.materials.presets().size());
+                if (const MaterialPreset* p = m_s.materials.findById("red_leather")) exportMaterialX(*p, pathToUtf8(dir / "deri.mtlx"));
+                check("mtlx-export", std::filesystem::exists(dir / "deri.mtlx", ec), m_s.statusText);
+                onDrop({pathToUtf8(dir / "deri.mtlx")});
+            });
+            s.wait(2);
+            s.then([=, this] { return m_jobs.empty() && static_cast<int>(m_s.materials.presets().size()) > mem.spp; });
+            s.run([=, this] {
+                std::error_code ec;
+                const MaterialPreset* p = added();
+                const MaterialPreset* from = m_s.materials.findById("red_leather");
+                check("mtlx-library", p && from && p->name == from->name && std::filesystem::exists(pathFromUtf8(p->file), ec) && !p->albedoMap.empty() && p->albedoMap != from->albedoMap && !m_s.statusError, m_s.statusText);
+                check("mtlx-values", p && from && std::abs(p->texScale - from->texScale) < 1e-3f && std::abs(p->clearCoat - from->clearCoat) < 1e-3f && std::abs(p->ior - from->ior) < 1e-3f && p->normalMap.empty() == from->normalMap.empty());
+                check("mtlx-apply", p && material() && material()->albedoMap() == p->albedoMap && m_s.undo.canUndo());
+            });
+            s.wait(4);
+            s.then([=, this] { return m_jobs.empty() && added() && m_s.thumbs.texture("mat:" + added()->id) != 0; });
+            s.then([=] { return spp() >= 16; });
+            s.run([=, this] {
+                std::error_code ec; // yalnız bu denemenin yazdıkları
+                const std::string id = added()->id, own = pathToUtf8(pathFromUtf8(added()->albedoMap).parent_path());
+                std::filesystem::remove_all(dir, ec);
+                undo();
+                check("mtlx-undo", !material() || material()->albedoMap().empty() || material()->albedoMap().find(id) == std::string::npos);
+                check("mtlx-delete", m_s.materials.removeUserPreset(id) && !added());
+                std::filesystem::remove_all(pathFromUtf8(own), ec);
+            });
+            s.wait(4);
         } else if (ui == "udim" || ui == "udimrt") {
             // Her yüzü ayrı karoda olan kutu: tek karo seçilince set gelir, pürüzlülük seti bağlanır, tek dosyaya dönülür.
             const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("photon_" + ui + "_smoke");

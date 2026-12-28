@@ -44,7 +44,8 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
     doku adına sağ tıklayın.
   - İş akışı "Metal" ya da "Specular" olabilir. Normal haritası ters görünüyorsa OpenGL / DirectX'i değiştirin.
   - Sağ tık > "Dışa aktar…" dokuları içinde tek dosya (.photonmat), "MaterialX olarak aktar…" diğer programlar
-    için .mtlx yazar. MaterialX dokuları dosyanın yanındaki "<ad>_dokular" klasöründedir; ikisini birlikte taşıyın.
+    için .mtlx yazar. Başka programdan gelen .mtlx'i pencereye bırakın: malzemeleri, dokularıyla birlikte
+    kütüphanenize kaydedilir. MaterialX dokuları dosyanın yanındaki "<ad>_dokular" klasöründedir; ikisini birlikte taşıyın.
 
   Doku ve UV
   - U: parçanın UV açılımı ve üstündeki doku. İçinden sürüklemek taşır, köşe boyutlandırır, topuz döndürür.
