@@ -197,10 +197,12 @@ Application::~Application() {
     joinFinalRender();
     m_s.viewport.stop();
     m_studio.preview.stop();
+    m_graph.worker.stop();
     m_s.thumbs.stop();
     if (m_window) {
         m_s.thumbs.clearTextures();
         m_studio.preview.clearTexture();
+        if (m_graph.atlas) { glDeleteTextures(1, &m_graph.atlas); m_graph.atlas = 0; }
         if (m_viewTex) { glDeleteTextures(1, &m_viewTex); m_viewTex = 0; }
         if (m_checkerTex) { glDeleteTextures(1, &m_checkerTex); m_checkerTex = 0; }
         if (m_logoTex) { glDeleteTextures(1, &m_logoTex); m_logoTex = 0; }
@@ -453,6 +455,16 @@ void Application::processDrops() {
             const ImVec2 mp = ImGui::GetIO().MousePos;
             const ImVec4& sr = m_studio.rect;
             if (m_studio.open && m_studio.mat && !m_studio.starting && mp.x >= sr.x && mp.y >= sr.y && mp.x < sr.z && mp.y < sr.w) {
+                const MaterialEdit draft{m_studio.mat, 0};
+                if (const auto g = std::dynamic_pointer_cast<DisneyMaterial>(m_studio.mat); g && g->graph() && m_graph.view) { // düğümlerde: yeni "Doku" düğümü
+                    const ImVec4 c = m_graph.canvas;
+                    const bool on = mp.x >= c.x && mp.y >= c.y && mp.x < c.z && mp.y < c.w;
+                    const float z = m_graph.zoom * m_s.dpiScale;
+                    const ImVec2 at = on ? mp : ImVec2((c.x + c.z) * 0.5f, (c.y + c.w) * 0.5f);
+                    m_graph.pending = false;
+                    addGraphNode(draft, g, "image", Vec2f((at.x - (c.x + c.z) * 0.5f - m_graph.pan.x) / z, (at.y - (c.y + c.w) * 0.5f - m_graph.pan.y) / z), p);
+                    continue;
+                }
                 // Atölyenin üstüne bırakılan doku taslağa: yuvası adından, belli değilse taban rengi.
                 const TextureRole role = textureRoleFromName(p);
                 TextureSlot slot = TextureSlot::Albedo;
@@ -461,7 +473,7 @@ void Application::processDrops() {
                         slot = static_cast<TextureSlot>(i);
                         break;
                     }
-                setMaterialMap(MaterialEdit{m_studio.mat, 0}, slot, p);
+                setMaterialMap(draft, slot, p);
                 continue;
             }
             // Viewport'ta bir parçanın üstüne bırakıldıysa sorulur: etiket mi, taban rengi dokusu mu?
@@ -963,6 +975,23 @@ int Application::run() {
         if (const MaterialPreset* p = m_s.materials.findById(ui == "studiosave" ? "metal_plate" : ui == "studioedit" || ui == "mappick" ? "red_leather" : "wood_table")) openMaterialStudio(MaterialPreset(*p), true);
         if (auto d = std::dynamic_pointer_cast<DisneyMaterial>(m_studio.mat); d && ui == "studiospec") setSpecGlossWorkflow(*d, true);
     }
+    else if (ui == "nodegraph") { // duman testi: boş malzemeden grafik kurulur, seçili parçaya uygulanır
+        selectFirst();
+        openNodeStudio();
+    }
+    else if (ui == "nodes" || ui == "nodemenus" || ui.rfind("nodes-", 0) == 0) {
+        // Düğüm görünümü bir hazır grafikle: "nodes", "nodes-marble", "nodes-red_leather" (malzemenin dokularından).
+        const std::string id = ui == "nodes" ? "wornpaint" : ui == "nodemenus" ? "brick" : ui.substr(6);
+        for (const MaterialStarter& t : materialGraphTemplates())
+            if (t.preset.id == "graph_" + id) openMaterialStudio(MaterialPreset(t.preset), true);
+        if (const MaterialPreset* p = m_studio.mat ? nullptr : m_s.materials.findById(id)) {
+            openMaterialStudio(MaterialPreset(*p), true);
+            setGraphView(true);
+        }
+        if (const auto d = std::dynamic_pointer_cast<DisneyMaterial>(m_studio.mat); d && d->graph())
+            for (const GraphNode& n : d->graph()->nodes)
+                if (n.type == "ramp") m_graph.sel = {n.id};
+    }
     else if (ui == "texsets" || ui == "texsetmake") {
         openTextureSets(imagesInFolder(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "textures")));
         for (size_t i = 0; i < m_texSets.sets.size(); ++i) m_texSets.pick[i] = m_texSets.sets[i].files.size() > 1 ? 1 : 0;
@@ -984,6 +1013,22 @@ int Application::run() {
                     }
                 }
         rebuildScene();
+        m_s.rightTab = 1;
+    }
+    else if (ui == "matgraph") { // grafikli malzeme sahnedeki parçada: yuvalar "düğümlerden" yazar
+        selectFirst();
+        std::function<bool(SceneNode&)> put = [&](SceneNode& n) {
+            if (n.material) {
+                const auto d = std::dynamic_pointer_cast<DisneyMaterial>(MaterialLibrary::createMaterial(materialGraphTemplates().front().preset));
+                ensureGraphMaps(*d);
+                n.material = d;
+                return true;
+            }
+            for (auto& c : n.children)
+                if (put(*c)) return true;
+            return false;
+        };
+        if (selectedNode() && put(*selectedNode())) rebuildScene();
         m_s.rightTab = 1;
     }
     else if (ui == "object") { selectFirst(); m_s.rightTab = 0; m_s.gizmoOp = 1; }
@@ -1235,7 +1280,7 @@ int Application::run() {
                                   (isSmokeUi(m_opts.uiState) && m_smokeStep < 100) ||
                                   (m_opts.uiState == "livelink" && m_liveUpdates < 1); // bir yerinde güncelleme bekle
             const bool studio = studioHoldsViewport(); // viewport durur, beklenen atölyenin önizlemesidir
-            const bool ready = frames > 30 && (studio ? m_studio.preview.progress() >= 1.0f && m_studio.shown == m_studio.rev : !st.interactive && (gpuView || st.converged || st.spp >= m_opts.screenshotSpp)) &&
+            const bool ready = frames > 30 && (studio ? m_studio.preview.progress() >= 1.0f && m_studio.shown == m_studio.rev && !m_graph.busy() : gpuView || (!st.interactive && (st.converged || st.spp >= m_opts.screenshotSpp))) &&
                                m_jobs.empty() && !m_s.thumbs.busy() && !m_s.finalJob.active.load() &&
                                !batchActive() && !waitAnim;
             if (ready || elapsed > m_opts.screenshotTimeout) {

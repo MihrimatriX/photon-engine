@@ -12,6 +12,8 @@ add_executable(photon_app WIN32
     material_preview.cpp
     ui_material.cpp
     ui_material_studio.cpp
+    ui_material_graph.cpp
+    graph_worker.cpp
     scene_ops.cpp
     final_render.cpp
     animation.cpp

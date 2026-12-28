@@ -17,6 +17,8 @@
 
 namespace photon {
 
+struct MaterialGraph; // scene/material_graph.h
+
 /// @brief Principled BSDF (Disney parametrizasyonu, OpenPBR tarzı enerji korunumlu katmanlar).
 ///
 /// Katmanlar (üstten alta): clearcoat → sheen → yalıtkan GGX speküler → difüz (EON) /
@@ -213,6 +215,12 @@ public:
     void setPbrMaps(const PbrMaps& maps);
     const PbrMaps& pbrMaps() const { return m_pbr; }
     const PbrImages& pbrImages() const { return m_pbrImg; }
+    /// Dosyasız görüntüler (düğüm grafiğinin önizlemesi); yolu değişen yuva setPbrMaps ile yeniden dosyadan okunur.
+    void setPbrImages(PbrImages images) { m_pbrImg = std::move(images); }
+
+    /// Dokuları üreten düğüm grafiği (varsa). Malzeme yalnız taşır: render dokuları okur.
+    const std::shared_ptr<const MaterialGraph>& graph() const { return m_graph; }
+    void setGraph(std::shared_ptr<const MaterialGraph> g) { m_graph = std::move(g); }
     /// UV'ye bağlı herhangi bir harita var mı (UV üretimi ve doku yerleşimi paneli için).
     bool hasTextures() const {
         return m_albedoTex || m_normalTex || m_roughnessTex || m_metalnessTex || m_opacityTex || m_emissionTex || m_displacementTex ||
@@ -311,6 +319,7 @@ private:
     std::string m_displacementMap;
     PbrMaps m_pbr;
     PbrImages m_pbrImg;
+    std::shared_ptr<const MaterialGraph> m_graph;
     std::shared_ptr<Image> m_albedoTex;
     std::shared_ptr<Image> m_normalTex;
     std::shared_ptr<Image> m_roughnessTex;

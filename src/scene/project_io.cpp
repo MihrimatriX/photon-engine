@@ -17,6 +17,7 @@
 #include "scene/camera_animation.h"
 #include "scene/mesh_binary.h"
 #include "scene/model_import.h"
+#include "scene/material_graph.h"
 #include "scene/material_library.h"
 #include "materials/disney.h"
 #include "materials/dielectric.h"
@@ -271,10 +272,10 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
                                                                          : DisneyMaterial::TextureMapping::UV);
     d->setTextureScale(j.value("texScale", 1.0f));
     MaterialPreset files;
+    presetAdvancedFromJson(j, files); // önce: grafiğin dosyaları da "maps" listesindedir
     if (auto maps = j.find("maps"); maps != j.end() && maps->is_object())
         for (auto& [key, map] : presetMapSlots(files))
             if (auto it = maps->find(key); it != maps->end() && it->is_string()) *map = resolvePath(it->get<std::string>(), base);
-    presetAdvancedFromJson(j, files);
     d->setPbrMaps(files.pbr); // haritalardan önce: kanal seçimi yüklemede uygulanır
     if (!files.albedoMap.empty()) d->setAlbedoMap(files.albedoMap);
     if (!files.normalMap.empty()) d->setNormalMap(files.normalMap);
@@ -284,6 +285,8 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
     if (!files.emissionMap.empty()) d->setEmissionMap(files.emissionMap);
     if (!files.displacementMap.empty()) d->setDisplacementMap(files.displacementMap);
     applyAdvanced(*d);
+    d->setGraph(files.graph);
+    ensureGraphMaps(*d); // pişen dokuların önbelleği silinmişse ya da proje başka bilgisayardan geldiyse
     return d;
 }
 

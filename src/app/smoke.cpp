@@ -28,7 +28,7 @@ namespace photon {
 bool isSmokeUi(const std::string& ui) {
     for (const char* s : {"surfacedrag", "reimport", "pivot", "texdrag", "quickbar", "matdrag", "snapdrag", "lightmix", "shots",
                           "compare", "styles", "uvhandles", "shotbatch", "chrome", "snapmenu", "cammenu",
-                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history", "udim", "udimrt", "mtlx"})
+                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history", "udim", "udimrt", "mtlx", "nodegraph", "nodemenus"})
         if (ui == s) return true;
     return false;
 }
@@ -378,6 +378,212 @@ bool Application::smokeScript() {
                 if (ui == "studiosave") check("studio-delete", p && m_s.materials.removeUserPreset(std::string(p->id)) && !m_s.materials.findById(m_studio.info.id));
             });
             s.wait(6);
+        } else if (ui == "nodegraph") {
+            // Düğüm grafiği yalnız fareyle ve klavyeyle kurulur: ekle, bağla, ayarla, geri al, kaydet, uygula, sil.
+            auto draft = [this] { return dynamic_cast<DisneyMaterial*>(m_studio.mat.get()); };
+            auto graph = [=] { return draft() && draft()->graph() ? draft()->graph() : emptyMaterialGraph(); };
+            auto idOf = [=](const std::string& type) {
+                for (const GraphNode& n : graph()->nodes)
+                    if (n.type == type) return n.id;
+                return 0;
+            };
+            // Kimlikler adım çalışırken bulunur: düğüm o ana dek eklenmiş olur.
+            auto pin = [=, this](const char* side, const char* type, const char* key) {
+                return [=, this](ImVec2& p) { return widget(m_graph.widgets, std::string(side) + ":" + std::to_string(idOf(type)) + ":" + key)(p); };
+            };
+            auto nodeAt = [=, this](const char* type, float fx, float fy) {
+                return [=, this](ImVec2& p) { return widget(m_graph.widgets, "node:" + std::to_string(idOf(type)), fx, fy)(p); };
+            };
+            auto linked = [=](const char* from, const char* to, const char* in) {
+                const auto g = graph();
+                const GraphLink* l = g->linkTo(idOf(to), in);
+                return l && l->from == idOf(from);
+            };
+            auto baked = [this] { return !m_graph.busy(); };
+            s.then([this] { return m_studio.preview.texture() != 0; });
+            s.run([=, this] { check("nodes-open", m_graph.view && graph()->nodes.size() == 1); });
+            // Boşluk: menü; yazınca süzülür, Enter ilkini ekler.
+            s.click(widget(m_graph.widgets, "canvas", 0.12f, 0.2f));
+            s.key(ImGuiKey_Space);
+            s.wait(4);
+            s.run([] { ImGui::GetIO().AddInputCharactersUTF8("tugla"); });
+            s.wait(4);
+            s.key(ImGuiKey_Enter);
+            s.wait(4);
+            s.run([=, this] { check("nodes-add", idOf("bricks") != 0 && graph()->nodes.size() == 2 && m_graph.sel == std::vector<int>{idOf("bricks")}); });
+            s.drag(pin("out", "bricks", "height"), pin("in", "output", "bump"));
+            s.then(baked);
+            s.run([=] { check("nodes-link", linked("bricks", "output", "bump") && textureSlotImage(*draft(), TextureSlot::Bump) != nullptr); });
+            // Boşa bırakılan bağ menüyü açar; seçilen düğüm o bağa takılır.
+            s.drag(pin("out", "bricks", "random"), widget(m_graph.widgets, "canvas", 0.3f, 0.75f));
+            s.wait(4);
+            s.run([] { ImGui::GetIO().AddInputCharactersUTF8("renk gec"); });
+            s.wait(4);
+            s.click(widget(m_graph.widgets, "menu:ramp"));
+            s.wait(4);
+            s.run([=] { check("nodes-dropadd", linked("bricks", "ramp", "t"), text("%zu düğüm, %zu bağ", graph()->nodes.size(), graph()->links.size())); });
+            // Bağ düğümün gövdesine bırakılınca ilk uygun girişe (taban rengi) gider.
+            s.drag(pin("out", "ramp", "color"), nodeAt("output", 0.5f, 0.06f));
+            s.then(baked);
+            s.run([=] { check("nodes-body", linked("ramp", "output", "albedo") && graphDrives(*draft(), TextureSlot::Albedo)); });
+            // Renk geçişinin orta durağı eklenir ve sürüklenir.
+            s.drag(widget(m_graph.widgets, "ramp", 0.4f), widget(m_graph.widgets, "ramp", 0.7f));
+            s.run([=] {
+                const auto g = graph();
+                const GraphNode* n = g->find(idOf("ramp"));
+                const float at = n ? g->value(*n, "p2")[0] : 0.0f;
+                check("nodes-ramp", n && g->value(*n, "count")[0] == 3.0f && at > 0.6f && at < 0.8f, text("durak %.2f", at));
+            });
+            // Ayar kaydırıcısı ve geri alma.
+            s.click(nodeAt("bricks", 0.5f, 0.05f));
+            s.wait(3);
+            s.drag(widget(m_graph.widgets, "param:gap", 0.2f), widget(m_graph.widgets, "param:gap", 0.8f));
+            s.run([=] {
+                const auto g = graph();
+                mem.f = g->value(*g->find(idOf("bricks")), "gap")[0];
+            });
+            s.key(ImGuiKey_Z, ImGuiMod_Ctrl);
+            s.run([=] {
+                const auto g = graph();
+                const float gap = g->value(*g->find(idOf("bricks")), "gap")[0];
+                check("nodes-param", mem.f > 0.3f && std::abs(gap - 0.08f) < 1e-4f, text("derz %.2f, geri alınca %.2f", mem.f, gap));
+            });
+            // Taşıma geri alınabilir ama dokular yeniden hesaplanmaz.
+            s.then(baked);
+            s.run([=, this] {
+                mem.v = graph()->find(idOf("ramp"))->pos;
+                mem.spp = static_cast<int>(m_graph.rev);
+            });
+            s.drag(nodeAt("ramp", 0.5f, 0.05f), widget(m_graph.widgets, "canvas", 0.4f, 0.12f));
+            s.run([=, this] {
+                const Vec2f p = graph()->find(idOf("ramp"))->pos;
+                check("nodes-move", std::hypot(p.x - mem.v.x, p.y - mem.v.y) > 30.0f && static_cast<int>(m_graph.rev) == mem.spp, text("(%.0f, %.0f) → (%.0f, %.0f)", mem.v.x, mem.v.y, p.x, p.y));
+            });
+            // Kaydet: dokular dosyaya pişer, grafik malzemeyle birlikte durur.
+            s.run([this] {
+                m_studio.info.name = "Duman testi grafiği";
+                mem.luma = ImGui::GetTime();
+            });
+            s.click(widget(m_matWidgets, "save"));
+            s.wait(2);
+            s.then([this] { return m_jobs.empty(); });
+            s.run([=, this] {
+                const MaterialPreset* p = m_s.materials.findById(m_studio.info.id);
+                std::error_code ec;
+                const auto fresh = p ? std::dynamic_pointer_cast<DisneyMaterial>(MaterialLibrary::createMaterial(*p)) : nullptr;
+                const bool maps = fresh && fresh->graph() && fresh->graph()->nodes.size() == 3 && std::filesystem::exists(pathFromUtf8(fresh->albedoMap()), ec) && !textureSlotPath(*fresh, TextureSlot::Bump).empty();
+                check("nodes-save", p && p->user && maps && !m_studio.dirty, text("%.1f sn, %s", ImGui::GetTime() - mem.luma, fresh ? fresh->albedoMap().c_str() : "yok"));
+            });
+            s.click(widget(m_matWidgets, "apply"));
+            s.wait(2);
+            s.then([this] { return m_jobs.empty(); });
+            s.run([=, this] {
+                const DisneyMaterial* d = nullptr;
+                std::function<void(const SceneNode&)> walk = [&](const SceneNode& n) {
+                    if (!d) d = dynamic_cast<const DisneyMaterial*>(n.material.get());
+                    for (const auto& c : n.children) walk(*c);
+                };
+                if (selectedNode()) walk(*selectedNode());
+                check("nodes-apply", d && d->graph() && d->albedoImage() && m_studio.applied,
+                      text("grafik %d, doku %d, viewport sürüyor %d", d && d->graph() ? 1 : 0, d && d->albedoImage() ? 1 : 0, m_studio.applied ? 1 : 0));
+            });
+            // Sil: düğüm bağlarıyla gider, boşalan yuva kapanır; geri alınınca hepsi döner.
+            s.click(nodeAt("ramp", 0.5f, 0.05f));
+            s.key(ImGuiKey_Delete);
+            s.run([=] { check("nodes-delete", idOf("ramp") == 0 && !graphDrives(*draft(), TextureSlot::Albedo) && !textureSlotUsed(*draft(), TextureSlot::Albedo)); });
+            s.key(ImGuiKey_Z, ImGuiMod_Ctrl);
+            s.then(baked);
+            s.run([=, this] {
+                check("nodes-restore", linked("ramp", "output", "albedo") && draft()->albedoImage() != nullptr);
+                m_s.materials.removeUserPreset(std::string(m_studio.info.id));
+            });
+            s.wait(6);
+        } else if (ui == "nodemenus") {
+            // Hazır tuğla grafiğinde: yakınlaştırma, bağa sağ tık, bağın ucunu çekip koparma, çoğaltma, hazır grafikler.
+            auto graph = [this] {
+                const auto* d = dynamic_cast<const DisneyMaterial*>(m_studio.mat.get());
+                return d && d->graph() ? d->graph() : emptyMaterialGraph();
+            };
+            // Malzemenin kabartmasına giden bağ: iki ucu ve ortası (eğri simetriktir).
+            auto end = [=, this](bool source) {
+                return [=, this](ImVec2& p) {
+                    const auto g = graph();
+                    const GraphLink* l = g->linkTo(g->output(), "bump");
+                    return l && widget(m_graph.widgets, source ? "out:" + std::to_string(l->from) + ":" + l->out : "in:" + std::to_string(l->to) + ":" + l->in)(p);
+                };
+            };
+            auto middle = [=](ImVec2& p) {
+                ImVec2 a, b;
+                if (!end(true)(a) || !end(false)(b)) return false;
+                p = ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+                return true;
+            };
+            s.then([this] { return m_studio.preview.texture() != 0 && !m_graph.busy(); });
+            s.moveTo(widget(m_graph.widgets, "canvas", 0.75f, 0.5f));
+            s.run([=, this] {
+                mem.f = m_graph.zoom;
+                mem.spp = static_cast<int>(graph()->nodes.size());
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+            });
+            s.wait(3);
+            s.run([this] { check("nodes-zoom", m_graph.zoom > mem.f * 1.1f, text("%.2f → %.2f", mem.f, m_graph.zoom)); });
+            s.click(widget(m_graph.widgets, "canvas", 0.75f, 0.03f));
+            s.key(ImGuiKey_F);
+            s.moveTo(middle);
+            s.button(true, 1);
+            s.button(false, 1);
+            s.wait(3);
+            s.click(widget(m_graph.widgets, "insert"));
+            s.wait(4);
+            s.run([] { ImGui::GetIO().AddInputCharactersUTF8("esik"); });
+            s.wait(4);
+            s.key(ImGuiKey_Enter);
+            s.wait(4);
+            s.run([=] {
+                const auto g = graph();
+                const GraphLink* l = g->linkTo(g->output(), "bump");
+                const GraphNode* n = l ? g->find(l->from) : nullptr;
+                check("nodes-insert", n && n->type == "threshold" && g->linkTo(n->id, "in") && static_cast<int>(g->nodes.size()) == mem.spp + 1);
+            });
+            s.key(ImGuiKey_Z, ImGuiMod_Ctrl);
+            s.run([=] { check("nodes-insert-undo", static_cast<int>(graph()->nodes.size()) == mem.spp && graph()->linkTo(graph()->output(), "bump")); });
+            s.drag(end(false), widget(m_graph.widgets, "canvas", 0.9f, 0.9f));
+            s.run([=] { check("nodes-detach", !graph()->linkTo(graph()->output(), "bump")); });
+            s.click(widget(m_graph.widgets, "canvas", 0.75f, 0.03f));
+            s.key(ImGuiKey_A, ImGuiMod_Ctrl);
+            s.key(ImGuiKey_D, ImGuiMod_Ctrl);
+            s.run([=, this] { check("nodes-duplicate", static_cast<int>(graph()->nodes.size()) == mem.spp * 2 - 1, text("%zu düğüm, %zu seçili", graph()->nodes.size(), m_graph.sel.size())); });
+            // Kütüphanenin Doku sekmesinden tuvale sürükleme: yeni "Doku" düğümü. Pencere kütüphaneyi açacak kadar kayar.
+            s.run([this] {
+                m_s.showLibrary = true;
+                m_s.leftTab = 4;
+                ImGui::SetWindowPos("###matstudio", ImVec2(420.0f * m_s.dpiScale, 60.0f * m_s.dpiScale));
+            });
+            s.wait(20);
+            s.drag([this](ImVec2& p) {
+                p = ImVec2(116.0f * m_s.dpiScale, 180.0f * m_s.dpiScale);
+                return true;
+            }, widget(m_graph.widgets, "canvas", 0.2f, 0.85f));
+            s.wait(4);
+            s.then([this] { return !m_graph.busy(); });
+            s.run([=, this] {
+                const auto g = graph();
+                const auto n = std::find_if(g->nodes.begin(), g->nodes.end(), [](const GraphNode& k) { return k.type == "image"; });
+                check("nodes-texdrop", n != g->nodes.end() && !n->file.empty() && m_graph.problems.empty(), n != g->nodes.end() ? n->file : "düğüm yok");
+            });
+            s.click(widget(m_graph.widgets, "templates"));
+            s.wait(4);
+            s.click(widget(m_graph.widgets, "template:graph_carbon"));
+            s.wait(4);
+            s.then([this] { return !m_graph.busy(); });
+            s.run([=, this] {
+                const auto g = graph();
+                check("nodes-template", std::any_of(g->nodes.begin(), g->nodes.end(), [](const GraphNode& n) { return n.type == "weave"; }) && !m_studio.undo.empty());
+            });
+            s.click(widget(m_graph.widgets, "canvas", 0.4f, 0.1f));
+            s.key(ImGuiKey_Space);
+            s.wait(8);
+            s.run([] { check("nodes-menu", ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)); });
         } else if (ui == "mappick") {
             // Doku düğmesi seçiciyi açar; listeden seçilen doku yuvaya girer. Seçici sonunda açık kalır (görüntü).
             auto draft = [this] { return dynamic_cast<DisneyMaterial*>(m_studio.mat.get()); };

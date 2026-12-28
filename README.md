@@ -85,6 +85,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 **Kendi malzemeleriniz ve PBR**
 
 ![Malzeme atölyesi](docs/screenshots/malzeme-atolyesi.png)
+![Düğüm grafiği](docs/screenshots/malzeme-dugumleri.png)
 
 - **Malzeme atölyesi:** 14 başlangıçtan biriyle (plastik, metal, araç boyası, cam, ahşap, kumaş...) ya da boş
   başlayın; top, küp, levha ya da halka üzerinde canlı önizleyip kütüphaneye kaydedin. Seçili parçanın ya da
@@ -96,6 +97,10 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Doku setinden malzeme:** klasörü ya da dosyaları seçin; haritaların görevi dosya adından bulunur (Substance,
   Poly Haven, ambientCG, Megascans, Unreal, Unity; paketli **ORM / ARM / MaskMap** dahil). Birden çok set ada göre
   eşleşen parçalara tek adımda atanır.
+- **Düğüm grafiği:** atölyede **Düğümler**'e geçin; doku, desen (gürültü, hücre, tuğla, örgü, çizik...), renk ve
+  değer düğümlerini bağlayarak malzeme kurun. Her düğümde canlı küçük resim, sağ tıkla aranabilir ekleme menüsü
+  ve hazır grafikler (tuğla, parke, mermer, terrazzo, aşınmış boya, pas, karbon...) var. Dokulu bir malzeme de
+  düğümlere açılır. Grafik malzemeyle birlikte saklanır; render'a dikişsiz dokular olarak girer (512–4096 piksel).
 - **UDIM:** setin herhangi bir karosunu (`deri_1001.png`) seçin; öteki karolar adından bulunur, küçük resmin
   yanında "UDIM, 4 karo" yazar. Bütün yuvalarda, UV penceresinde, proje ve malzeme dosyalarında çalışır; eksik
   karo ortalama renkle dolar. Dosya adına sağ tık: tek dosya ile set arasında geçiş.
@@ -497,7 +502,7 @@ src/
 ├── hydra/         hdPhoton: OpenUSD Hydra render delegesi (eklenti) ve başsız sürücü (photon_render --hydra)
 ├── io/            OBJ, glTF, FBX (ufbx), Alembic, OpenUSD, CAD (STEP/IGES, Open CASCADE; Rhino 3DM, openNURBS; ortak B-rep üçgenleyici brep_mesher) yükleyiciler; MaterialX düğüm grafikleri, içe ve dışa aktarma (mtlx_graph, mtlx_library, mtlx_loader, mtlx_exporter); ortak içe aktarma katmanı
 ├── engine/        render Scene, Renderer, Embree hızlandırıcısı, OIDN
-├── scene/         sahne ağacı, malzeme kütüphanesi, ışık/ortam belgesi, stüdyolar, varyasyonlar, proje dosyası, geri al
+├── scene/         sahne ağacı, malzeme kütüphanesi ve düğüm grafiği, ışık/ortam belgesi, stüdyolar, varyasyonlar, proje dosyası, geri al
 ├── ui/            tema + fontlar, ortak widget'lar, orbit kamera, dosya diyaloğu
 ├── app/           photon_app: render denetleyicisi, küçük resimler, paneller
 └── main.cpp       photon_render

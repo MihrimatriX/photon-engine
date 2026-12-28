@@ -59,6 +59,16 @@ void replaceMaterial(SceneNode& root, const Material* oldMat, const std::shared_
 const char* const kChannelNames[kMapChannelCount] = {"Otomatik", "Kırmızı", "Yeşil", "Mavi", "Alfa", "Gri"};
 constexpr float kMapGap = 4.0f;
 
+/// Elle değişen yuvanın düğüm grafiğinden gelen bağı kalkar; grafik ve öteki yuvalar kalır.
+void dropGraphLink(DisneyMaterial& d, TextureSlot slot) {
+    if (!graphDrives(d, slot)) return;
+    auto g = std::make_shared<MaterialGraph>(*d.graph());
+    for (const GraphSlotPin& pin : graphSlotPins())
+        if (pin.slot == slot) g->disconnect(g->output(), pin.key);
+    closeGraphSlot(d, slot);
+    d.setGraph(g);
+}
+
 } // namespace
 
 bool Application::textureSlot(const char* label, std::string& path) {
@@ -179,7 +189,10 @@ void Application::setMaterialMap(const MaterialEdit& e, TextureSlot slot, const 
     const std::string path = set.empty() ? file : set;
     if (path.empty()) {
         materialUndo(e);
-        materialLive(e, [&] { setTextureSlot(*d, slot, {}); });
+        materialLive(e, [&] {
+            dropGraphLink(*d, slot);
+            setTextureSlot(*d, slot, {});
+        });
         materialRebuild(e);
         setStatus(name + " dokusu kaldırıldı");
         return;
@@ -196,7 +209,10 @@ void Application::setMaterialMap(const MaterialEdit& e, TextureSlot slot, const 
             }
             if (!materialAlive(e)) return;
             materialUndo(e);
-            materialLive(e, [&] { setTextureSlot(*d, slot, path); });
+            materialLive(e, [&] {
+                dropGraphLink(*d, slot);
+                setTextureSlot(*d, slot, path);
+            });
             materialRebuild(e);
             std::string msg = name + ": " + ui::textureLabel(path);
             if (const auto img = textureSlotImage(*d, slot); img && img->udim())
@@ -281,59 +297,62 @@ void Application::drawMapButton(const MaterialEdit& e, const std::shared_ptr<Dis
     m_matWidgets.emplace_back(std::string("map:") + textureSlotName(slot), ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
     acceptMapDrop(e, slot);
 
-    // Doku seçici: önce bu göreve uyanlar.
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, ImGui::GetMainViewport()->Size.y * 0.6f));
-    if (ImGui::BeginPopup("pick")) {
-        static std::vector<std::string> order;
-        static std::string search;
-        const float cell = 58.0f * m_s.dpiScale, gap = 6.0f, width = cell * 5.0f + gap * 4.0f;
-        if (ImGui::IsWindowAppearing()) {
-            search.clear();
-            order = m_s.textures;
-            std::stable_partition(order.begin(), order.end(), [&](const std::string& t) { return textureSlotSuits(slot, textureRoleFromName(t)); });
-        }
-        ImGui::PushFont(ui::fonts().semibold, 0.0f);
-        ImGui::TextUnformatted(textureSlotName(slot));
-        ImGui::PopFont();
-        std::string chosen;
-        bool remove = false;
-        if (ui::GhostButton(ICON_FOLDER_OPEN "  Dosya seç…", ImVec2(used ? (width - gap) * 0.5f : width, 0))) {
-            std::string p = path;
-            FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp;*.exr;*.hdr"}};
-            if (showFileDialog(p, FileDialogMode::Open, textureSlotName(slot), f, 1)) chosen = p;
-        }
-        if (used) {
-            ImGui::SameLine(0, gap);
-            remove = ui::GhostButton(ICON_X "  Dokuyu kaldır", ImVec2((width - gap) * 0.5f, 0));
-        }
-        if (order.size() > 10) {
-            ImGui::SetNextItemWidth(width);
-            ImGui::InputTextWithHint("##texsearch", ICON_SEARCH "  Dokularda ara…", &search);
-        }
-        ImGui::BeginChild("texgrid", ImVec2(width + ImGui::GetStyle().ScrollbarSize, std::min(300.0f * m_s.dpiScale, std::ceil(static_cast<float>(order.size()) / 5.0f) * (cell + gap) + 4.0f)));
-        int col = 0;
-        const ImVec2 first = ImGui::GetCursorScreenPos();
-        m_matWidgets.emplace_back("pick:0", ImVec4(first.x, first.y, first.x + cell, first.y + cell));
-        for (const std::string& t : order) {
-            const std::string name = ui::fileName(t);
-            if (!search.empty() && name.find(search) == std::string::npos) continue;
-            if (col++ % 5 != 0) ImGui::SameLine(0, gap);
-            const std::string key = "tex:" + t;
-            m_s.thumbs.requestImage(key, t);
-            ImGui::PushID(t.c_str());
-            if (ui::ThumbCard("t", m_s.thumbs.texture(key), nullptr, ImVec2(cell, cell), t == path, pal.track)) chosen = t;
-            ImGui::PopID();
-            ui::Tooltip(ui::textureLabel(t).c_str());
-        }
-        ImGui::EndChild();
-        if (!chosen.empty() || remove) {
-            if (!chosen.empty()) addTexture(chosen);
-            setMaterialMap(e, slot, chosen);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+    std::string chosen;
+    bool remove = false;
+    if (texturePicker(textureSlotName(slot), path, used, [slot](TextureRole r) { return textureSlotSuits(slot, r); }, chosen, remove)) {
+        if (!chosen.empty()) addTexture(chosen);
+        setMaterialMap(e, slot, chosen);
     }
     ImGui::PopID();
+}
+
+bool Application::texturePicker(const char* title, const std::string& current, bool removable, const std::function<bool(TextureRole)>& suits, std::string& chosen, bool& remove) {
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, ImGui::GetMainViewport()->Size.y * 0.6f));
+    if (!ImGui::BeginPopup("pick")) return false;
+    static std::vector<std::string> order;
+    static std::string search;
+    const float cell = 58.0f * m_s.dpiScale, gap = 6.0f, width = cell * 5.0f + gap * 4.0f;
+    if (ImGui::IsWindowAppearing()) {
+        search.clear();
+        order = m_s.textures;
+        std::stable_partition(order.begin(), order.end(), [&](const std::string& t) { return suits(textureRoleFromName(t)); }); // önce bu göreve uyanlar
+    }
+    ImGui::PushFont(ui::fonts().semibold, 0.0f);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    if (ui::GhostButton(ICON_FOLDER_OPEN "  Dosya seç…", ImVec2(removable ? (width - gap) * 0.5f : width, 0))) {
+        std::string p = current;
+        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp;*.exr;*.hdr"}};
+        if (showFileDialog(p, FileDialogMode::Open, title, f, 1)) chosen = p;
+    }
+    if (removable) {
+        ImGui::SameLine(0, gap);
+        remove = ui::GhostButton(ICON_X "  Dokuyu kaldır", ImVec2((width - gap) * 0.5f, 0));
+    }
+    if (order.size() > 10) {
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputTextWithHint("##texsearch", ICON_SEARCH "  Dokularda ara…", &search);
+    }
+    ImGui::BeginChild("texgrid", ImVec2(width + ImGui::GetStyle().ScrollbarSize, std::min(300.0f * m_s.dpiScale, std::ceil(static_cast<float>(order.size()) / 5.0f) * (cell + gap) + 4.0f)));
+    int col = 0;
+    const ImVec2 first = ImGui::GetCursorScreenPos();
+    m_matWidgets.emplace_back("pick:0", ImVec4(first.x, first.y, first.x + cell, first.y + cell));
+    for (const std::string& t : order) {
+        const std::string name = ui::fileName(t);
+        if (!search.empty() && name.find(search) == std::string::npos) continue;
+        if (col++ % 5 != 0) ImGui::SameLine(0, gap);
+        const std::string key = "tex:" + t;
+        m_s.thumbs.requestImage(key, t);
+        ImGui::PushID(t.c_str());
+        if (ui::ThumbCard("t", m_s.thumbs.texture(key), nullptr, ImVec2(cell, cell), t == current, ui::palette().track)) chosen = t;
+        ImGui::PopID();
+        ui::Tooltip(ui::textureLabel(t).c_str());
+    }
+    ImGui::EndChild();
+    const bool done = !chosen.empty() || remove;
+    if (done) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return done;
 }
 
 void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot) {
@@ -345,6 +364,20 @@ void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<Di
     ImGui::TableSetColumnIndex(0);
     ImGui::Indent(10.0f);
     ImGui::AlignTextToFramePadding();
+    if (graphDrives(*d, slot)) {
+        // Sonucu grafik belirler: kanal, ters ve set seçenekleri düğümlerdedir.
+        ImGui::TextColored(pal.textFaint, "%s", ui::Elide("düğümlerden", ImGui::GetContentRegionAvail().x).c_str());
+        ui::Tooltip("Bu doku düğümlerde hesaplanıyor. Buradan başka doku seçerseniz ya da kaldırırsanız yalnız bu bağ kopar.");
+        ImGui::Unindent(10.0f);
+        ImGui::TableSetColumnIndex(1);
+        const float btn = ImGui::GetFrameHeight(), left = ImGui::GetCursorPosX(), room = ImGui::GetContentRegionAvail().x - btn - kMapGap;
+        if (e.draft() && ui::GhostButton(ICON_WORKFLOW "  Düğümleri aç", ImVec2(room, 0))) setGraphView(true);
+        if (e.draft()) ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosX(left + room + kMapGap);
+        if (ui::IconButton(ICON_X, "Bağı kaldır")) setMaterialMap(e, slot, {});
+        ImGui::PopID();
+        return;
+    }
     ImGui::TextColored(pal.textFaint, "%s", ui::Elide(path.empty() ? "modele gömülü doku" : ui::textureLabel(path), ImGui::GetContentRegionAvail().x).c_str());
     ui::Tooltip(path.empty() ? "Doku model dosyasının içinden geldi" : (path + "\nSağ tık: UDIM seti ya da tek dosya").c_str());
     if (!path.empty() && ImGui::BeginPopupContextItem("mapfile")) {

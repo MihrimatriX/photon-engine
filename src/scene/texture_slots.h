@@ -45,6 +45,11 @@ bool textureSlotUsed(const DisneyMaterial& d, TextureSlot slot);
 /// Haritayı yuvaya koyar; boş yol kaldırır. Dosya okunamazsa false (yuva yine de yolu taşır).
 bool setTextureSlot(DisneyMaterial& d, TextureSlot slot, const std::string& path);
 
+/// Yalnız dosyayı ve kanalı değiştirir: güç, aralık ve katman ayarlarına dokunmaz (düğüm grafiğinin sonucu).
+void setTextureSlotFile(DisneyMaterial& d, TextureSlot slot, const std::string& path, MapChannel channel = MapChannel::Auto);
+/// Dosyasız görüntü: yuvanın yolu boşalır. Kabartmada görüntü normal haritasıdır (heightToNormal).
+void setTextureSlotImage(DisneyMaterial& d, TextureSlot slot, std::shared_ptr<Image> image);
+
 MapChannel textureSlotChannel(const DisneyMaterial& d, TextureSlot slot);
 void setTextureSlotChannel(DisneyMaterial& d, TextureSlot slot, MapChannel channel);
 /// Pürüzlülük ve metaliklikte aralığın yönü (min > max), öteki tek değerli yuvalarda "tersi" bayrağı.

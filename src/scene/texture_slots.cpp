@@ -3,6 +3,7 @@
 
 #include "core/image/udim.h"
 #include "core/platform/path.h"
+#include "scene/material_graph.h"
 #include "scene/texture_set.h"
 
 #include <algorithm>
@@ -190,6 +191,80 @@ bool setTextureSlot(DisneyMaterial& d, TextureSlot slot, const std::string& path
     return true;
 }
 
+namespace {
+
+void assignSlotFile(DisneyMaterial& d, TextureSlot slot, const std::string& path, MapChannel channel) {
+    PbrMaps m = d.pbrMaps();
+    if (ScalarMap* s = scalarMap(m, slot)) {
+        *s = ScalarMap{path, channel, false};
+        d.setPbrMaps(m);
+        return;
+    }
+    switch (slot) {
+        case TextureSlot::Albedo: d.setAlbedoMap(path); break;
+        case TextureSlot::Metalness:
+            m.metalnessChannel = channel;
+            d.setPbrMaps(m);
+            d.setMetalnessMap(path);
+            break;
+        case TextureSlot::Roughness:
+            m.roughnessChannel = channel;
+            d.setPbrMaps(m);
+            d.setRoughnessMap(path);
+            break;
+        case TextureSlot::Opacity:
+            m.opacityChannel = channel;
+            d.setPbrMaps(m);
+            d.setOpacityMap(path);
+            break;
+        case TextureSlot::SpecularColor:
+            m.specularColorMap = path;
+            d.setPbrMaps(m);
+            break;
+        case TextureSlot::SheenColor:
+            m.sheenColorMap = path;
+            d.setPbrMaps(m);
+            break;
+        case TextureSlot::Normal: d.setNormalMap(path); break;
+        case TextureSlot::Displacement: d.setDisplacementMap(path); break;
+        case TextureSlot::Emission: d.setEmissionMap(path); break;
+        default: break;
+    }
+}
+
+} // namespace
+
+void setTextureSlotFile(DisneyMaterial& d, TextureSlot slot, const std::string& path, MapChannel channel) {
+    setTextureSlotImage(d, slot, nullptr); // dosyasız görüntü de gitsin, aynı yol yeniden okunsun
+    if (!path.empty()) assignSlotFile(d, slot, path, channel);
+}
+
+void setTextureSlotImage(DisneyMaterial& d, TextureSlot slot, std::shared_ptr<Image> image) {
+    assignSlotFile(d, slot, {}, MapChannel::Auto);
+    PbrImages p = d.pbrImages();
+    switch (slot) {
+        case TextureSlot::Albedo: d.setAlbedoImage(std::move(image)); return;
+        case TextureSlot::Metalness: d.setMetalnessImage(std::move(image)); return;
+        case TextureSlot::Roughness: d.setRoughnessImage(std::move(image)); return;
+        case TextureSlot::Opacity: d.setOpacityImage(std::move(image)); return;
+        case TextureSlot::Normal: d.setNormalImage(std::move(image)); return;
+        case TextureSlot::Displacement: d.setDisplacementImage(std::move(image)); return;
+        case TextureSlot::Emission: d.setEmissionImage(std::move(image)); return;
+        case TextureSlot::Specular: p.specular = std::move(image); break;
+        case TextureSlot::SpecularColor: p.specularColor = std::move(image); break;
+        case TextureSlot::Transmission: p.transmission = std::move(image); break;
+        case TextureSlot::Bump: p.bumpNormal = std::move(image); break;
+        case TextureSlot::Ao: p.ao = std::move(image); break;
+        case TextureSlot::Coat: p.coat = std::move(image); break;
+        case TextureSlot::CoatRoughness: p.coatRoughness = std::move(image); break;
+        case TextureSlot::Anisotropy: p.anisotropy = std::move(image); break;
+        case TextureSlot::SheenColor: p.sheenColor = std::move(image); break;
+        case TextureSlot::Subsurface: p.subsurface = std::move(image); break;
+        case TextureSlot::Count: return;
+    }
+    d.setPbrImages(std::move(p));
+}
+
 MapChannel textureSlotChannel(const DisneyMaterial& d, TextureSlot slot) {
     const PbrMaps& m = d.pbrMaps();
     if (const ScalarMap* s = scalarMap(m, slot)) return s->channel;
@@ -309,7 +384,13 @@ MaterialPreset mergeTextureSet(MaterialPreset current, const TextureSet& set) {
     }();
     const auto had = presetMapSlots(before);
     const auto dst = presetMapSlots(current);
-    for (size_t i = 0; i < dst.size(); ++i) *dst[i].second = src[i].second.empty() ? had[i].second : src[i].second;
+    for (size_t i = 0; i < std::min(src.size(), dst.size()); ++i) *dst[i].second = src[i].second.empty() ? had[i].second : src[i].second;
+    if (current.graph) {
+        auto g = std::make_shared<MaterialGraph>(*current.graph);
+        for (const auto& [key, path] : src)
+            if (!path.empty()) g->disconnect(g->output(), key); // yuvanın yeni sahibi set
+        current.graph = std::move(g);
+    }
     if (from.roughnessMap.empty()) {
         current.pbr.roughnessChannel = old.roughnessChannel;
         current.pbr.roughnessMin = old.roughnessMin;

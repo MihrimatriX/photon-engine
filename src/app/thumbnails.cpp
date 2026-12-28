@@ -10,6 +10,7 @@
 #include "core/color/transfer.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
+#include "scene/material_graph.h"
 #include "scene/material_starters.h"
 
 #include <GLFW/glfw3.h>
@@ -234,7 +235,9 @@ ThumbnailBaker::Result ThumbnailBaker::bakeMaterial(const Job& job) {
 
     std::shared_ptr<const Image> env;
     if (!m_studioHdr.empty() && m_envCache) env = m_envCache->get(m_studioHdr);
-    const auto scene = makeMaterialStage(MaterialLibrary::createMaterial(job.preset), PreviewShape::Sphere, env);
+    const std::shared_ptr<Material> material = MaterialLibrary::createMaterial(job.preset);
+    if (auto* d = dynamic_cast<DisneyMaterial*>(material.get())) ensureGraphMaps(*d, 512); // hazır grafikler pişmemiş gelir
+    const auto scene = makeMaterialStage(material, PreviewShape::Sphere, env);
     const auto camera = makeCamera(materialStageCamera(PreviewShape::Sphere), 1.0f);
 
     RenderSettings rs;
@@ -277,6 +280,7 @@ int ThumbnailBaker::bakeLibrary(const std::string& assetsRoot, const std::string
     std::vector<MaterialPreset> presets;
     for (const MaterialPreset& p : library.presets()) presets.push_back(libraryThumbnailPreset(p));
     for (const MaterialStarter& s : materialStarters(pathToUtf8(pathFromUtf8(assetsRoot) / "textures"))) presets.push_back(s.preset); // atölyenin başlangıç ekranı
+    for (const MaterialStarter& s : materialGraphTemplates()) presets.push_back(s.preset);
     // Var olan küreler yeniden render edilmez; artık hiçbir malzemeye karşılık gelmeyenler silinir.
     std::unordered_set<std::string> names;
     for (const MaterialPreset& p : presets) names.insert("mat_" + materialHash(p, baker.m_studioHdr, assetsRoot) + ".jpg");

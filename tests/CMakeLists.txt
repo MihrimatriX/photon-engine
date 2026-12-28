@@ -81,6 +81,7 @@ add_executable(photon_tests
     test_render_region.cpp
     test_udim.cpp
     test_mtlx_loader.cpp
+    test_material_graph.cpp
     test_kernel_cache.cpp
     test_image_styles.cpp
     ${CMAKE_SOURCE_DIR}/src/app/live_link.cpp

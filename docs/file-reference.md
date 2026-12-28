@@ -83,6 +83,15 @@ seçilen RenderDevice üzerinde Final modlu bir RenderSession.
 
 gl_texture.h — Sahipli OpenGL dokusu: son sahibi bırakınca silinir. Yalnız UI thread'inde kullanılır.
 
+### `src/app/graph_worker.cpp`
+
+graph_worker.cpp — Düğüm grafiğinin iki aşamalı hesabı.
+
+### `src/app/graph_worker.h`
+
+graph_worker.h — Atölyedeki düğüm grafiğinin arka plan hesabı: her değişiklikte önce hızlı taslak ve düğüm
+küçük resimleri, kullanıcı durunca da tam kaliteli önizleme dokuları. UI iş parçacığı sonucu her karede yoklar.
+
 ### `src/app/labels.cpp`
 
 labels.cpp — Etiketler (logo, ürün etiketi): ekleme, modelde tıklayarak yerleştirme, Malzeme
@@ -341,6 +350,12 @@ RenderController::setLightMix'te; burada yalnız satırlar ve düğmeler var.
 ui_material.cpp — Malzeme düzenleyici: Özellikler → Malzeme sekmesi ve malzeme atölyesi aynı düzenleyiciyi
 kullanır. Her ayarın yanında doku düğmesi durur; doku bağlanınca altında kanal, tersi ve aralık açılır.
 İki PBR iş akışı da vardır: Metal/Pürüzlülük ve Specular/Parlaklık.
+
+### `src/app/ui_material_graph.cpp`
+
+ui_material_graph.cpp — Malzeme atölyesinin düğüm görünümü: tuval (kaydırma, yakınlaştırma, bağ çekme, seçim),
+düğüm ekleme menüsü ve seçili düğümün ayarları. Grafik her değişiklikte arka planda hesaplanır (graph_worker);
+tuval hesabı hiç beklemez.
 
 ### `src/app/ui_material_studio.cpp`
 
@@ -1518,6 +1533,17 @@ KHR_texture_transform mesh UV'lerine uygulanır. Sıkıştırma: EXT_meshopt_com
 load eski düz biçimdir: her primitive dünya uzayına gömülü ayrı bir mesh. Hiyerarşiden önce
 kaydedilmiş projeler parçalarını bu sırayla eşler.
 
+### `src/io/graph_functions.cpp`
+
+graph_functions.cpp — Döşenebilir desenler ve renk işlemleri. Bütün ızgaralar tam sayı adımlıdır ve hücre
+numaraları karo boyunca sarılır; rastgelelik hücre numarasından gelir, çözünürlükten ve sıradan bağımsızdır.
+
+### `src/io/graph_functions.h`
+
+graph_functions.h — Düğüm grafiğinin MaterialX'te olmayan işlevleri: döşenebilir desenler (gürültü, hücre,
+tuğla, örgü, çizik...) ve renk işlemleri. Desenler [0, 1]² karosunda dikişsizdir: ölçekler tam sayıya
+yuvarlanır ve ızgara karo sınırında başa döner, yani pişen doku yüzeyde tekrarlanınca ek yeri görünmez.
+
 ### `src/io/imported_model.cpp`
 
 imported_model.cpp — Köşe birleştirme, sarma yönü düzeltme ve gömülü doku önbelleği.
@@ -2271,6 +2297,31 @@ LTC2 (64×64 RGBA32F): yönlü albedo ve Fresnel ayrımı (norm, fresnel, 0, 1):
     specular ≈ (F0 * norm + (1 - F0) * fresnel) * ltcIntegrate(M⁻¹)
 Tablo koordinatları (Heitz 2016):
     u = roughness ∈ [0, 1],  v = sqrt(1 - cosTheta) ∈ [0, 1].
+
+### `src/scene/material_graph.cpp`
+
+material_graph.cpp — Düğüm tanımları, grafik işlemleri (bağ, silme, yerleşim, JSON) ve malzemeye uygulama.
+Hesap ve pişirme material_graph_bake.cpp'de, hazır grafikler material_graph_templates.cpp'dedir.
+
+### `src/scene/material_graph.h`
+
+material_graph.h — Malzeme düğüm grafiği: doku, desen, renk ve değer düğümleri birbirine bağlanır, sonuç
+malzemenin doku yuvalarına gider. Grafik malzemeyle birlikte taşınır (proje, kütüphane, .photonmat) ve hep
+düzenlenebilir kalır; render motoru ise grafiği hiç görmez: sonuçlar dokuya pişirilir, CPU, GPU ve gerçek
+zamanlı görünüm onları sıradan doku gibi okur.
+
+Hesap io/mtlx_graph.h'nin ara gösterimiyle yapılır. Alan her zaman bir doku karosudur ([0, 1]² UV) ve desenler
+dikişsizdir; karonun yüzeyde kaç kez tekrarlanacağı malzemenin "Doku yerleşimi" ayarıdır.
+Sınır: konuma ya da modele bağlı girdiler (kenar aşınması, eğrilik, 3B gürültü) yoktur.
+
+### `src/scene/material_graph_bake.cpp`
+
+material_graph_bake.cpp — Düğüm grafiğini ara gösterime çevirir ve sonuçları dokuya pişirir.
+
+### `src/scene/material_graph_templates.cpp`
+
+material_graph_templates.cpp — Hazır düğüm grafikleri. Hepsi desenlerden kuruludur (dosya istemez), karoları
+dikişsizdir ve atölyede açılıp değiştirilebilir. Malzeme ayarları (metal, vernik) kaydırıcılardadır.
 
 ### `src/scene/material_library.cpp`
 

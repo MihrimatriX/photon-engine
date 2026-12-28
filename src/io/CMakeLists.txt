@@ -9,6 +9,7 @@ add_library(photon_io STATIC
     imported_model.cpp
     fbx_loader.cpp
     mtlx_graph.cpp
+    graph_functions.cpp
     mtlx_exporter.cpp
 )
 

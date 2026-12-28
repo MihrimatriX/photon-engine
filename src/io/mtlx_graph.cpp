@@ -6,6 +6,8 @@
 // HSV dönüşümleri mx_hsv.glsl'den (yine OSL opcolor.cpp kökenli).
 #include "io/mtlx_graph.h"
 
+#include "io/graph_functions.h"
+
 #include "core/image/udim.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
@@ -575,6 +577,12 @@ struct Evaluator {
         };
         switch (n.op) {
         case Op::Constant: return n.c;
+        case Op::Function: {
+            Value args[kMaxFunctionInputs];
+            const int count = std::min(static_cast<int>(n.in.size()), kMaxFunctionInputs);
+            for (int j = 0; j < count; ++j) args[j] = val[static_cast<size_t>(n.in[static_cast<size_t>(j)])];
+            return evalFunction(static_cast<Fn>(n.ip), args, count);
+        }
         case Op::TexCoord: return Value{{st.x, st.y, 0.0f, 0.0f}};
         case Op::Position: return Value{{pos3.x, pos3.y, pos3.z, 0.0f}};
         case Op::Normal: return Value{{norm3.x, norm3.y, norm3.z, 0.0f}};
@@ -1049,7 +1057,9 @@ BakeResult bake(const Graph& g, int out, const BakeOptions& opt) {
     }
 
     int W, H;
-    if (texSpace) {
+    if (opt.fixedResolution > 0 && !texSpace) {
+        W = H = std::clamp(opt.fixedResolution, 16, 8192);
+    } else if (texSpace) {
         W = std::clamp(texW, 1, opt.maxResolution);
         H = std::clamp(texH, 1, opt.maxResolution);
         res.uv = *shared;
@@ -1068,23 +1078,31 @@ BakeResult bake(const Graph& g, int out, const BakeOptions& opt) {
     const bool wantAlpha = res.components == 4;
     if (wantAlpha) res.alpha.assign(static_cast<size_t>(W) * static_cast<size_t>(H), 1.0f);
     std::vector<char> skip = texSpace ? chain : std::vector<char>();
+    const int sub = std::clamp(opt.samples, 1, 4);
+    const float weight = 1.0f / static_cast<float>(sub * sub);
 
     parallelFor2D(W, H, [&](int x0, int x1, int y0, int y1) {
+        if (opt.cancel && opt.cancel->load(std::memory_order_relaxed)) return;
         Evaluator e(g, order);
         e.texSpace = texSpace;
         if (texSpace) e.skip = &skip;
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x) {
-                const Vec2f st(opt.origin.x + (static_cast<float>(x) + 0.5f) / static_cast<float>(W),
-                               opt.origin.y + 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(H));
-                Value v = e.run(out, st);
-                if (res.components == 1) v = Value::splat(v[0]);
-                for (int k = 0; k < 4; ++k)
-                    if (!std::isfinite(v[k])) v[k] = 0.0f;
+                Value v;
+                for (int s = 0; s < sub * sub; ++s) {
+                    const float ox = (static_cast<float>(s % sub) + 0.5f) / static_cast<float>(sub), oy = (static_cast<float>(s / sub) + 0.5f) / static_cast<float>(sub);
+                    const Vec2f st(opt.origin.x + (static_cast<float>(x) + ox) / static_cast<float>(W),
+                                   opt.origin.y + 1.0f - (static_cast<float>(y) + oy) / static_cast<float>(H));
+                    Value one = e.run(out, st);
+                    if (res.components == 1) one = Value::splat(one[0]);
+                    for (int k = 0; k < 4; ++k)
+                        if (std::isfinite(one[k])) v[k] += one[k] * weight;
+                }
                 res.image.setPixel(x, y, Color3f(v[0], v[1], v[2]));
                 if (wantAlpha) res.alpha[static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)] = v[3];
             }
     }, 32);
+    if (opt.cancel && opt.cancel->load()) return res;
     double sum[4] = {0, 0, 0, 0};
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
@@ -1097,6 +1115,31 @@ BakeResult bake(const Graph& g, int out, const BakeOptions& opt) {
     const double inv = 1.0 / (static_cast<double>(W) * static_cast<double>(H));
     for (int k = 0; k < 4; ++k) res.value[k] = static_cast<float>(sum[k] * inv);
     return res;
+}
+
+std::vector<Value> evalGrid(const Graph& g, const std::vector<int>& outs, int w, int h) {
+    std::vector<Value> r(outs.size() * static_cast<size_t>(w) * static_cast<size_t>(h));
+    // Bütün çıktıların ortak sırası: paylaşılan düğümler bir kez hesaplanır.
+    std::vector<char> mark(static_cast<size_t>(g.size()), 0);
+    for (int out : outs)
+        for (int i : g.schedule(out)) mark[static_cast<size_t>(i)] = 1;
+    std::vector<int> order;
+    for (int i = 0; i < g.size(); ++i)
+        if (mark[static_cast<size_t>(i)]) order.push_back(i);
+    if (order.empty()) return r;
+    parallelFor2D(w, h, [&](int x0, int x1, int y0, int y1) {
+        Evaluator e(g, order);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                e.run(order.back(), Vec2f((static_cast<float>(x) + 0.5f) / static_cast<float>(w), 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(h)));
+                for (size_t k = 0; k < outs.size(); ++k) {
+                    Value v = e.val[static_cast<size_t>(outs[k])];
+                    if (g.componentsOf(outs[k]) == 1) v = Value::splat(v[0]);
+                    r[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * outs.size() + k] = v;
+                }
+            }
+    }, 16);
+    return r;
 }
 
 // ─────────────────────────────── Temel düğümler ───────────────────────────────

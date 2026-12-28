@@ -40,6 +40,11 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
     "Kütüphaneye kaydet" deyin. Her ayarın yanındaki resim düğmesi o ayara doku bağlar.
   - Yanındaki ok > "Doku setinden…": klasörü seçin; renk, normal, pürüzlülük, metalik, AO, opaklık haritaları
     dosya adından tanınır (ORM / ARM / MaskMap paketleri dahil).
+  - Düğümler (atölyenin üstündeki sekme): dokuları ve desenleri birbirine bağlayarak malzeme kurun.
+    Sağ tık, çift tık ya da Boşluk: düğüm ekle. Uçtan uca sürükle: bağla; boşa bırakınca takılacak düğüm sorulur.
+    Dolu girişten çekmek bağı koparır, bağa sağ tık araya düğüm ekler. Tekerlek: yakınlaş, orta/sağ fare: kaydır,
+    F: hepsini göster, Ctrl+D: çoğalt, Del: sil. Seçili düğümün ayarları solda durur.
+    "Hazır grafikler" tuğla, parke, mermer, pas gibi örneklerle başlatır.
   - UDIM: setin bir karosunu seçin (deri_1001.png); kalanı adından bulunur. Tek dosya olarak kullanmak için
     doku adına sağ tıklayın.
   - İş akışı "Metal" ya da "Specular" olabilir. Normal haritası ters görünüyorsa OpenGL / DirectX'i değiştirin.

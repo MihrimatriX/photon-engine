@@ -1,5 +1,7 @@
 // material_library.cpp — Preset JSON okuma/yazma ve preset → Material dönüşümü.
 #include "scene/material_library.h"
+
+#include "scene/material_graph.h"
 #include "scene/material_template.h"
 #include "materials/dielectric.h"
 #include "materials/hair_bsdf.h"
@@ -62,16 +64,16 @@ MaterialPreset presetFromJson(const json& j, const std::string& textureDir) {
     p.emissive = j.value("emissive", 0.0f);
     p.ior = j.value("ior", 1.5f);
     const std::filesystem::path texDir = pathFromUtf8(textureDir);
-    auto mapPath = [&](const char* key) -> std::string {
+    auto mapPath = [&](const std::string& key) -> std::string {
         auto it = j.find("maps");
         if (it == j.end() || !it->is_object() || !it->contains(key)) return {};
         const std::filesystem::path file = pathFromUtf8((*it)[key].get<std::string>());
         return pathToUtf8(file.is_absolute() ? file : texDir / file);
     };
-    for (auto& [key, map] : presetMapSlots(p)) *map = mapPath(key);
     p.boxMapping = j.value("mapping", std::string("uv")) == "box";
     p.texScale = j.value("texScale", 1.0f);
     presetAdvancedFromJson(j, p);
+    for (auto& [key, map] : presetMapSlots(p)) *map = mapPath(key); // grafikten sonra: düğümlerin dosyaları da listede
     return p;
 }
 
@@ -243,6 +245,7 @@ void MaterialLibrary::applyAdvanced(const MaterialPreset& p, Material& mat) {
         d->setDisplacementSubdivLevel(p.displacementSubdivLevel);
         d->setDisplacementVector(p.displacementVector);
         d->setPbrMaps(p.pbr);
+        d->setGraph(p.graph);
     }
 }
 
@@ -315,18 +318,24 @@ void pbrFromJson(const json& j, PbrMaps& m) {
 
 } // namespace
 
-std::vector<std::pair<const char*, std::string*>> presetMapSlots(MaterialPreset& p) {
-    std::vector<std::pair<const char*, std::string*>> out = {
+std::vector<std::pair<std::string, std::string*>> presetMapSlots(MaterialPreset& p) {
+    std::vector<std::pair<std::string, std::string*>> out = {
         {"albedo", &p.albedoMap}, {"normal", &p.normalMap}, {"roughness", &p.roughnessMap}, {"metalness", &p.metalnessMap},
         {"opacity", &p.opacityMap}, {"emission", &p.emissionMap}, {"displacement", &p.displacementMap},
         {"specularColor", &p.pbr.specularColorMap}, {"sheenColor", &p.pbr.sheenColorMap}};
     for (const auto& [key, slot] : kScalarMaps) out.emplace_back(key, &(p.pbr.*slot).path);
+    if (p.graph && std::any_of(p.graph->nodes.begin(), p.graph->nodes.end(), [](const GraphNode& n) { return n.type == "image"; })) {
+        auto own = std::make_shared<MaterialGraph>(*p.graph);
+        for (GraphNode& n : own->nodes)
+            if (n.type == "image") out.emplace_back(graphFileKey(n.id), &n.file);
+        p.graph = std::move(own);
+    }
     return out;
 }
 
-std::vector<std::pair<const char*, std::string>> presetMapSlots(const MaterialPreset& p) {
+std::vector<std::pair<std::string, std::string>> presetMapSlots(const MaterialPreset& p) {
     MaterialPreset copy = p;
-    std::vector<std::pair<const char*, std::string>> out;
+    std::vector<std::pair<std::string, std::string>> out;
     for (const auto& [key, path] : presetMapSlots(copy)) out.emplace_back(key, *path);
     return out;
 }
@@ -352,6 +361,7 @@ void presetAdvancedToJson(const MaterialPreset& p, json& j) {
         j["texPlacement"] = {{"offset", {p.texPlacement.offset.x, p.texPlacement.offset.y}},
                              {"rotation", p.texPlacement.rotation}, {"stretch", p.texPlacement.stretch}};
     if (json m = pbrToJson(p.pbr); !m.empty()) j["pbr"] = std::move(m);
+    if (p.graph) j["graph"] = materialGraphToJson(*p.graph);
     if (p.ior != def.ior) j["ior"] = p.ior;
     if (p.specularTransmission > 0.0f) j["specularTransmission"] = p.specularTransmission;
     if (p.coatIor != def.coatIor) j["coatIor"] = p.coatIor;
@@ -422,6 +432,7 @@ void presetAdvancedFromJson(const json& j, MaterialPreset& p) {
         p.flakeColor = readColor(*f, "color", p.flakeColor);
     }
     if (auto m = j.find("pbr"); m != j.end() && m->is_object()) pbrFromJson(*m, p.pbr);
+    if (auto g = j.find("graph"); g != j.end()) p.graph = materialGraphFromJson(*g);
     if (auto t = j.find("texPlacement"); t != j.end() && t->is_object()) {
         if (auto o = t->find("offset"); o != t->end() && o->is_array() && o->size() == 2)
             p.texPlacement.offset = Vec2f((*o)[0].get<float>(), (*o)[1].get<float>());
@@ -528,6 +539,7 @@ MaterialPreset MaterialLibrary::presetFromMaterial(const Material& mat, const st
         p.emissionMap = d->emissionMap();
         p.displacementMap = d->displacementMap();
         p.pbr = d->pbrMaps();
+        p.graph = d->graph();
         p.opacity = d->baseOpacity();
         p.boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
         p.texScale = d->textureScale();
@@ -575,7 +587,7 @@ bool MaterialLibrary::saveUserPreset(MaterialPreset& p, const std::string& dir, 
     fs::create_directories(materials, ec);
     fs::path file = pathFromUtf8(p.file);
     if (!p.user || p.id.empty() || p.file.empty()) {
-        const std::string base = "benim_" + slug(p.name);
+        const std::string base = "benim_" + slug(foldName(p.name)); // "Kırmızı Deri" → benim_kirmizi_deri
         p.id = base;
         for (int n = 2; findById(p.id) || fs::exists(materials / pathFromUtf8("90_" + p.id + ".json"), ec); ++n) p.id = base + "_" + std::to_string(n);
         file = materials / pathFromUtf8("90_" + p.id + ".json");

@@ -18,6 +18,7 @@
 #include "core/math/vec.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -97,6 +98,7 @@ enum class Op : uint8_t {
     Noise3d, Fractal3d, CellNoise3d, WorleyNoise3d, Triplanar,
     Plus, Minus, Difference, Burn, Dodge, Screen, Inside, Outside, Premult, Unpremult,
     Over, In, Out, Mask, Matte,
+    Function, ///< MaterialX dışı yerleşik işlev (graph_functions.h); ip = Fn
 };
 
 struct Node {
@@ -168,6 +170,12 @@ struct BakeOptions {
     bool allowTextureSpace = true;   ///< false: her zaman ağ UV'sinde [0, 1]² (dönüşüm dokuya işlenir)
     /// UDIM karosu: pişirme alanının başlangıcı (tam sayı UV; (1, 0) = 1002).
     Vec2f origin{0.0f, 0.0f};
+    /// > 0: çözünürlük görüntülerden bağımsız, tam bu kenar (malzeme grafiğinin kendi ayarı, taslak önizleme).
+    int fixedResolution = 0;
+    /// Piksel başına kenar örneği (2 = 4 örnek): keskin desenlerin kenarı tırtıklanmasın.
+    int samples = 1;
+    /// Dolarsa pişirme yarıda kesilir; sonuç kullanılmaz.
+    const std::atomic<bool>* cancel = nullptr;
     /// true: yalnız kip, çözünürlük ve UV dönüşümü belirlenir, piksel hesaplanmaz (önbellek denetimi için).
     bool planOnly = false;
 };
@@ -176,6 +184,10 @@ struct BakeOptions {
 /// UV okumuyorsa en büyük görüntünün çözünürlüğünde doku uzayında pişirilir (döşeme malzemenin UV'sine
 /// geçer, keskinlik kaybolmaz). Aksi halde ağ UV'sinde [0, 1]² aralığında.
 BakeResult bake(const Graph& g, int out, const BakeOptions& opt = {});
+
+/// Birçok düğümü aynı anda w × h ızgarasında değerlendirir (düğüm küçük resimleri). Sonuç satır satır, üstten
+/// aşağı: out[(y·w + x)·outs.size() + k].
+std::vector<Value> evalGrid(const Graph& g, const std::vector<int>& outs, int w, int h);
 
 /// MaterialX gürültüleri (OSL'in noise kütüphanesinden; mx_noise.glsl ile aynı sayılar).
 float perlinNoise2d(float x, float y);

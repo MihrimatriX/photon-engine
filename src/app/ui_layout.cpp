@@ -227,6 +227,8 @@ void Application::drawMenuBar() {
         const bool has = part && part->material;
         if (ImGui::MenuItem(ICON_PLUS "  Yeni malzeme…")) openMaterialStudio();
         ui::Tooltip("Malzeme atölyesi: sıfırdan kendi malzemenizi yapın");
+        if (ImGui::MenuItem(ICON_WORKFLOW "  Düğümlerle yeni malzeme…")) openNodeStudio();
+        ui::Tooltip("Dokuları, desenleri ve renkleri birbirine bağlayarak kurun");
         if (ImGui::MenuItem(ICON_LAYERS "  Doku setinden malzeme…")) openTextureSetDialog();
         ui::Tooltip("Albedo, normal, pürüzlülük… dosyalarını tanır ve bağlar. Dosyaları ya da klasörü pencereye bırakmak da olur");
         if (ImGui::MenuItem(ICON_PALETTE "  Seçili parçanınkini atölyede aç…", nullptr, false, has)) openMaterialStudio(MaterialLibrary::presetFromMaterial(*part->material, part->name), true);

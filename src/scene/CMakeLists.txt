@@ -6,6 +6,9 @@ add_library(photon_scene STATIC
     texture_set.cpp
     texture_slots.cpp
     material_starters.cpp
+    material_graph.cpp
+    material_graph_bake.cpp
+    material_graph_templates.cpp
     material_package.cpp
     document.cpp
     model_import.cpp

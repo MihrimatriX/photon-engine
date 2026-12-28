@@ -126,7 +126,7 @@ Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tam
 | F4.39 | Bölge render, histogram, geçmişi diske yazma, dörtlü karşılaştırma | Tamamlandı |
 | F4.40 | Kullanıcı malzemelerinde UDIM | Tamamlandı |
 | F4.41 | MaterialX içe aktarma, OpenUSD gerekmeden | Tamamlandı |
-| F4.42 | Malzeme düğüm grafiği | Açık |
+| F4.42 | Malzeme düğüm grafiği: 23 düğüm, 11 hazır grafik, canlı önizleme; sonuç dokuya pişer | Tamamlandı |
 
 ## 6. Sağlamlık ve teknik borç
 

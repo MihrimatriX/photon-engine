@@ -89,6 +89,7 @@ struct MaterialPreset {
     int displacementSubdivLevel = 2;
     bool displacementVector = false;
     float roundEdges = 0.0f;       ///< yuvarlatılmış kenar yarıçapı (her tür)
+    std::shared_ptr<const MaterialGraph> graph; ///< dokuları üreten düğüm grafiği (scene/material_graph.h); yoksa boş
     PbrMaps pbr;                   ///< kanal ve aralık ayarları, Specular/Glossiness, AO, kabartma ve katman haritaları
     bool thinWalled = false;       ///< cam: ince duvar (pencere, köpük); film kalınlığı thinFilmThickness
     bool user = false;             ///< kullanıcının kendi malzemesi (düzenlenebilir, silinebilir); dosyaya yazılmaz
@@ -107,9 +108,10 @@ nlohmann::json presetToJson(const MaterialPreset& p);
 MaterialPreset presetFromJson(const nlohmann::json& j, const std::string& textureDir);
 
 /// Preset'in bütün doku yuvaları: (JSON "maps" anahtarı, yol). Kaydetme, proje, küçük resim özeti ve
-/// dokuları kütüphaneye kopyalama aynı listeyi gezer; yeni yuva yalnız buraya eklenir.
-std::vector<std::pair<const char*, std::string*>> presetMapSlots(MaterialPreset& p);
-std::vector<std::pair<const char*, std::string>> presetMapSlots(const MaterialPreset& p);
+/// dokuları kütüphaneye kopyalama aynı listeyi gezer; yeni yuva yalnız buraya eklenir. Düğüm grafiğinin okuduğu
+/// dosyalar da sondadır ("graph12"); değiştirilebilir listede grafik preset'e özel bir kopya olur.
+std::vector<std::pair<std::string, std::string*>> presetMapSlots(MaterialPreset& p);
+std::vector<std::pair<std::string, std::string>> presetMapSlots(const MaterialPreset& p);
 
 /// Kütüphane araması: sorgunun her sözcüğü adda, kategoride, kimlikte ya da etiketlerde geçmeli.
 /// Büyük/küçük harf ve Türkçe aksanlar yok sayılır ("celik" → "Çelik", "STEEL" → steel etiketi).

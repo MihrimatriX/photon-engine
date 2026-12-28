@@ -100,6 +100,7 @@
 #define ICON_IMAGE_PLUS              "\xEE\x87\xB7" // U+E1F7
 #define ICON_TAG                     "\xEE\x85\xBF" // U+E17F
 #define ICON_LIST_TREE               "\xEE\x90\x88" // U+E408
+#define ICON_WORKFLOW                "\xEE\x90\xA5" // U+E425
 #define ICON_GROUP                   "\xEE\x91\xA4" // U+E464
 #define ICON_COMPONENT               "\xEE\x8A\xAD" // U+E2AD
 #define ICON_CYLINDER                "\xEE\x94\xA5" // U+E525

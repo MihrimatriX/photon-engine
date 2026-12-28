@@ -118,6 +118,7 @@ void Application::drawLibraryMaterials() {
     if (ui::IconButton(ICON_CHEVRON_DOWN, "Doku setinden, seçili parçadan ya da dosyadan")) ImGui::OpenPopup("newmat");
     if (ImGui::BeginPopup("newmat")) {
         if (ImGui::MenuItem(ICON_PALETTE "  Sıfırdan…")) openMaterialStudio();
+        if (ImGui::MenuItem(ICON_WORKFLOW "  Düğümlerle…")) openNodeStudio();
         if (ImGui::MenuItem(ICON_LAYERS "  Doku setinden…")) openTextureSetDialog();
         SceneNode* from = selectedNode();
         if (ImGui::MenuItem(ICON_PIPETTE "  Seçili parçadan…", nullptr, false, from && from->material)) openMaterialStudio(MaterialLibrary::presetFromMaterial(*from->material, from->name), true);

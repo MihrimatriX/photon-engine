@@ -15,6 +15,7 @@
 #include "app/file_watcher.h"
 #include "app/live_link.h"
 #include "app/gl_texture.h"
+#include "app/graph_worker.h"
 #include "app/material_preview.h"
 #include "app/window_frame.h"
 #include "scene/arrange.h"
@@ -665,6 +666,8 @@ private:
     void drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, bool wide = false);
     void drawMapDetails(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot);
     void acceptMapDrop(const MaterialEdit& e, TextureSlot slot);
+    /// "pick" açılır penceresi: kütüphanedeki dokular ve dosya seçimi. true: @p chosen doldu ya da @p remove istendi.
+    bool texturePicker(const char* title, const std::string& current, bool removable, const std::function<bool(TextureRole)>& suits, std::string& chosen, bool& remove);
     /// Malzeme hâlâ sahnede ya da atölyede mi (arka plandaki yükleme bitince).
     bool materialAlive(const MaterialEdit& e) const;
     std::vector<std::pair<std::string, ImVec4>> m_matWidgets; ///< düzenleyicideki öğelerin ekran yeri (duman testleri)
@@ -689,15 +692,70 @@ private:
         ImVec4 rect{0, 0, 0, 0};             ///< pencerenin ekran yeri (üstüne bırakılan resim taslağa gider)
         StudioPreview preview;
         std::vector<MaterialStarter> starters;
+        uint64_t session = 0;                ///< her açılışta artar: arka planda biten kayıt başka malzemeye yazmasın
+        uint64_t saving = 0;                 ///< dokuları pişen, kaydı süren oturum
     } m_studio;
+
+    // ── ui_material_graph.cpp: atölyenin düğüm görünümü ──
+    struct GraphEditor {
+        bool view = false;                   ///< atölye düğümleri gösteriyor
+        Vec2f pan{0.0f, 0.0f};               ///< tuvalin ortasına göre, piksel
+        float zoom = 1.0f;
+        bool fit = true;                     ///< sonraki karede bütün grafik sığsın
+        std::vector<int> sel;
+        enum class Drag { None, Pan, Move, Box, Link } drag = Drag::None;
+        ImVec2 from{0, 0};                   ///< sürüklemenin başladığı yer
+        bool moved = false;
+        int button = 0;
+        int pinNode = 0;                     ///< çekilen bağın sabit ucu
+        std::string pinKey;
+        bool pinOut = false;
+        GraphLink detached;                  ///< var olan bir bağın ucu tutuldu (from 0: yeni bağ)
+        bool pending = false;                ///< eklenecek düğüm çekilen bağa takılır
+        Vec2f menuAt{0.0f, 0.0f};
+        std::string search;
+        int menuNode = 0;                    ///< sağ tıklanan düğüm
+        GraphLink menuLink;                  ///< sağ tıklanan bağ
+        int rampStop = 0;
+        std::shared_ptr<const MaterialGraph> seen; ///< hesabı istenen grafik
+        const void* seenMat = nullptr;
+        uint64_t rev = 0, shown = 0;
+        uint64_t base = 0;                   ///< bundan eski sonuçlar önceki malzemenindir
+        bool finalShown = true;
+        bool fresh = false;                  ///< bu karede yeni sonuç geldi
+        ImVec4 canvas{0, 0, 0, 0};           ///< tuvalin ekran yeri
+        bool widen = false;                  ///< pencere düğümlere yetecek kadar büyüsün
+        GraphWorker worker;
+        std::shared_ptr<DisneyMaterial> warm;
+        unsigned int atlas = 0;              ///< düğüm küçük resimleri tek dokuda
+        int atlasRows = 0;
+        std::unordered_map<int, int> thumbs;
+        std::vector<std::pair<int, std::string>> problems;
+        std::vector<std::pair<std::string, ImVec4>> widgets; ///< düğüm ve uçların ekran yeri (duman testleri)
+        bool busy() const { return shown != rev || !finalShown; }
+    } m_graph;
+    /// Grafiği değiştirir: geri al adımı, yeni bağlanan ve boşalan yuvaların ayarları. @p affects: false = yalnız yerleşim.
+    void graphEdit(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, unsigned int key, const std::function<void(MaterialGraph&)>& fn, bool affects = true);
+    void pollGraph();                        ///< hesap ister, biten sonucu taslağa ve küçük resimlere koyar
+    void setGraphView(bool on);
+    void drawGraphToolbar(MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d);
+    void drawGraphCanvas(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d);
+    void drawGraphMenus(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d);
+    void drawGraphPanel(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d);
+    bool drawRampEditor(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, int node);
+    int addGraphNode(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, const char* type, Vec2f at, const std::string& file = {});
+    /// Atölyenin taslağını dosyalı dokularla verir: grafik varsa arka planda tam çözünürlükte pişer. @p then UI'da çalışır.
+    void withStudioFiles(const std::string& label, std::function<void(const std::shared_ptr<Material>&)> then);
+    void drawStudioInfo();
     /// Atölyede çalışılırken makinenin gücü önizlemeye gider; viewport'a dönülünce ya da uygulanınca o sürer.
     bool studioHoldsViewport() const { return m_viewTex && m_studio.open && m_studio.focused && m_studio.mat && !m_studio.starting && !m_studio.applied; }
     void openMaterialStudio();               ///< yeni malzeme: başlangıç seçimi
+    void openNodeStudio();                   ///< yeni malzeme: boş düğüm grafiği
     /// @p asCopy: hazır malzemenin kopyası (kaydedince yeni malzeme olur).
     void openMaterialStudio(const MaterialPreset& preset, bool asCopy);
     void drawMaterialStudio();
     void studioUndo(bool redo);
-    bool saveStudioMaterial();
+    void saveStudioMaterial(bool closeAfter = false);
     std::string userMaterialDir() const;
     void exportMaterialDialog(const MaterialPreset& preset, bool materialX = false);
     void exportMaterialX(const MaterialPreset& preset, const std::string& path);

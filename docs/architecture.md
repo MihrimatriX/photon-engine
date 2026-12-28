@@ -535,6 +535,17 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   Dosyayı MaterialX'in kendisi açmaz (Windows'ta yolu ANSI sayar): `pathFromUtf8` ile okunup dizgiden ayrıştırılır.
   Pişmiş doku önbelleğe grafiğin yapısal özetiyle girer (`Graph::hash`; görüntü anahtarı dosya +
   renk uzayı + değişiklik zamanı): yeniden açılışta yalnız plan ve 128² ortalama hesaplanır.
+- **Malzeme düğüm grafiği** (`scene/material_graph*.{h,cpp}`, arayüz `app/ui_material_graph.cpp`, F4.42): render motoru
+  grafiği görmez. `MaterialGraph` yukarıdaki IR'ye derlenir (kendi desen ve renk işlevleri `Op::Function`,
+  `io/graph_functions.*`), sonuç doku yuvalarına pişer; CPU, GPU ve gerçek zamanlı görünüm sıradan doku okur.
+  Alan bir karodur ([0, 1]² UV) ve desenler dikişsizdir. Yuvaya doğrudan bağlı doku pişmez, dosyanın kendisi kullanılır.
+  Grafik `DisneyMaterial::graph()` ve `MaterialPreset::graph`'ta değişmez bir nesne olarak taşınır (geri al kopya
+  tutmaz); JSON'da `"graph"`, düğümlerin görüntüleri öteki dokular gibi `"maps"`te (`graph<kimlik>`). Pişen dokular
+  içerik özetiyle önbelleğe yazılır; silinmişse proje açılırken yeniden pişer (`ensureGraphMaps`).
+  Önizleme: `app/graph_worker.*` önce 384 piksellik taslak ve düğüm küçük resimlerini, kullanıcı durunca 1024 piksele
+  kadar tam kaliteyi bellekte hesaplar; dosyaya yalnız kaydederken ve parçaya uygularken yazılır.
+  Bağlanan yuvada çarpan duran ayarlar nötre alınır (`openGraphSlot`), bağ kalkınca katman kapanır (`closeGraphSlot`).
+  Sınır: konum, normal ve eğrilik girdileri, 3B gürültü ve komşu piksel isteyen işlemler (bulanıklaştırma) yok.
 - `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili
   süreç önbelleği; görüntüler yüklendikten sonra değişmez).
 - Normal haritası (F5.3): pertürbe edilmiş normal bakış yönünün arkasına düşerse bakışa doğru bükülür
