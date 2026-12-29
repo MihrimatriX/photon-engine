@@ -257,7 +257,15 @@ jobs:
           # Etiket ile CMakeLists.txt'teki sürüm aynı olmalı (paket adı oradan gelir).
           ls "dist/PhotonEngine-${version}-win64.zip" > /dev/null
           notes="docs/releases/${TAG}.md"
-          flags=()
-          if [ -f "$notes" ]; then flags+=(--notes-file "$notes"); else flags+=(--generate-notes); fi
-          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$TAG" dist/*.zip dist/*.sha256 --verify-tag --title "PhotonEngine ${TAG}" "${flags[@]}"
+          flags=(--title "PhotonEngine ${TAG}")
+          # Sürüm GitHub'ın sayfasında "pre-release" olarak açıldıysa paketi ona ekler ve son sürüm yapar.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            if [ -f "$notes" ]; then flags+=(--notes-file "$notes"); fi
+            case "$TAG" in *-*) flags+=(--prerelease) ;; *) flags+=(--prerelease=false --latest) ;; esac
+            gh release upload "$TAG" dist/*.zip dist/*.sha256 --clobber
+            gh release edit "$TAG" --verify-tag --draft=false "${flags[@]}"
+          else
+            if [ -f "$notes" ]; then flags+=(--notes-file "$notes"); else flags+=(--generate-notes); fi
+            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+            gh release create "$TAG" dist/*.zip dist/*.sha256 --verify-tag "${flags[@]}"
+          fi
