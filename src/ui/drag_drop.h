@@ -32,12 +32,6 @@ inline bool isHdrExtension(const std::string& path) {
     return e == ".hdr" || e == ".exr";
 }
 
-inline bool isTextureExtension(const std::string& path) {
-    const std::string e = lowerExt(path);
-    return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".tga" ||
-           e == ".bmp" || e == ".tif" || e == ".tiff";
-}
-
 inline bool isModelExtension(const std::string& path) {
     const std::string e = lowerExt(path);
     return e == ".obj" || e == ".gltf" || e == ".glb" || e == ".fbx" || e == ".abc";

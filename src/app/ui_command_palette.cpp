@@ -203,9 +203,9 @@ void Application::drawCommandPalette() {
             addLook();
             m_s.rightTab = 6;
         });
-    add("Malzeme", ICON_PLUS, "Yeni Malzeme (Malzeme Atölyesi)", "new material studio create pbr kendi malzemem yap olustur", "", [this] { openMaterialStudio(); });
+    add("Malzeme", ICON_PLUS, "Yeni Malzeme (Malzeme Atölyesi)", "new material studio create pbr kendi malzemem yap olustur harita map marmoset", "", [this] { openMaterialStudio(); });
     add("Malzeme", ICON_WORKFLOW, "Yeni Malzeme: Düğüm Grafiği", "node graph procedural shader dugum grafik desen prosedurel", "", [this] { openNodeStudio(); });
-    add("Malzeme", ICON_LAYERS, "Doku Setinden Malzeme…", "texture set pbr albedo normal roughness substance polyhaven indirilen", "", [this] { openTextureSetDialog(); });
+    add("Malzeme", ICON_IMAGES, "Haritalardan Malzeme (PBR)…", "texture set doku seti map pbr albedo normal roughness substance polyhaven marmoset indirilen", "", [this] { newMaterialFromMaps(); });
     add("Malzeme", ICON_FOLDER_OPEN, "Malzeme Dosyası Aç… (.photonmat, .mtlx)", "import material materialx ice aktar", "", [this] { openMaterialFileDialog(); });
     if (const SceneNode* part = selectedNode(); part && part->material)
         add("Malzeme", ICON_PALETTE, "Seçili Parçanın Malzemesini Atölyede Aç", "edit material studio duzenle kaydet", "", [this] {

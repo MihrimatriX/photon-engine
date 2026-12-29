@@ -7,7 +7,9 @@
 #include "engine/renderer.h"
 #include "geometry/displacement.h"
 #include "geometry/mesh.h"
+#include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
+#include "geometry/uv_projection.h"
 #include "materials/disney.h"
 #include "scene/primitives.h"
 
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace photon {
 
@@ -67,9 +70,112 @@ void lathe(Verts& out, const std::vector<Vec2f>& profile, int around, float& run
     run = at.back();
 }
 
-std::shared_ptr<TriangleMesh> previewMesh(PreviewShape shape, const Material* m, float yaw) {
+/// @p first'ten sonraki köşelere küresel UV: doku yatayda dört kez döner, merkezden bakışla yapışır. Dikişte ve
+/// kutuplarda köşe çoğaltılır (tekrar tam sayı olduğu için dikiş görünmez).
+void sphericalUv(Verts& v, size_t firstVertex, size_t firstIndex, const Vec3f& center) {
+    constexpr float kRepeat = 4.0f;
+    auto polar = [&](const Vec3f& p, bool& pole) {
+        const Vec3f d = (p - center).normalized();
+        pole = d.x * d.x + d.z * d.z < 1e-7f;
+        return Vec2f((std::atan2(-d.z, d.x) / TWO_PI + 0.75f) * kRepeat, std::acos(std::clamp(d.y, -1.0f, 1.0f)) / PI * kRepeat * 0.5f);
+    };
+    for (size_t i = firstVertex; i < v.p.size(); ++i) {
+        bool pole = false;
+        v.uv[i] = polar(v.p[i], pole);
+    }
+    for (size_t t = firstIndex; t + 2 < v.idx.size(); t += 3) {
+        Vec2f uv[3];
+        bool pole[3];
+        for (size_t k = 0; k < 3; ++k) uv[k] = polar(v.p[v.idx[t + k]], pole[k]);
+        const Vec2f was[3] = {uv[0], uv[1], uv[2]};
+        float hi = -1e9f;
+        for (size_t k = 0; k < 3; ++k)
+            if (!pole[k]) hi = std::max(hi, uv[k].x);
+        float sum = 0.0f, n = 0.0f;
+        for (size_t k = 0; k < 3; ++k)
+            if (!pole[k]) {
+                if (hi - uv[k].x > kRepeat * 0.5f) uv[k].x += kRepeat;
+                sum += uv[k].x, n += 1.0f;
+            }
+        for (size_t k = 0; k < 3; ++k) {
+            if (pole[k] && n > 0.0f) uv[k].x = sum / n;
+            if (uv[k].x == was[k].x) continue;
+            const uint32_t from = v.idx[t + k];
+            v.idx[t + k] = static_cast<uint32_t>(v.p.size());
+            v.p.push_back(Vec3f(v.p[from]));
+            v.n.push_back(Vec3f(v.n[from]));
+            v.uv.push_back(uv[k]);
+        }
+    }
+}
+
+/// Test objesi: bir yanı açık kalın kabuk (açıklığın çevresinde bilezik ve ince oluk), içinde çekirdek küre, altında
+/// kademeli kaide. Büyük eğri yüzey, yuvarlatılmış kenar, içbükey iç yüzey, dar yarık ve düz halka bir arada: kaplama,
+/// metal, cam, kumaş ve SSS'in hepsi bir bakışta okunur. Kabuk, çekirdek ve kaide kapalı hacimlerdir (cam doğru kırılır).
+void testerMesh(Verts& v) {
+    constexpr float R = 0.92f, kInner = 0.775f, kCore = 0.60f, kOpen = 37.0f;
+    const Vec3f center(0.0f, 1.075f, 0.0f);
+    float run = 0.0f;
+    // Kabuğun kesiti, açıklığın eksenine göre: dış yüzey alttan açıklığa, dudak, iç yüzey geri alta.
+    std::vector<Vec2f> shell;
+    auto at = [&](float deg, float r) {
+        const float a = deg * DEG_TO_RAD;
+        shell.emplace_back(std::max(r * std::sin(a), 0.0f), r * std::cos(a));
+    };
+    auto smooth = [](float t) { return t * t * (3.0f - 2.0f * t); };
+    for (int i = 0; i <= 64; ++i) at(180.0f - 124.0f * static_cast<float>(i) / 64.0f, R); // 180° → 56°
+    for (int i = 1; i <= 8; ++i) at(56.0f - 1.6f * static_cast<float>(i) / 8.0f, R - 0.026f * smooth(static_cast<float>(i) / 8.0f)); // oluk
+    for (int i = 1; i <= 3; ++i) at(54.4f - 1.2f * static_cast<float>(i) / 3.0f, R - 0.026f);
+    for (int i = 1; i <= 8; ++i) at(53.2f - 1.8f * static_cast<float>(i) / 8.0f, R - 0.026f + 0.046f * smooth(static_cast<float>(i) / 8.0f)); // bilezik
+    for (int i = 1; i <= 8; ++i) at(51.4f - 11.4f * static_cast<float>(i) / 8.0f, R + 0.02f);
+    // Dudak: iki yuvarlak köşe ve arasında düz alın. Köşe yarıçapı 0.03.
+    {
+        const float a = kOpen * DEG_TO_RAD, round = 0.03f;
+        const Vec2f radial(std::sin(a), std::cos(a)), inward(-std::cos(a), std::sin(a)); // dışarı ve açıklığın içine doğru
+        const Vec2f o = radial * (R + 0.02f - round) - inward * round, i0 = radial * (kInner + round) - inward * round;
+        for (int k = 0; k <= 8; ++k) {
+            const float t = PI * 0.5f * static_cast<float>(k) / 8.0f;
+            shell.push_back(o + radial * (round * std::cos(t)) + inward * (round * std::sin(t)));
+        }
+        for (int k = 0; k <= 8; ++k) {
+            const float t = PI * 0.5f * static_cast<float>(k) / 8.0f;
+            shell.push_back(i0 + inward * (round * std::cos(t)) - radial * (round * std::sin(t)));
+        }
+    }
+    for (int i = 1; i <= 64; ++i) at(kOpen + 3.0f + (177.0f - kOpen) * static_cast<float>(i) / 64.0f, kInner);
+    lathe(v, shell, 160, run);
+    // Açıklık sağ öne ve biraz yukarı bakar: solda ve ortada kesintisiz yüzey kalır.
+    const Vec3f axis = Vec3f(0.66f, 0.42f, 0.62f).normalized(), side = Vec3f(0.0f, 1.0f, 0.0f).cross(axis).normalized(), up = axis.cross(side);
+    auto tilt = [&](const Vec3f& q) { return side * q.z + axis * q.y + up * q.x; };
+    for (auto& q : v.p) q = tilt(q) + center;
+    for (auto& q : v.n) q = tilt(q);
+    // Çekirdek.
+    std::vector<Vec2f> core;
+    for (int i = 0; i <= 64; ++i) {
+        const float a = PI * static_cast<float>(i) / 64.0f;
+        core.emplace_back(std::max(kCore * std::sin(a), 0.0f), center.y - kCore * std::cos(a));
+    }
+    lathe(v, core, 128, run);
+    sphericalUv(v, 0, 0, center);
+    // Kaide: iki basamak ve küreyi tutan yuva (araya 4 binde bir boşluk).
+    auto rest = [&](float r) { return center.y - std::sqrt((R + 0.004f) * (R + 0.004f) - r * r); };
+    std::vector<Vec2f> base = {{0.0f, 0.0f},     {0.30f, 0.0f},    {0.60f, 0.0f},    {0.70f, 0.0f},    {0.725f, 0.005f}, {0.742f, 0.018f}, {0.75f, 0.038f}, {0.75f, 0.06f},   {0.75f, 0.085f},
+                               {0.745f, 0.105f}, {0.73f, 0.119f}, {0.71f, 0.125f},  {0.68f, 0.125f},  {0.63f, 0.125f},  {0.612f, 0.127f},  {0.60f, 0.134f}, {0.594f, 0.146f}, {0.592f, 0.165f}};
+    const float lip = rest(0.52f);
+    for (const Vec2f& q : {Vec2f(0.590f, lip - 0.03f), Vec2f(0.585f, lip - 0.012f), Vec2f(0.572f, lip - 0.001f), Vec2f(0.555f, lip + 0.002f), Vec2f(0.537f, lip + 0.001f)}) base.push_back(q);
+    for (int i = 0; i <= 14; ++i) {
+        const float r = 0.52f * (1.0f - static_cast<float>(i) / 14.0f);
+        base.emplace_back(r, rest(r));
+    }
+    lathe(v, base, 128, run);
+}
+
+/// Malzemesiz nesne; yer değiştirme uygulanmamış.
+std::shared_ptr<TriangleMesh> previewMesh(PreviewShape shape) {
     Verts v;
     switch (shape) {
+        case PreviewShape::Tester: testerMesh(v); break;
+        case PreviewShape::Model: break;
         case PreviewShape::Ball: {
             // Kaideli küre: düz, keskin ve içbükey yüzeyler tek nesnede; kenar parlaması ve gölge de görünür.
             constexpr float R = 0.92f, cy = 1.10f;
@@ -119,39 +225,114 @@ std::shared_ptr<TriangleMesh> previewMesh(PreviewShape shape, const Material* m,
             break;
         }
     }
-    if (yaw != 0.0f) {
-        const float c = std::cos(yaw * DEG_TO_RAD), s = std::sin(yaw * DEG_TO_RAD);
-        for (auto* list : {&v.p, &v.n})
-            for (auto& q : *list) q = Vec3f(q.x * c + q.z * s, q.y, -q.x * s + q.z * c);
-    }
-    return v.mesh(m);
+    return v.mesh(nullptr);
 }
 
 } // namespace
 
-std::shared_ptr<Scene> makeMaterialStage(const std::shared_ptr<Material>& mat, PreviewShape shape, const std::shared_ptr<const Image>& envImage, float yaw) {
+PreviewModel makePreviewModel(const SceneNode& root, const std::string& name) {
+    PreviewModel out;
+    out.name = name;
+    struct Part {
+        std::shared_ptr<TriangleMesh> mesh;
+        Transform world;
+        bool uv = false;
+    };
+    std::vector<Part> parts;
+    std::function<void(const SceneNode&)> walk = [&](const SceneNode& n) {
+        if (!n.visible) return;
+        std::shared_ptr<TriangleMesh> m = n.mesh;
+        Transform world = n.worldTransform();
+        if (n.type == SceneNodeType::Sphere && n.sphereRadius > 0.0f) { // çözümsel küre: 1 birimlik hazır küre, tabanı y = 0'da
+            m = makePrimitiveMesh(PrimitiveKind::Sphere);
+            const float d = n.sphereRadius * 2.0f;
+            world = world * Transform::translate(Vec3f(0.0f, -n.sphereRadius, 0.0f)) * Transform::scale(Vec3f(d, d, d));
+        }
+        if (m && m->numTriangles() > 0) parts.push_back({m, world, hasUsableUvs(*m)});
+        for (const auto& c : n.children) walk(*c);
+    };
+    walk(root);
+    if (parts.empty()) return out;
+    AABB box = AABB::empty();
+    for (const Part& p : parts)
+        for (const Vec3f& q : p.mesh->positions()) box.merge(p.world.transformPoint(q));
+    const Vec3f mid((box.pMin.x + box.pMax.x) * 0.5f, box.pMin.y, (box.pMin.z + box.pMax.z) * 0.5f);
+    float radius = 0.0f; // düşey eksen çevresinde dönerken taşmasın
+    for (const Part& p : parts)
+        for (const Vec3f& q : p.mesh->positions()) {
+            const Vec3f d = p.world.transformPoint(q) - mid;
+            radius = std::max(radius, std::sqrt(d.x * d.x + d.z * d.z));
+        }
+    const float size = std::max((box.pMax.y - box.pMin.y) / 1.95f, radius * 2.0f / 2.2f);
+    if (!(size > 0.0f) || !std::isfinite(size)) return out;
+    const float s = 1.0f / size;
+    // UV'si olanlar ve olmayanlar ayrı birleşir: ikincilere sahne ölçüsünde kutu UV verilir.
+    Verts all, bare;
+    for (const Part& p : parts) {
+        Verts& v = p.uv ? all : bare;
+        const auto base = static_cast<uint32_t>(v.p.size());
+        const auto& pos = p.mesh->positions();
+        const auto& nrm = p.mesh->normals();
+        for (size_t i = 0; i < pos.size(); ++i) {
+            v.p.push_back((p.world.transformPoint(pos[i]) - mid) * s);
+            v.n.push_back(i < nrm.size() ? p.world.transformNormal(nrm[i]).normalized() : Vec3f(0.0f, 1.0f, 0.0f));
+            v.uv.push_back(p.uv ? p.mesh->uvs()[i] : Vec2f(0.0f, 0.0f));
+        }
+        const auto& idx = p.mesh->indices();
+        for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+            uint32_t k[3] = {base + idx[t], base + idx[t + 1], base + idx[t + 2]};
+            // Aynalanmış parçada sarım yönü döner: normalle aynı yana baksın.
+            if ((v.p[k[1]] - v.p[k[0]]).cross(v.p[k[2]] - v.p[k[0]]).dot(v.n[k[0]] + v.n[k[1]] + v.n[k[2]]) < 0.0f) std::swap(k[1], k[2]);
+            v.idx.insert(v.idx.end(), {k[0], k[1], k[2]});
+        }
+    }
+    if (!bare.p.empty()) {
+        UvProjection box1;
+        box1.mode = UvProjection::Mode::Box;
+        box1.tile = 1.0f;
+        if (const auto m = projectUvs(*bare.mesh(nullptr), box1)) {
+            const auto base = static_cast<uint32_t>(all.p.size());
+            all.p.insert(all.p.end(), m->positions().begin(), m->positions().end());
+            all.n.insert(all.n.end(), m->normals().begin(), m->normals().end());
+            all.uv.insert(all.uv.end(), m->uvs().begin(), m->uvs().end());
+            for (const uint32_t i : m->indices()) all.idx.push_back(base + i);
+        }
+    }
+    out.height = (box.pMax.y - box.pMin.y) * s;
+    out.mesh = all.mesh(nullptr);
+    return out;
+}
+
+std::shared_ptr<const TriangleMesh> previewObject(const PreviewView& view, const Material& mat) {
+    if (view.shape == PreviewShape::Sphere) return nullptr;
+    std::shared_ptr<const TriangleMesh> mesh = view.shape == PreviewShape::Model && view.model ? view.model->mesh : nullptr;
+    if (!mesh) mesh = previewMesh(view.shape == PreviewShape::Model ? PreviewShape::Tester : view.shape);
+    const auto* d = dynamic_cast<const DisneyMaterial*>(&mat);
+    if (!d || !d->displacementImage() || d->displacementScale() == 0.0f) return mesh;
+    DisplacementParams dp;
+    dp.map = d->displacementImage();
+    dp.scale = d->displacementScale();
+    dp.midlevel = d->displacementMidlevel();
+    dp.subdivLevel = std::min(d->displacementSubdivLevel(), 2);
+    dp.vectorDisplacement = d->displacementVector();
+    dp.tex = d->textureTransform();
+    dp.boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
+    return applyDisplacement(*mesh, dp, nullptr);
+}
+
+std::shared_ptr<Scene> makeMaterialStage(const std::shared_ptr<Material>& mat, const PreviewView& view, const std::shared_ptr<const Image>& envImage, std::shared_ptr<const TriangleMesh> mesh) {
     auto scene = std::make_shared<Scene>();
     auto groundMat = std::make_shared<DisneyMaterial>(Color3f(0.2f), 0.0f, 0.85f, 0.2f);
     scene->retainMaterial(mat);
     scene->retainMaterial(groundMat);
-    if (shape == PreviewShape::Sphere) {
+    if (view.shape == PreviewShape::Sphere) {
         scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 1.0f, 0.0f), 1.0f, mat.get()));
     } else {
-        std::shared_ptr<TriangleMesh> mesh = previewMesh(shape, mat.get(), yaw);
-        const auto* d = dynamic_cast<const DisneyMaterial*>(mat.get());
-        if (d && d->displacementImage() && d->displacementScale() != 0.0f) {
-            DisplacementParams dp;
-            dp.map = d->displacementImage();
-            dp.scale = d->displacementScale();
-            dp.midlevel = d->displacementMidlevel();
-            dp.subdivLevel = std::min(d->displacementSubdivLevel(), 2);
-            dp.vectorDisplacement = d->displacementVector();
-            dp.tex = d->textureTransform();
-            dp.boxMapping = d->textureMapping() == DisneyMaterial::TextureMapping::Box;
-            mesh = applyDisplacement(*mesh, dp, mat.get());
-        }
-        scene->addShape(mesh);
+        if (!mesh) mesh = previewObject(view, *mat);
+        scene->addShape(std::make_shared<MeshInstance>(mesh, Transform(), mat.get()));
     }
+    const float turn = view.yaw * DEG_TO_RAD, lightTurn = view.light * DEG_TO_RAD - turn;
+    auto around = [](const Vec3f& q, float a) { return Vec3f(q.x * std::cos(a) + q.z * std::sin(a), q.y, -q.x * std::sin(a) + q.z * std::cos(a)); };
     {
         // Dikişsiz fon: düz zemin, çeyrek daire, duvar.
         std::vector<Vec3f> v, n;
@@ -160,8 +341,8 @@ std::shared_ptr<Scene> makeMaterialStage(const std::shared_ptr<Material>& mat, P
         auto row = [&](float z, float y, float ny, float nz) {
             const auto base = static_cast<uint32_t>(v.size());
             for (const float x : {-kHalf, kHalf}) {
-                v.emplace_back(x, y, z);
-                n.emplace_back(0.0f, ny, nz);
+                v.push_back(around(Vec3f(x, y, z), -turn)); // fon kameranın karşısında kalır
+                n.push_back(around(Vec3f(0.0f, ny, nz), -turn));
             }
             if (base >= 2) idx.insert(idx.end(), {base - 2, base - 1, base + 1, base - 2, base + 1, base});
         };
@@ -173,10 +354,10 @@ std::shared_ptr<Scene> makeMaterialStage(const std::shared_ptr<Material>& mat, P
         row(kBack, 9.0f, 0.0f, 1.0f);
         scene->addShape(std::make_shared<TriangleMesh>(std::move(v), std::move(n), std::vector<Vec2f>{}, std::move(idx), groundMat.get()));
     }
-    auto softbox = [](const Vec3f& at, float w, float h, float power) {
+    auto softbox = [&](const Vec3f& at, float w, float h, float power) {
         LightDesc l;
         l.type = LightDesc::Type::Area;
-        l.position = at;
+        l.position = around(at, lightTurn);
         l.target = Vec3f(0.0f, 1.0f, 0.0f);
         l.width = w;
         l.height = h;
@@ -186,17 +367,19 @@ std::shared_ptr<Scene> makeMaterialStage(const std::shared_ptr<Material>& mat, P
     for (auto& l : buildLights({softbox(Vec3f(-3.4f, 4.6f, 3.4f), 2.6f, 2.6f, 7.0f), softbox(Vec3f(3.6f, 2.0f, -1.2f), 0.7f, 3.4f, 7.0f)})) scene->addLight(std::move(l));
     std::shared_ptr<const Image> env = envImage;
     if (!env) env = makeProceduralSky(Color3f(0.8f, 0.82f, 0.9f), Color3f(0.5f));
-    scene->setEnvironment(std::make_shared<EnvironmentLight>(env, 0.8f, 1.0f));
+    scene->setEnvironment(std::make_shared<EnvironmentLight>(env, 0.8f - lightTurn, 1.0f));
     scene->buildAccelerator();
     return scene;
 }
 
-CameraParams materialStageCamera(PreviewShape shape, float pitch) {
+CameraParams materialStageCamera(const PreviewView& view) {
     CameraParams cam;
-    cam.target = Vec3f(0.0f, shape == PreviewShape::Cube ? 0.68f : 0.97f, 0.0f);
+    const float y = view.shape == PreviewShape::Cube ? 0.68f : view.shape == PreviewShape::Model && view.model ? view.model->height * 0.5f : 0.97f;
+    cam.target = Vec3f(0.0f, y, 0.0f);
     cam.fovDeg = 25.5f;
-    const float dist = 5.456f, a = std::clamp(8.22f + pitch, -6.0f, 75.0f) * DEG_TO_RAD;
-    cam.eye = cam.target + Vec3f(0.0f, std::sin(a), std::cos(a)) * dist;
+    const float dist = 5.456f / std::clamp(view.zoom, 0.4f, 8.0f), a = std::clamp(8.22f + view.pitch, -6.0f, 75.0f) * DEG_TO_RAD, t = -view.yaw * DEG_TO_RAD;
+    cam.eye = cam.target + Vec3f(std::sin(t) * std::cos(a), std::sin(a), std::cos(t) * std::cos(a)) * dist;
+    cam.eye.y = std::max(cam.eye.y, 0.03f); // zeminin altına inmesin
     return cam;
 }
 
@@ -219,10 +402,10 @@ void StudioPreview::stop() {
     if (m_thread.joinable()) m_thread.join();
 }
 
-void StudioPreview::request(std::shared_ptr<Material> material, PreviewShape shape, float yaw, float pitch, int size, int spp) {
+void StudioPreview::request(std::shared_ptr<Material> material, const PreviewView& view, int size, int spp) {
     {
         std::lock_guard<std::mutex> lk(m_mutex);
-        m_next = {std::move(material), shape, yaw, pitch, std::clamp(size, 64, 1024), std::max(spp, 2)};
+        m_next = {std::move(material), view, std::clamp(size, 64, 1024), std::max(spp, 2)};
         m_hasNext = true;
         // Kilit altında: iş parçacığı isteği aldıktan sonra gelen bir iptal yeni render'ı yarıda bırakırdı.
         m_progress = 0.0f;
@@ -284,8 +467,21 @@ void StudioPreview::threadMain() {
 void StudioPreview::render(const Request& r) {
     std::shared_ptr<const Image> env;
     if (!m_studioHdr.empty() && m_envCache) env = m_envCache->get(m_studioHdr);
-    const std::shared_ptr<Scene> scene = makeMaterialStage(r.material, r.shape, env, r.yaw);
-    const auto camera = makeCamera(materialStageCamera(r.shape, r.pitch), 1.0f);
+    {
+        std::vector<float> key;
+        std::shared_ptr<const Image> disp;
+        if (const auto* d = dynamic_cast<const DisneyMaterial*>(r.material.get()); d && d->displacementImage() && d->displacementScale() != 0.0f) {
+            disp = d->displacementImage();
+            const TextureMatrix t = d->textureTransform();
+            key = {d->displacementScale(), d->displacementMidlevel(), static_cast<float>(d->displacementSubdivLevel()), d->displacementVector() ? 1.0f : 0.0f,
+                   d->textureMapping() == DisneyMaterial::TextureMapping::Box ? 1.0f : 0.0f, t.m00, t.m01, t.m10, t.m11, t.tx, t.ty};
+        }
+        auto& o = m_object;
+        if (!o.mesh || o.shape != r.view.shape || o.model != r.view.model || o.displacement != disp || o.key != key)
+            o = {r.view.shape, r.view.model, disp, key, previewObject(r.view, *r.material)};
+    }
+    const std::shared_ptr<Scene> scene = makeMaterialStage(r.material, r.view, env, m_object.mesh);
+    const auto camera = makeCamera(materialStageCamera(r.view), 1.0f);
     RenderSettings rs;
     rs.width = rs.height = r.size;
     rs.samplesPerPixel = r.spp;

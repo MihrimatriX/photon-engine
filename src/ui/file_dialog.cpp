@@ -38,14 +38,20 @@ std::string narrow(const wchar_t* w) {
     return s;
 }
 
-} // namespace
-#endif
+/// Çoklu seçim "klasör\0dosya\0dosya\0\0" gelir; tek seçim doğrudan tam yoldur.
+std::vector<std::string> splitSelection(const wchar_t* p) {
+    const std::string first = narrow(p);
+    std::vector<std::string> out;
+    for (p += std::char_traits<wchar_t>::length(p) + 1; *p; p += std::char_traits<wchar_t>::length(p) + 1)
+        out.push_back(first + (first.empty() || first.back() == '\\' ? "" : "\\") + narrow(p));
+    if (out.empty() && !first.empty()) out.push_back(first);
+    return out;
+}
 
-bool showFileDialog(std::string& inOutPath, FileDialogMode mode, const char* title,
-                    const FileDialogFilter* filters, int filterCount) {
-#ifdef _WIN32
-    std::vector<wchar_t> buffer(32768, L'\0');
-    const std::wstring initial = widen(inOutPath);
+/// Ortak pencere. @p multi: birden çok dosya seçilebilir. Seçim UTF-8 yollar olarak; vazgeçilirse boş.
+std::vector<std::string> runDialog(const std::string& start, FileDialogMode mode, const char* title, const FileDialogFilter* filters, int filterCount, bool multi) {
+    std::vector<wchar_t> buffer(multi ? 262144 : 32768, L'\0');
+    const std::wstring initial = widen(start);
     if (initial.size() < buffer.size()) std::copy(initial.begin(), initial.end(), buffer.begin());
 
     // Filtre biçimi: "Ad\0*.a;*.b\0Ad2\0*.*\0\0" — çift sıfırla biter.
@@ -78,7 +84,7 @@ bool showFileDialog(std::string& inOutPath, FileDialogMode mode, const char* tit
     ofn.lpstrFile = buffer.data();
     ofn.nMaxFile = static_cast<DWORD>(buffer.size());
     ofn.lpstrTitle = wtitle.c_str();
-    ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_EXPLORER | (multi ? OFN_ALLOWMULTISELECT : 0);
     if (!defExt.empty()) ofn.lpstrDefExt = defExt.c_str();
     if (filterSpec.size() > 1) ofn.lpstrFilter = filterSpec.c_str();
 
@@ -90,8 +96,20 @@ bool showFileDialog(std::string& inOutPath, FileDialogMode mode, const char* tit
         ofn.Flags |= OFN_OVERWRITEPROMPT;
         ok = GetSaveFileNameW(&ofn);
     }
-    if (!ok) return false;
-    inOutPath = narrow(buffer.data());
+    if (!ok) return {};
+    if (!multi) return {narrow(buffer.data())}; // tamponda başlangıç yolunun artığı kalmış olabilir
+    return splitSelection(buffer.data());
+}
+
+} // namespace
+#endif
+
+bool showFileDialog(std::string& inOutPath, FileDialogMode mode, const char* title,
+                    const FileDialogFilter* filters, int filterCount) {
+#ifdef _WIN32
+    const std::vector<std::string> picked = runDialog(inOutPath, mode, title, filters, filterCount, false);
+    if (picked.empty()) return false;
+    inOutPath = picked.front();
     return true;
 #else
     (void)inOutPath;
@@ -100,6 +118,17 @@ bool showFileDialog(std::string& inOutPath, FileDialogMode mode, const char* tit
     (void)filters;
     (void)filterCount;
     return false;
+#endif
+}
+
+std::vector<std::string> showOpenFilesDialog(const char* title, const FileDialogFilter* filters, int filterCount) {
+#ifdef _WIN32
+    return runDialog({}, FileDialogMode::Open, title, filters, filterCount, true);
+#else
+    (void)title;
+    (void)filters;
+    (void)filterCount;
+    return {};
 #endif
 }
 

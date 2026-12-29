@@ -39,7 +39,7 @@ AABB localBounds(const SceneNode& n) {
     return AABB(Vec3f(-0.5f), Vec3f(0.5f));
 }
 
-const FileDialogFilter kImageFilter[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
+const FileDialogFilter kImageFilter[] = {{"Resimler", kImageFilePatterns}};
 
 float roundedBoxDist(float px, float py, float cx, float cy, float hx, float hy, float r) {
     const float qx = std::abs(px - cx) - hx + r, qy = std::abs(py - cy) - hy + r;
@@ -317,11 +317,14 @@ void Application::drawLabelDropMenu() {
         ImGui::CloseCurrentPopup();
     }
     auto disney = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
-    if (ImGui::MenuItem(ICON_IMAGE "  Taban rengi dokusu olarak", nullptr, false, disney != nullptr)) {
+    const TextureRole role = textureRoleFromName(d.image); // "…_normal.png" taban rengi olmasın
+    const bool color = role == TextureRole::Unknown || role == TextureRole::BaseColor;
+    if (ImGui::MenuItem((ICON_IMAGE "  " + (color ? std::string("Taban rengi dokusu olarak") : std::string(textureRoleName(role)) + " haritası olarak")).c_str(), nullptr, false, disney != nullptr)) {
         const uint64_t targetUid = d.nodeUid;
         const std::string path = d.image;
         selectNode(targetUid);
-        applyTextureSlotAsync(targetUid, TextureSlot::Albedo, path);
+        if (color) applyTextureSlotAsync(targetUid, TextureSlot::Albedo, path);
+        else placeMaps({disney, targetUid}, {path});
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

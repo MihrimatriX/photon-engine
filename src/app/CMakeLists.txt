@@ -11,6 +11,7 @@ add_executable(photon_app WIN32
     thumbnails.cpp
     material_preview.cpp
     ui_material.cpp
+    ui_material_maps.cpp
     ui_material_studio.cpp
     ui_material_graph.cpp
     graph_worker.cpp
@@ -22,6 +23,7 @@ add_executable(photon_app WIN32
     material_templates.cpp
     explode.cpp
     live_link.cpp
+    file_drag.cpp
     file_watcher.cpp
     ui_common.cpp
     ui_layout.cpp

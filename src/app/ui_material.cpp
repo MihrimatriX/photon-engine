@@ -82,7 +82,7 @@ bool Application::textureSlot(const char* label, std::string& path) {
     ImGui::PushStyleColor(ImGuiCol_Text, path.empty() ? pal.textFaint : pal.text);
     if (ImGui::Button(text.c_str(), ImVec2(ImGui::GetContentRegionAvail().x - clearW, 0))) {
         std::string p = path;
-        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
+        FileDialogFilter f[] = {{"Resimler", kImageFilePatterns}};
         if (showFileDialog(p, FileDialogMode::Open, label, f, 1)) {
             path = p;
             changed = true;
@@ -200,14 +200,16 @@ void Application::setMaterialMap(const MaterialEdit& e, TextureSlot slot, const 
     // Dosya bir kopyada okunur; görüntüler önbellekte kaldığı için asıl malzemeye koymak anlıktır. Yükleme
     // sürerken yapılan öteki değişiklikler kaybolmaz.
     auto warm = std::make_shared<DisneyMaterial>(*d);
-    runAsync("Doku yükleniyor: " + ui::textureLabel(path), [this, e, d, warm, slot, path, name]() -> std::function<void()> {
+    runAsync("Doku yükleniyor: " + ui::textureLabel(path), [this, edit = e, warm, slot, path, name, session = m_studio.session]() -> std::function<void()> {
         const bool ok = setTextureSlot(*warm, slot, path);
-        return [this, e, d, warm, slot, path, name, ok] {
+        return [this, edit, warm, slot, path, name, session, ok] {
             if (!ok) {
                 setStatus("Doku okunamadı: " + ui::textureLabel(path), true);
                 return;
             }
-            if (!materialAlive(e)) return;
+            const MaterialEdit e = liveTarget(edit, session);
+            const auto d = std::dynamic_pointer_cast<DisneyMaterial>(e.mat);
+            if (!d) return;
             materialUndo(e);
             materialLive(e, [&] {
                 dropGraphLink(*d, slot);
@@ -262,40 +264,34 @@ void Application::acceptMapDrop(const MaterialEdit& e, TextureSlot slot) {
     ImGui::EndDragDropTarget();
 }
 
-void Application::drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, bool wide) {
+void Application::drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot) {
     const ui::Palette& pal = ui::palette();
     const std::string path = textureSlotPath(*d, slot);
     const bool used = textureSlotUsed(*d, slot);
     const float h = ImGui::GetFrameHeight();
     ImGui::PushID(static_cast<int>(slot));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (wide && !used) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_Text, pal.textDim);
-        if (ui::GhostButton(ICON_IMAGE_PLUS "  Doku seç…", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("pick");
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
-    } else {
-        const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + h, a.y + h);
-        if (ImGui::InvisibleButton("map", ImVec2(h, h))) ImGui::OpenPopup("pick");
-        const bool hot = ImGui::IsItemHovered();
-        unsigned int tex = 0;
-        if (!path.empty()) {
-            m_s.thumbs.requestImage("tex:" + path, path);
-            tex = m_s.thumbs.texture("tex:" + path);
-        }
-        dl->AddRectFilled(a, b, ui::col(hot ? pal.bg3 : pal.bg2), 5.0f);
-        if (tex) dl->AddImageRounded(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 5.0f);
-        else {
-            const char* icon = used ? ICON_IMAGE : ICON_IMAGE_PLUS;
-            const ImVec2 ts = ImGui::CalcTextSize(icon);
-            dl->AddText(ImVec2(a.x + (h - ts.x) * 0.5f, a.y + (h - ts.y) * 0.5f), ui::col(hot || used ? pal.text : pal.textFaint), icon);
-        }
-        if (hot || tex) dl->AddRect(a, b, ui::col(hot ? pal.textDim : pal.border), 5.0f);
-        ui::Tooltip(path.empty() ? (std::string(textureSlotName(slot)) + " dokusu seç (ya da resmi buraya sürükleyin)").c_str() : path.c_str());
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + h, a.y + h);
+    if (ImGui::InvisibleButton("map", ImVec2(h, h))) ImGui::OpenPopup("pick");
+    const bool hot = ImGui::IsItemHovered();
+    unsigned int tex = 0;
+    if (!path.empty()) {
+        m_s.thumbs.requestImage("tex:" + path, path);
+        tex = m_s.thumbs.texture("tex:" + path);
     }
-    m_matWidgets.emplace_back(std::string("map:") + textureSlotName(slot), ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+    dl->AddRectFilled(a, b, ui::col(hot ? pal.bg3 : pal.bg2), 5.0f);
+    if (tex) dl->AddImageRounded(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 5.0f);
+    else {
+        const char* icon = used ? ICON_IMAGE : ICON_IMAGE_PLUS;
+        const ImVec2 ts = ImGui::CalcTextSize(icon);
+        dl->AddText(ImVec2(a.x + (h - ts.x) * 0.5f, a.y + (h - ts.y) * 0.5f), ui::col(hot || used ? pal.text : pal.textFaint), icon);
+    }
+    if (hot || tex) dl->AddRect(a, b, ui::col(hot ? pal.textDim : pal.border), 5.0f);
+    ui::Tooltip(path.empty() ? (std::string(textureSlotName(slot)) + " dokusu seç (ya da resmi buraya sürükleyin)").c_str() : path.c_str());
+    const ImVec4 rect(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
+    m_matWidgets.emplace_back(std::string("map:") + textureSlotName(slot), rect);
     acceptMapDrop(e, slot);
+    addMapTarget(e, slot, ImVec4(ImGui::GetWindowPos().x + ImGui::GetCursorStartPos().x, rect.y, rect.z, rect.w)); // satırın tamamı
 
     std::string chosen;
     bool remove = false;
@@ -322,7 +318,7 @@ bool Application::texturePicker(const char* title, const std::string& current, b
     ImGui::PopFont();
     if (ui::GhostButton(ICON_FOLDER_OPEN "  Dosya seç…", ImVec2(removable ? (width - gap) * 0.5f : width, 0))) {
         std::string p = current;
-        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp;*.exr;*.hdr"}};
+        FileDialogFilter f[] = {{"Resimler", kImageFilePatterns}};
         if (showFileDialog(p, FileDialogMode::Open, title, f, 1)) chosen = p;
     }
     if (removable) {
@@ -357,25 +353,25 @@ bool Application::texturePicker(const char* title, const std::string& current, b
 
 void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot) {
     if (!textureSlotUsed(*d, slot)) return;
-    const std::string path = textureSlotPath(*d, slot);
-    const ui::Palette& pal = ui::palette();
     ImGui::PushID(static_cast<int>(slot) + 100);
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::Indent(10.0f);
     ImGui::AlignTextToFramePadding();
+    drawMapFileLabel(e, d, slot);
+    ImGui::Unindent(10.0f);
+    ImGui::TableSetColumnIndex(1);
+    drawMapControls(e, d, slot);
+    ImGui::PopID();
+}
+
+void Application::drawMapFileLabel(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot) {
+    const std::string path = textureSlotPath(*d, slot);
+    const ui::Palette& pal = ui::palette();
     if (graphDrives(*d, slot)) {
         // Sonucu grafik belirler: kanal, ters ve set seçenekleri düğümlerdedir.
         ImGui::TextColored(pal.textFaint, "%s", ui::Elide("düğümlerden", ImGui::GetContentRegionAvail().x).c_str());
         ui::Tooltip("Bu doku düğümlerde hesaplanıyor. Buradan başka doku seçerseniz ya da kaldırırsanız yalnız bu bağ kopar.");
-        ImGui::Unindent(10.0f);
-        ImGui::TableSetColumnIndex(1);
-        const float btn = ImGui::GetFrameHeight(), left = ImGui::GetCursorPosX(), room = ImGui::GetContentRegionAvail().x - btn - kMapGap;
-        if (e.draft() && ui::GhostButton(ICON_WORKFLOW "  Düğümleri aç", ImVec2(room, 0))) setGraphView(true);
-        if (e.draft()) ImGui::SameLine(0, 0);
-        ImGui::SetCursorPosX(left + room + kMapGap);
-        if (ui::IconButton(ICON_X, "Bağı kaldır")) setMaterialMap(e, slot, {});
-        ImGui::PopID();
         return;
     }
     ImGui::TextColored(pal.textFaint, "%s", ui::Elide(path.empty() ? "modele gömülü doku" : ui::textureLabel(path), ImGui::GetContentRegionAvail().x).c_str());
@@ -388,8 +384,19 @@ void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<Di
         if (ImGui::MenuItem("Tek dosya olarak kullan", nullptr, !udim) && udim && !files.empty()) setMaterialMap(e, slot, files.front(), false);
         ImGui::EndPopup();
     }
-    ImGui::Unindent(10.0f);
-    ImGui::TableSetColumnIndex(1);
+}
+
+void Application::drawMapControls(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot) {
+    const std::string path = textureSlotPath(*d, slot);
+    const ui::Palette& pal = ui::palette();
+    if (graphDrives(*d, slot)) {
+        const float btn = ImGui::GetFrameHeight(), left = ImGui::GetCursorPosX(), room = ImGui::GetContentRegionAvail().x - btn - kMapGap;
+        if (e.draft() && ui::GhostButton(ICON_WORKFLOW "  Düğümleri aç", ImVec2(room, 0))) setGraphView(true);
+        if (e.draft()) ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosX(left + room + kMapGap);
+        if (ui::IconButton(ICON_X, "Bağı kaldır")) setMaterialMap(e, slot, {});
+        return;
+    }
     const float h = ImGui::GetFrameHeight(), avail = ImGui::GetContentRegionAvail().x - h - kMapGap;
     const float x = ImGui::GetCursorPosX();
     const auto udimNote = [&] {
@@ -456,7 +463,6 @@ void Application::drawMapDetails(const MaterialEdit& e, const std::shared_ptr<Di
     ImGui::SameLine(0, 0);
     ImGui::SetCursorPosX(x + avail + kMapGap);
     if (ui::IconButton(ICON_X, "Dokuyu kaldır")) setMaterialMap(e, slot, {});
-    ImGui::PopID();
 }
 
 // ── Cam ──────────────────────────────────────────────────────────────────
@@ -615,12 +621,15 @@ void Application::drawMaterialEditor(MaterialEdit& e) {
         drawMapButton(e, d, s);
         drawMapDetails(e, d, s);
     };
+    auto mark = [&](const char* label) { // son öğenin ekran yeri (duman testleri)
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        m_matWidgets.emplace_back(label, ImVec4(a.x, a.y, b.x, b.y));
+    };
     auto slider = [&](const char* label, const char* id, float value, float lo, float hi, const std::function<void(float)>& set, const char* tip = nullptr,
                       TextureSlot s = kNone, bool rebuild = false, const char* fmt = "%.2f") {
         begin(label, tip, s);
         if (ui::SliderF(id, &value, lo, hi, fmt)) edit(id, [&] { set(value); }, rebuild);
-        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        m_matWidgets.emplace_back(label, ImVec4(a.x, a.y, b.x, b.y));
+        mark(label);
         end(s);
     };
     auto color = [&](const char* label, const char* id, Color3f value, const std::function<void(const Color3f&)>& set, const char* tip = nullptr, TextureSlot s = kNone) {
@@ -628,97 +637,78 @@ void Application::drawMaterialEditor(MaterialEdit& e) {
         if (ui::ColorEdit(id, value)) edit(id, [&] { set(value); });
         end(s);
     };
-    // Dokulu pürüzlülük ve metaliklik: tek değer yerine dokunun 0..1'inin taşındığı aralık.
-    auto range = [&](const char* label, const char* id, float lo, float hi, const std::function<void(PbrMaps&, float, float)>& set, const char* tip, TextureSlot s) {
-        begin(label, tip, s);
-        if (ui::RangeF(id, &lo, &hi)) pbr(id, [&](PbrMaps& m) { set(m, lo, hi); });
-        end(s);
-    };
-
-    if (ui::Section(ICON_PALETTE, "Temel")) {
-        if (ui::BeginProps("base")) {
+    // ── Haritalar: her PBR haritasının büyük yuvası, yanında değeri ya da gücü ──
+    if (ui::Section(ICON_LAYERS, "PBR haritaları")) {
+        drawMapsBar(e);
+        if (ui::BeginProps("maps", 0.46f)) {
             ui::Prop("İş akışı", "Metal/Pürüzlülük: glTF, Unreal, Substance ve çoğu doku kütüphanesi. Specular/Parlaklık: difüz + yansıma rengi + gloss haritalı setler");
             int wf = sg ? 1 : 0;
             const char* const kFlows[] = {"Metal", "Specular"};
             if (ui::Segmented("flow", &wf, kFlows, 2)) edit(nullptr, [&] { setSpecGlossWorkflow(*d, wf == 1); }, true);
             const PbrMaps m = d->pbrMaps();
-            const bool tinted = has(TextureSlot::Albedo);
-            color(sg ? "Difüz renk" : "Taban rengi", "##bc", tinted ? m.tint : d->baseColor(),
-                  [&](const Color3f& c) {
-                      if (!tinted) {
-                          d->setBaseColor(c);
-                          return;
-                      }
-                      PbrMaps n = d->pbrMaps();
-                      n.tint = c;
-                      d->setPbrMaps(n);
-                  },
-                  tinted ? "Doku bu renkle çarpılır; beyaz = dokunun kendi rengi" : nullptr, TextureSlot::Albedo);
-            if (sg) {
-                color("Yansıma rengi", "##specf", m.specularFactor,
-                      [&](const Color3f& c) {
-                          PbrMaps n = d->pbrMaps();
-                          n.specularFactor = c;
-                          d->setPbrMaps(n);
-                      },
-                      "Dik açıdaki yansıma (F0). Yalıtkanlar koyu gri (≈ #383838), metaller kendi renginde. Doku varsa onunla çarpılır", TextureSlot::SpecularColor);
-                if (has(TextureSlot::Roughness))
-                    range("Parlaklık", "##gloss", 1.0f - m.roughnessMin, 1.0f - m.roughnessMax, [](PbrMaps& n, float a, float b) { n.roughnessMin = 1.0f - a, n.roughnessMax = 1.0f - b; },
-                          "Dokunun siyahı ve beyazı hangi parlaklığa karşılık gelsin", TextureSlot::Roughness);
-                else
-                    slider("Parlaklık", "##gloss", 1.0f - d->roughness(), 0, 1, [&](float v) { d->setRoughness(1.0f - v); }, "1 = ayna gibi parlak, 0 = tamamen mat", TextureSlot::Roughness);
-            } else {
-                if (has(TextureSlot::Metalness))
-                    range("Metalik", "##metr", m.metalnessMin, m.metalnessMax, [](PbrMaps& n, float a, float b) { n.metalnessMin = a, n.metalnessMax = b; },
-                          "Dokunun siyahı ve beyazı hangi değere karşılık gelsin", TextureSlot::Metalness);
-                else
-                    slider("Metalik", "##met", d->metallic(), 0, 1, [&](float v) { d->setMetallic(v); }, "0 = yalıtkan (plastik, boya), 1 = metal", TextureSlot::Metalness);
-                if (has(TextureSlot::Roughness))
-                    range("Pürüzlülük", "##roughr", m.roughnessMin, m.roughnessMax, [](PbrMaps& n, float a, float b) { n.roughnessMin = a, n.roughnessMax = b; },
-                          "Dokunun siyahı ve beyazı hangi pürüzlülüğe karşılık gelsin. Uçları yaklaştırmak yüzeyi tekdüzeleştirir", TextureSlot::Roughness);
-                else
-                    slider("Pürüzlülük", "##rough", d->roughness(), 0, 1, [&](float v) { d->setRoughness(v); }, "0 = ayna gibi parlak, 1 = tamamen mat", TextureSlot::Roughness);
-                slider("Yansıma", "##spec", d->specular(), 0, 1, [&](float v) { d->setSpecular(v); }, "Yalıtkanlarda dik açıdaki yansıma gücü (0.5 ≈ %4)", TextureSlot::Specular);
-                slider("Kırılma indisi", "##ior", d->ior(), 1.0001f, 3.0f, [&](float v) { d->setIor(v); }, "Taban yalıtkanın kırılma indisi (su 1.33, cam 1.50, elmas 2.42)");
-            }
-            {
-                const bool wasTrans = d->specularTransmission() > 0.0f;
-                begin("Geçirgenlik", "Cam gibi kırarak geçirir: 0 = opak, 1 = tam cam", TextureSlot::Transmission);
-                float tr = d->specularTransmission();
-                if (ui::SliderF("##spectr", &tr, 0.0f, 1.0f, "%.2f")) edit("##spectr", [&] { d->setSpecularTransmission(tr); }, (tr > 0.0f) != wasTrans);
-                end(TextureSlot::Transmission);
-            }
-            slider("Opaklık", "##opacity", d->baseOpacity(), 0, 1, [&](float v) { d->setOpacity(v); },
-                   "1 = tam yüzey, 0 = yüzey yok. Yaprak, file ve etiket gibi kesik yüzeyler için; cam değildir, ışık kırılmadan geçer", TextureSlot::Opacity, true);
-            if (!sg && (d->metallic() > 0.0f || has(TextureSlot::Metalness)))
-                color("Kenar tonu", "##et", d->edgeTint(), [&](const Color3f& c) { d->setEdgeTint(c); },
-                      "Metalin sıyırma açısındaki rengi (F82). Beyaz = standart; altın ve bakırda ölçülmüş metaller kenarda hafif renk değiştirir");
-            ui::EndProps();
-        }
-    }
-    if (ui::Section(ICON_LAYERS, "Yüzey ayrıntısı")) {
-        if (ui::BeginProps("detail")) {
-            const PbrMaps m = d->pbrMaps();
-            // Yalnız dokuyla çalışan satırlar: doku yokken geniş "Doku seç" düğmesi, varken güç kaydırıcısı.
-            auto strength = [&](const char* label, const char* tip, TextureSlot s, const char* id, float v, float hi, const std::function<void(PbrMaps&, float)>& set) {
-                if (!has(s)) {
-                    ui::Prop(label, tip);
-                    drawMapButton(e, d, s, true);
-                    return;
-                }
-                begin(label, tip, s);
-                if (ui::SliderF(id, &v, 0.0f, hi, "%.2f")) pbr(id, [&](PbrMaps& n) { set(n, v); });
-                end(s);
+            auto mapColor = [&](TextureSlot s, const char* label, const char* tip, const char* id, Color3f value, const std::function<void(const Color3f&)>& set) {
+                drawMapRow(e, d, s, label, tip, [&] {
+                    if (ui::ColorEdit(id, value)) edit(id, [&] { set(value); });
+                });
             };
-            strength("Normal", "Mavimsi normal haritası: küçük kabartıların yönü. Kaydırıcı gücü ayarlar", TextureSlot::Normal, "##ns", m.normalStrength, 3.0f, [](PbrMaps& n, float v) { n.normalStrength = v; });
-            strength("Kabartma", "Gri yükseklik haritası (bump): açık yerler yüksek. Geometri değişmez, ışık değişir", TextureSlot::Bump, "##bs", m.bumpStrength, 5.0f, [](PbrMaps& n, float v) { n.bumpStrength = v; });
-            strength("AO", "Ortam gölgesi haritası: çatlak ve köşeleri koyulaştırır", TextureSlot::Ao, "##aos", m.aoStrength, 1.0f, [](PbrMaps& n, float v) { n.aoStrength = v; });
-            if (!has(TextureSlot::Displacement) && !d->displacementImage()) {
-                ui::Prop("Yer değiştirme", "Yükseklik haritası yüzeyi gerçekten iter: tuğla, taş, kalın dokuma. Kenar çizgisi de değişir");
-                drawMapButton(e, d, TextureSlot::Displacement, true);
+            // Tek değerli harita: haritasızken değer, haritalıyken karanlık–aydınlık uçların karşılığı.
+            auto mapValue = [&](TextureSlot s, const char* label, const char* tip, const char* id, float value, const std::function<void(float)>& set, float lo, float hi, const char* rangeTip,
+                                const std::function<void(PbrMaps&, float, float)>& setRange) {
+                drawMapRow(e, d, s, label, has(s) ? rangeTip : tip, [&] {
+                    if (has(s)) {
+                        if (ui::RangeF(id, &lo, &hi)) pbr(id, [&](PbrMaps& n) { setRange(n, lo, hi); });
+                    } else if (ui::SliderF(id, &value, 0.0f, 1.0f, "%.2f")) {
+                        edit(id, [&] { set(value); });
+                    }
+                    mark(label);
+                });
+            };
+            // Yalnız haritayla anlamlı olan güç: harita yokken sönük.
+            auto mapStrength = [&](TextureSlot s, const char* label, const char* tip, const char* id, float v, float hi, const std::function<void(PbrMaps&, float)>& set) {
+                drawMapRow(e, d, s, label, tip, [&] {
+                    ImGui::BeginDisabled(!has(s));
+                    if (ui::SliderF(id, &v, 0.0f, hi, has(s) ? "%.2f" : "—")) pbr(id, [&](PbrMaps& n) { set(n, v); });
+                    ImGui::EndDisabled();
+                    mark(label);
+                });
+            };
+            const bool tinted = has(TextureSlot::Albedo);
+            mapColor(TextureSlot::Albedo, sg ? "Difüz renk" : "Taban rengi", tinted ? "Albedo haritası bu renkle çarpılır; beyaz = haritanın kendi rengi" : "Yüzeyin rengi (albedo, base color)", "##bc", tinted ? m.tint : d->baseColor(),
+                     [&](const Color3f& c) {
+                         if (!tinted) {
+                             d->setBaseColor(c);
+                             return;
+                         }
+                         PbrMaps n = d->pbrMaps();
+                         n.tint = c;
+                         d->setPbrMaps(n);
+                     });
+            if (sg) {
+                mapColor(TextureSlot::SpecularColor, "Yansıma rengi", "Dik açıdaki yansıma (F0). Yalıtkanlar koyu gri (≈ #383838), metaller kendi renginde. Harita varsa onunla çarpılır", "##specf", m.specularFactor, [&](const Color3f& c) {
+                    PbrMaps n = d->pbrMaps();
+                    n.specularFactor = c;
+                    d->setPbrMaps(n);
+                });
+                mapValue(TextureSlot::Roughness, "Parlaklık", "1 = ayna gibi parlak, 0 = tamamen mat", "##gloss", 1.0f - d->roughness(), [&](float v) { d->setRoughness(1.0f - v); }, 1.0f - m.roughnessMin, 1.0f - m.roughnessMax,
+                         "Haritanın siyahı ve beyazı hangi parlaklığa karşılık gelsin", [](PbrMaps& n, float a, float b) { n.roughnessMin = 1.0f - a, n.roughnessMax = 1.0f - b; });
             } else {
-                slider("Yer değiştirme", "##ds", d->displacementScale(), -1.0f, 1.0f, [&](float v) { d->setDisplacementScale(v); }, "Yükseklik, nesnenin kendi biriminde (0 = kapalı)",
-                       TextureSlot::Displacement, true, "%.3f");
+                mapValue(TextureSlot::Metalness, "Metalik", "0 = yalıtkan (plastik, boya), 1 = metal", "##met", d->metallic(), [&](float v) { d->setMetallic(v); }, m.metalnessMin, m.metalnessMax,
+                         "Haritanın siyahı ve beyazı hangi değere karşılık gelsin", [](PbrMaps& n, float a, float b) { n.metalnessMin = a, n.metalnessMax = b; });
+                mapValue(TextureSlot::Roughness, "Pürüzlülük", "0 = ayna gibi parlak, 1 = tamamen mat", "##rough", d->roughness(), [&](float v) { d->setRoughness(v); }, m.roughnessMin, m.roughnessMax,
+                         "Haritanın siyahı ve beyazı hangi pürüzlülüğe karşılık gelsin. Uçları yaklaştırmak yüzeyi tekdüzeleştirir", [](PbrMaps& n, float a, float b) { n.roughnessMin = a, n.roughnessMax = b; });
+            }
+            mapStrength(TextureSlot::Normal, "Normal", "Mavimsi normal haritası: küçük kabartıların yönü. Kaydırıcı gücü ayarlar", "##ns", m.normalStrength, 3.0f, [](PbrMaps& n, float v) { n.normalStrength = v; });
+            mapStrength(TextureSlot::Ao, "AO", "Ortam gölgesi haritası: çatlak ve köşeleri koyulaştırır", "##aos", m.aoStrength, 1.0f, [](PbrMaps& n, float v) { n.aoStrength = v; });
+            mapStrength(TextureSlot::Bump, "Kabartma", "Gri yükseklik haritası (bump): açık yerler yüksek. Geometri değişmez, ışık değişir", "##bs", m.bumpStrength, 5.0f, [](PbrMaps& n, float v) { n.bumpStrength = v; });
+            const bool displaced = has(TextureSlot::Displacement) || d->displacementImage();
+            drawMapRow(e, d, TextureSlot::Displacement, "Yer değiştirme", "Yükseklik haritası yüzeyi gerçekten iter: tuğla, taş, kalın dokuma. Kenar çizgisi de değişir. Değer, nesnenin kendi biriminde yükseklik (0 = kapalı)", [&] {
+                float v = d->displacementScale();
+                ImGui::BeginDisabled(!displaced);
+                if (ui::SliderF("##ds", &v, -1.0f, 1.0f, displaced ? "%.3f" : "—")) edit("##ds", [&] { d->setDisplacementScale(v); }, true);
+                ImGui::EndDisabled();
+                mark("Yer değiştirme");
+            });
+            if (displaced) {
                 slider("  Orta düzey", "##dm", d->displacementMidlevel(), 0, 1, [&](float v) { d->setDisplacementMidlevel(v); }, "Yüzeyin yerinde kaldığı piksel değeri (genelde 0.5)", kNone, true);
                 int dl = d->displacementSubdivLevel();
                 ui::Prop("  Ayrıntı", "Yer değiştirmeden önce üçgenler kaç kez bölünsün. Her adım üçgenleri dörde katlar");
@@ -727,6 +717,66 @@ void Application::drawMaterialEditor(MaterialEdit& e) {
                 ui::Prop("  Vektör haritası", "Renkli (RGB) vektör yer değiştirme haritası");
                 if (ui::Toggle("dvec", &dv)) edit(nullptr, [&] { d->setDisplacementVector(dv); }, true);
             }
+            drawMapRow(e, d, TextureSlot::Opacity, "Opaklık", "1 = tam yüzey, 0 = yüzey yok. Yaprak, file ve etiket gibi kesik yüzeyler için; cam değildir, ışık kırılmadan geçer", [&] {
+                float v = d->baseOpacity();
+                if (ui::SliderF("##opacity", &v, 0.0f, 1.0f, "%.2f")) edit("##opacity", [&] { d->setOpacity(v); }, true);
+                mark("Opaklık");
+            });
+            {
+                // Işık yayan mesh'ler derleme sırasında ışık kaynağı olarak kaydedilir: her değişiklik yeniden derler.
+                const Color3f em = d->emission();
+                float power = std::max(em.r, std::max(em.g, em.b));
+                Color3f ec = power > 0.0f ? em / power : Color3f(1.0f);
+                drawMapRow(e, d, TextureSlot::Emission, "Işıma", "Işık yayma gücü: ekran, LED panel, ışıklı tabela. 0 = kapalı. Sahnede ışık kaynağı olarak da örneklenir", [&] {
+                    if (ui::SliderF("##es", &power, 0.0f, 50.0f, power > 0.0f ? "%.2f" : "kapalı", ImGuiSliderFlags_Logarithmic)) edit("##es", [&] { d->setEmission(ec * power); }, true);
+                    mark("Işıma");
+                });
+                if (power > 0.0f) {
+                    ui::Prop("  Işıma rengi", "Harita varsa bu renkle çarpılır");
+                    if (ui::ColorEdit("##ec", ec)) edit("##ec", [&] { d->setEmission(ec * power); }, true);
+                }
+            }
+            ui::EndProps();
+        }
+    }
+    if (ui::Section(ICON_VECTOR_SQUARE, "Doku yerleşimi", d->hasTextures())) {
+        if (!e.draft()) {
+            std::vector<SceneNode*> all, parts;
+            if (SceneNode* n = m_s.graph.findByUid(e.uid)) collectMaterialNodes(*n, all);
+            for (SceneNode* h : all)
+                if (h->material == e.mat && h->mesh) parts.push_back(h);
+            drawTexturePlacement(parts, d);
+        } else if (ui::BeginProps("place")) {
+            int box = d->textureMapping() == DisneyMaterial::TextureMapping::Box ? 1 : 0;
+            const char* const kMap[] = {"Modelin UV'si", "Kutu"};
+            ui::Prop("Eşleme", "Kutu: UV'si olmayan modellerde de çalışır, altı yönden izdüşüm");
+            if (ui::Segmented("box", &box, kMap, 2))
+                edit(nullptr, [&] { d->setTextureMapping(box ? DisneyMaterial::TextureMapping::Box : DisneyMaterial::TextureMapping::UV); });
+            float rep = d->textureScale();
+            ui::Prop("Tekrar", box ? "Sahnede 1 birimde kaç tekrar" : "Doku kaç kez tekrarlansın");
+            if (ui::SliderF("##rep", &rep, 0.05f, 50.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) edit("##rep", [&] { d->setTextureScale(rep); });
+            TexturePlacement pl = d->texturePlacement();
+            ui::Prop("Döndür");
+            if (ui::SliderF("##rot", &pl.rotation, -180.0f, 180.0f, "%.0f°")) edit("##rot", [&] { d->setTexturePlacement(pl); });
+            ui::Prop("En / boy", "Dikey tekrarın yataya oranı");
+            if (ui::SliderF("##str", &pl.stretch, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) edit("##str", [&] { d->setTexturePlacement(pl); });
+            ui::EndProps();
+        }
+    }
+    if (ui::Section(ICON_PALETTE, "Yüzey", !sg || d->specularTransmission() > 0.0f)) {
+        if (ui::BeginProps("base")) {
+            if (!sg) {
+                slider("Yansıma", "##spec", d->specular(), 0, 1, [&](float v) { d->setSpecular(v); }, "Yalıtkanlarda dik açıdaki yansıma gücü (0.5 ≈ %4)", TextureSlot::Specular);
+                slider("Kırılma indisi", "##ior", d->ior(), 1.0001f, 3.0f, [&](float v) { d->setIor(v); }, "Taban yalıtkanın kırılma indisi (su 1.33, cam 1.50, elmas 2.42)");
+            }
+            const bool wasTrans = d->specularTransmission() > 0.0f;
+            begin("Geçirgenlik", "Cam gibi kırarak geçirir: 0 = opak, 1 = tam cam", TextureSlot::Transmission);
+            float tr = d->specularTransmission();
+            if (ui::SliderF("##spectr", &tr, 0.0f, 1.0f, "%.2f")) edit("##spectr", [&] { d->setSpecularTransmission(tr); }, (tr > 0.0f) != wasTrans);
+            end(TextureSlot::Transmission);
+            if (!sg && (d->metallic() > 0.0f || has(TextureSlot::Metalness)))
+                color("Kenar tonu", "##et", d->edgeTint(), [&](const Color3f& c) { d->setEdgeTint(c); },
+                      "Metalin sıyırma açısındaki rengi (F82). Beyaz = standart; altın ve bakırda ölçülmüş metaller kenarda hafif renk değiştirir");
             ui::EndProps();
         }
     }
@@ -772,23 +822,6 @@ void Application::drawMaterialEditor(MaterialEdit& e) {
             ui::EndProps();
         }
     }
-    {
-        const Color3f em = d->emission();
-        const float strength = std::max(em.r, std::max(em.g, em.b));
-        if (ui::Section(ICON_LIGHTBULB, "Işık yayma", strength > 0.0f || has(TextureSlot::Emission))) {
-            if (ui::BeginProps("emit")) {
-                // Işık yayan mesh'ler derleme sırasında ışık kaynağı olarak kaydedilir: her değişiklik yeniden derler.
-                Color3f ec = strength > 0.0f ? em / strength : Color3f(1.0f);
-                float s = strength;
-                begin("Renk", "Ekran, LED panel, ışıklı tabela: doku bu renkle çarpılır", TextureSlot::Emission);
-                if (ui::ColorEdit("##ec", ec)) edit("##ec", [&] { d->setEmission(ec * s); }, true);
-                end(TextureSlot::Emission);
-                ui::Prop("Güç", "0 = kapalı. Sahnede ışık kaynağı olarak da örneklenir.");
-                if (ui::SliderF("##es", &s, 0.0f, 50.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) edit("##es", [&] { d->setEmission(ec * s); }, true);
-                ui::EndProps();
-            }
-        }
-    }
     if (ui::Section(ICON_SPARKLES, "İnce film (iridesans)", d->thinFilmThickness() > 0.0f)) {
         if (ui::BeginProps("tf")) {
             slider("Kalınlık", "##tft", d->thinFilmThickness(), 0.0f, 1500.0f, [&](float v) { d->setThinFilm(v, d->thinFilmIor()); },
@@ -821,30 +854,6 @@ void Application::drawMaterialEditor(MaterialEdit& e) {
             ui::Prop("Yarıçap", "CAD modellerindeki jilet keskinliğindeki kenarlar gölgelendirmede bu yarıçapla yuvarlanır (geometri değişmez). Sahne birimi; 1–5 mm tipik");
             float r = d->roundEdgeRadius();
             if (ui::SliderF("##rnd", &r, 0.0f, 0.05f, r > 0.0f ? "%.4f" : "kapalı", ImGuiSliderFlags_Logarithmic)) edit("##rnd", [&] { d->setRoundEdgeRadius(r); });
-            ui::EndProps();
-        }
-    }
-    if (ui::Section(ICON_VECTOR_SQUARE, "Doku yerleşimi", d->hasTextures())) {
-        if (!e.draft()) {
-            std::vector<SceneNode*> all, parts;
-            if (SceneNode* n = m_s.graph.findByUid(e.uid)) collectMaterialNodes(*n, all);
-            for (SceneNode* h : all)
-                if (h->material == e.mat && h->mesh) parts.push_back(h);
-            drawTexturePlacement(parts, d);
-        } else if (ui::BeginProps("place")) {
-            int box = d->textureMapping() == DisneyMaterial::TextureMapping::Box ? 1 : 0;
-            const char* const kMap[] = {"Modelin UV'si", "Kutu"};
-            ui::Prop("Eşleme", "Kutu: UV'si olmayan modellerde de çalışır, altı yönden izdüşüm");
-            if (ui::Segmented("box", &box, kMap, 2))
-                edit(nullptr, [&] { d->setTextureMapping(box ? DisneyMaterial::TextureMapping::Box : DisneyMaterial::TextureMapping::UV); });
-            float rep = d->textureScale();
-            ui::Prop("Tekrar", box ? "Sahnede 1 birimde kaç tekrar" : "Doku kaç kez tekrarlansın");
-            if (ui::SliderF("##rep", &rep, 0.05f, 50.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) edit("##rep", [&] { d->setTextureScale(rep); });
-            TexturePlacement pl = d->texturePlacement();
-            ui::Prop("Döndür");
-            if (ui::SliderF("##rot", &pl.rotation, -180.0f, 180.0f, "%.0f°")) edit("##rot", [&] { d->setTexturePlacement(pl); });
-            ui::Prop("En / boy", "Dikey tekrarın yataya oranı");
-            if (ui::SliderF("##str", &pl.stretch, 0.1f, 10.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) edit("##str", [&] { d->setTexturePlacement(pl); });
             ui::EndProps();
         }
     }
@@ -956,6 +965,8 @@ void Application::drawMaterialProps() {
     ImGui::Spacing();
     MaterialEdit e{mat, holders.front()->uid};
     m_matWidgets.clear();
+    const ImVec2 at = ImGui::GetWindowPos();
+    m_matPanel = {ImVec4(at.x, at.y, at.x + ImGui::GetWindowWidth(), at.y + ImGui::GetWindowHeight()), e}; // üstüne bırakılan haritalar bu malzemeye
     drawMaterialEditor(e);
 }
 

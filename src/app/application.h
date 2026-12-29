@@ -16,6 +16,7 @@
 #include "app/live_link.h"
 #include "app/gl_texture.h"
 #include "app/graph_worker.h"
+#include "app/file_drag.h"
 #include "app/material_preview.h"
 #include "app/window_frame.h"
 #include "scene/arrange.h"
@@ -83,13 +84,17 @@ public:
     ~Application();
     int run();
 
-    void onDrop(const std::vector<std::string>& paths);
+    /// @p x, y: bırakıldığı yer, pencere pikseli.
+    void onDrop(const std::vector<std::string>& paths, float x, float y);
+    void onFileHover(const std::vector<std::string>& paths, float x, float y);
 
 private:
     GLFWwindow* m_window = nullptr;
     AppState m_s;
     LaunchOptions m_opts;
     std::vector<std::string> m_pendingDrops;
+    ImVec2 m_dropAt{-FLT_MAX, -FLT_MAX}; ///< bırakıldığı yer; ImGui'nin imleci sürükleme boyunca pencerenin dışında kalır
+    FileDrag m_fileDrag;
     unsigned int m_viewTex = 0;
     unsigned int m_gpuViewTex = 0; ///< RasterView'a ait GPU ton eşlenmiş görünüm dokusu (silinmez, F3.5)
     bool m_useGpuViewTex = false;
@@ -663,14 +668,77 @@ private:
     void addTexture(const std::string& file);
     /// Dokunun setindeki öteki haritaları da bağlar.
     void connectTextureSet(const MaterialEdit& e, const std::string& path);
-    void drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, bool wide = false);
+    void drawMapButton(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot);
     void drawMapDetails(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot);
+    /// Bağlı haritanın dosya adı; kanal, yön, tersi ve kaldırma.
+    void drawMapFileLabel(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot);
+    void drawMapControls(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot);
     void acceptMapDrop(const MaterialEdit& e, TextureSlot slot);
     /// "pick" açılır penceresi: kütüphanedeki dokular ve dosya seçimi. true: @p chosen doldu ya da @p remove istendi.
     bool texturePicker(const char* title, const std::string& current, bool removable, const std::function<bool(TextureRole)>& suits, std::string& chosen, bool& remove);
     /// Malzeme hâlâ sahnede ya da atölyede mi (arka plandaki yükleme bitince).
     bool materialAlive(const MaterialEdit& e) const;
     std::vector<std::pair<std::string, ImVec4>> m_matWidgets; ///< düzenleyicideki öğelerin ekran yeri (duman testleri)
+
+    // ── ui_material_maps.cpp: harita yuvaları ve Gezgin'den bırakılan haritalar ──
+    /// Ekranda görünen bir yuva: üstüne bırakılan dosya oraya girer.
+    struct MapTarget {
+        TextureSlot slot = TextureSlot::Count;
+        ImVec4 rect;
+        MaterialEdit edit;
+    };
+    std::vector<MapTarget> m_mapTargets;     ///< son çizilen karedeki yuvalar
+    struct {
+        ImVec4 rect;
+        MaterialEdit edit;
+    } m_matPanel;                            ///< sağdaki Malzeme sekmesi (görünüyorsa)
+    struct {
+        bool active = false, images = false, models = false;
+        int count = 0;
+        ImVec2 at{0, 0};
+        TextureSlot slot = TextureSlot::Count; ///< imlecin altındaki yuva
+        bool draft = false;
+    } m_fileHover;                           ///< Gezgin'den sürüklenmekte olan dosyalar
+    struct {
+        TextureSlot slot = TextureSlot::Count;
+        bool draft = false;
+    } m_openPicker;                          ///< sonraki karede doku seçicisi açılacak yuva
+    struct UnplacedMaps {
+        struct Item {
+            std::string path;
+            TextureSlot slot = TextureSlot::Count;
+        };
+        std::vector<Item> items;
+        MaterialEdit target;                 ///< boş: atölyedeki taslak
+        uint64_t session = 0;
+        bool open = false;
+    } m_unplaced;                            ///< görevi adından anlaşılmayan, kullanıcıya sorulan haritalar
+    std::vector<std::pair<std::string, ImVec4>> m_unplacedWidgets; ///< duman testleri
+    void beginMapFrame();                    ///< her karenin başında: imlecin altındaki yuva, sonra liste sıfırlanır
+    void addMapTarget(const MaterialEdit& e, TextureSlot slot, ImVec4 rect);
+    const MapTarget* mapTargetAt(const ImVec2& at) const;
+    bool overStudio(const ImVec2& at) const;
+    /// Buraya bırakılan resim harita mıdır (atölye, yuva ya da Malzeme sekmesi)?
+    bool takesMaps(const ImVec2& at) const;
+    /// Bırakılan resimler bir yuvaya, atölyeye ya da Malzeme sekmesine gidiyorsa true; birden çok malzemenin
+    /// setiyse ya da tek resim başka yere bırakıldıysa false (çağıran karar verir).
+    bool dropImages(const std::vector<std::string>& images, const ImVec2& at);
+    /// Haritaları arka planda okuyup yuvalarına dağıtır: adından, olmazsa görüntüsünden; kalanı sorulur.
+    void placeMaps(const MaterialEdit& e, const std::vector<std::string>& files);
+    /// Atölyede haritalardan yeni malzeme; @p files boşsa boş PBR malzemesi.
+    void openMapMaterial(const std::vector<std::string>& files);
+    void newMaterialFromMaps();              ///< dosya penceresiyle
+    std::vector<std::string> chooseMaps(const char* title);
+    /// Arka plan işi bitince hedefin bugünkü hâli; atölye kapandıysa ya da parça silindiyse mat boş.
+    MaterialEdit liveTarget(const MaterialEdit& e, uint64_t session);
+    void drawMapSlot(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, float size);
+    /// İki satırlık yuva: solda büyük küçük resim, adı ve dosyası; sağda @p control ve kanal/yön ayarları.
+    void drawMapRow(const MaterialEdit& e, const std::shared_ptr<DisneyMaterial>& d, TextureSlot slot, const char* label, const char* tip, const std::function<void()>& control);
+    void drawMapsBar(const MaterialEdit& e);
+    /// Başlangıç ekranının ilk seçeneği: haritalardan malzeme.
+    void drawMapsCard();
+    void drawMapDropOverlay(const ImVec2& a, const ImVec2& b, const char* text);
+    void drawUnplacedMaps();
 
     // ── ui_material_studio.cpp: malzeme atölyesi, doku setleri, kendi malzemelerim ──
     struct MaterialStudio {
@@ -679,6 +747,7 @@ private:
         bool focused = false;                ///< kısayollar atölyeye gider (Ctrl+Z taslağı geri alır)
         bool dirty = false;                  ///< kaydedilmemiş değişiklik
         bool askClose = false;
+        std::function<void()> next;          ///< "kaydedilsin mi?" sorusundan sonra yapılacak iş
         bool applied = false;                ///< taslak parçaya uygulandı: sonraki değişikliğe kadar viewport da çalışır
         std::shared_ptr<Material> mat;
         MaterialPreset info;                 ///< ad, kategori, kimlik (kayıtlıysa), dosya
@@ -686,8 +755,10 @@ private:
         unsigned int undoKey = 0;
         double undoTime = -10.0;
         uint64_t rev = 1, shown = 0;         ///< taslağın sürümü ve önizlemesi istenen sürüm
-        PreviewShape shape = PreviewShape::Ball;
-        float yaw = 0.0f, pitch = 0.0f;
+        PreviewView look;                    ///< önizleme nesnesi, bakış ve ışığın yönü
+        std::string modelPath;               ///< kullanıcının önizleme modeli (tercihlerde saklanır)
+        bool modelLoading = false;
+        bool lighting = false;               ///< sürükleme ışığı çeviriyor
         int previewSize = 0;
         ImVec4 rect{0, 0, 0, 0};             ///< pencerenin ekran yeri (üstüne bırakılan resim taslağa gider)
         StudioPreview preview;
@@ -748,12 +819,20 @@ private:
     void withStudioFiles(const std::string& label, std::function<void(const std::shared_ptr<Material>&)> then);
     void drawStudioInfo();
     /// Atölyede çalışılırken makinenin gücü önizlemeye gider; viewport'a dönülünce ya da uygulanınca o sürer.
-    bool studioHoldsViewport() const { return m_viewTex && m_studio.open && m_studio.focused && m_studio.mat && !m_studio.starting && !m_studio.applied; }
+    bool studioHoldsViewport() const { return (m_viewTex || m_gpuViewTex) && m_studio.open && m_studio.focused && m_studio.mat && !m_studio.starting && !m_studio.applied; }
     void openMaterialStudio();               ///< yeni malzeme: başlangıç seçimi
     void openNodeStudio();                   ///< yeni malzeme: boş düğüm grafiği
     /// @p asCopy: hazır malzemenin kopyası (kaydedince yeni malzeme olur).
     void openMaterialStudio(const MaterialPreset& preset, bool asCopy);
     void drawMaterialStudio();
+    /// Kaydedilmemiş taslak varsa önce sorar, @p next yanıttan sonra çalışır; taslak yoksa false.
+    bool keepDraft(std::function<void()> next);
+    void drawStudioPreview(float side);
+    /// Önizleme nesnesini seçen satır: hazır şekiller, dosyadan model, sahnedeki parça.
+    void drawPreviewObjectPicker(float width);
+    void setPreviewShape(PreviewShape shape);
+    void loadPreviewModel(const std::string& path, bool show = true);
+    void usePartAsPreview(const SceneNode& part);
     void studioUndo(bool redo);
     void saveStudioMaterial(bool closeAfter = false);
     std::string userMaterialDir() const;
@@ -776,7 +855,6 @@ private:
         std::vector<std::string> signature;  ///< önizleme küresi hangi ayarla istendi
     } m_texSets;
     void openTextureSets(const std::vector<std::string>& images);
-    void openTextureSetDialog();             ///< bir dosya seçilir, setin kalanı yanından bulunur
     void drawTextureSetsWindow();
     std::vector<uint64_t> partsMatchingName(const std::string& name) const;
 };

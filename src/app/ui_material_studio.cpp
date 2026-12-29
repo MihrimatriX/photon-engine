@@ -1,5 +1,5 @@
-// ui_material_studio.cpp — Kullanıcının kendi malzemeleri: sıfırdan malzeme yapılan "Malzeme atölyesi", doku
-// setinden malzeme kuran pencere ve kütüphanedeki "Benim malzemelerim"in kaydetme, silme, taşıma işlemleri.
+// ui_material_studio.cpp — Kullanıcının kendi malzemeleri: "Malzeme atölyesi" (başlangıç ekranı, önizleme nesnesi),
+// birden çok doku setinden malzeme kuran pencere ve kütüphanedeki "Benim malzemelerim"in kaydetme, silme, taşıma işlemleri.
 #include "app/application.h"
 #include "app/ui_common.h"
 #include "core/image/image_io.h"
@@ -15,6 +15,7 @@
 
 #include <imgui_stdlib.h>
 #include <algorithm>
+#include <utility>
 #include <cctype>
 #include <cmath>
 
@@ -45,8 +46,18 @@ void Application::refreshMaterialThumb(const MaterialPreset& p) { m_s.thumbs.req
 
 // ── Atölye ───────────────────────────────────────────────────────────────
 
+bool Application::keepDraft(std::function<void()> next) {
+    MaterialStudio& st = m_studio;
+    if (!st.open || st.starting || !st.mat || !st.dirty) return false;
+    st.next = std::move(next);
+    st.askClose = true;
+    ImGui::SetWindowFocus("###matstudio");
+    return true;
+}
+
 void Application::openMaterialStudio() {
     MaterialStudio& st = m_studio;
+    if (keepDraft([this] { openMaterialStudio(); })) return;
     if (st.starters.empty()) {
         st.starters = materialStarters(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "textures"));
         for (const MaterialStarter& s : st.starters) m_s.thumbs.requestMaterial("mat:" + s.preset.id, s.preset);
@@ -58,6 +69,7 @@ void Application::openMaterialStudio() {
 }
 
 void Application::openNodeStudio() {
+    if (keepDraft([this] { openNodeStudio(); })) return;
     MaterialPreset p;
     p.name = "Yeni malzeme";
     p.baseColor = Color3f(0.5f);
@@ -69,6 +81,7 @@ void Application::openNodeStudio() {
 
 void Application::openMaterialStudio(const MaterialPreset& preset, bool asCopy) {
     MaterialStudio& st = m_studio;
+    if (keepDraft([this, preset, asCopy] { openMaterialStudio(preset, asCopy); })) return;
     st.open = true;
     st.starting = false;
     st.info = preset;
@@ -159,6 +172,7 @@ void Application::saveStudioMaterial(bool closeAfter) {
         }
         if (!ok) {
             if (same) studio.dirty = true;
+            studio.next = nullptr;
             return;
         }
         refreshMaterialThumb(p);
@@ -196,9 +210,177 @@ void Application::drawStudioInfo() {
     ui::EndProps();
 }
 
+void Application::setPreviewShape(PreviewShape shape) {
+    MaterialStudio& st = m_studio;
+    if (shape == PreviewShape::Model && !st.look.model) {
+        if (!st.modelPath.empty()) loadPreviewModel(st.modelPath);
+        return;
+    }
+    if (st.look.shape == shape) return;
+    st.look.shape = shape;
+    st.look.zoom = 1.0f;
+    ++st.rev;
+    savePrefs();
+}
+
+void Application::loadPreviewModel(const std::string& path, bool show) {
+    if (m_studio.modelLoading) return;
+    m_studio.modelLoading = true;
+    runAsync("Önizleme modeli yükleniyor: " + ui::fileName(path), [this, path, show]() -> std::function<void()> {
+        std::string error;
+        auto model = std::make_shared<PreviewModel>();
+        try {
+            if (const std::unique_ptr<SceneNode> root = importModelFile(path, &error)) *model = makePreviewModel(*root, ui::fileName(path));
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        model->path = path;
+        return [this, path, show, model, error] {
+            MaterialStudio& st = m_studio;
+            st.modelLoading = false;
+            if (!model->mesh) {
+                setStatus("Önizleme modeli açılamadı: " + (error.empty() ? "içinde yüzey yok" : error), true);
+                if (st.modelPath == path) st.modelPath.clear();
+                if (st.look.shape == PreviewShape::Model && !st.look.model) st.look.shape = PreviewShape::Tester, ++st.rev;
+                return;
+            }
+            st.look.model = model;
+            st.modelPath = path;
+            if (show) {
+                st.look.shape = PreviewShape::Model;
+                st.look.zoom = 1.0f;
+            }
+            ++st.rev;
+            savePrefs();
+        };
+    });
+}
+
+void Application::usePartAsPreview(const SceneNode& part) {
+    auto model = std::make_shared<PreviewModel>(makePreviewModel(part, part.name));
+    if (!model->mesh) {
+        setStatus("Bu parçada önizlenecek yüzey yok", true);
+        return;
+    }
+    m_studio.look.model = model;
+    m_studio.look.shape = PreviewShape::Model;
+    m_studio.look.zoom = 1.0f;
+    ++m_studio.rev;
+}
+
+void Application::drawPreviewObjectPicker(float width) {
+    MaterialStudio& st = m_studio;
+    static constexpr PreviewShape kOrder[] = {PreviewShape::Tester, PreviewShape::Ball, PreviewShape::Cube, PreviewShape::Sheet, PreviewShape::Ring, PreviewShape::Model};
+    static const char* const kNames[] = {"Test objesi", "Küre", "Küp", "Levha", "Halka", "Modelim"};
+    int at = static_cast<int>(std::find(std::begin(kOrder), std::end(kOrder), st.look.shape) - std::begin(kOrder));
+    const float h = ImGui::GetFrameHeight(), room = width - h - 4.0f;
+    bool menu = false;
+    auto pick = [&](int i) {
+        if (kOrder[i] == PreviewShape::Model && !st.look.model && st.modelPath.empty()) menu = true; // önce hangi model?
+        else setPreviewShape(kOrder[i]);
+    };
+    if (room > 380.0f * m_s.dpiScale) {
+        if (int i = at; ui::Segmented("shape", &i, kNames, 6, room)) pick(i);
+    } else {
+        ImGui::SetNextItemWidth(room);
+        if (ImGui::BeginCombo("##shape", kNames[at])) {
+            for (int i = 0; i < 6; ++i)
+                if (ImGui::Selectable(kNames[i], i == at)) pick(i);
+            ImGui::EndCombo();
+        }
+    }
+    m_matWidgets.emplace_back("shape", ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+    ImGui::SameLine(0, 4.0f);
+    menu = ui::IconButton(ICON_FOLDER_OPEN, "Kendi modelinizi ya da sahnedeki parçayı önizleme nesnesi yapın") || menu;
+    m_matWidgets.emplace_back("shapemenu", ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+    if (menu) ImGui::OpenPopup("previewmodel");
+    if (ImGui::BeginPopup("previewmodel")) {
+        if (st.look.model) {
+            ImGui::TextDisabled("%s", ui::Elide(st.look.model->name, 260.0f * m_s.dpiScale).c_str());
+            ImGui::Separator();
+        }
+        if (ImGui::MenuItem(ICON_FOLDER_OPEN "  Model dosyası seç…")) {
+            std::string path = st.modelPath;
+            const std::string all = supportedModelPatterns();
+            const FileDialogFilter f[] = {{"3B modeller", all.c_str()}, {"Tüm dosyalar", "*.*"}};
+            if (showFileDialog(path, FileDialogMode::Open, "Önizleme modeli", f, 2)) loadPreviewModel(path);
+        }
+        const SceneNode* sel = selectedNode();
+        if (ImGui::MenuItem((ICON_BOX "  Sahnedeki seçili parça" + (sel ? ": " + ui::Elide(sel->name, 160.0f * m_s.dpiScale) : std::string())).c_str(), nullptr, false, sel != nullptr)) usePartAsPreview(*sel);
+        m_matWidgets.emplace_back("usepart", ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
+        ImGui::EndPopup();
+    }
+}
+
+void Application::drawStudioPreview(float side) {
+    MaterialStudio& st = m_studio;
+    const ui::Palette& pal = ui::palette();
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + side, a.y + side);
+    if (st.look.shape == PreviewShape::Model && !st.look.model && !st.modelPath.empty()) loadPreviewModel(st.modelPath); // önceki oturumdan
+    ImGui::InvisibleButton("preview", ImVec2(side, side), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    bool view = false;
+    if (ImGui::IsItemActivated()) st.lighting = ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyShift;
+    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+        if (st.lighting) {
+            st.look.light += io.MouseDelta.x * 0.5f;
+        } else {
+            st.look.yaw += io.MouseDelta.x * 0.5f;
+            st.look.pitch = std::clamp(st.look.pitch + io.MouseDelta.y * 0.35f, -12.0f, 65.0f);
+        }
+        view = true;
+    }
+    if (hot) {
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY); // tekerlek pencereyi kaydırmasın
+        if (io.MouseWheel != 0.0f) {
+            const float z = std::clamp(st.look.zoom * std::pow(1.15f, io.MouseWheel), 0.6f, 6.0f);
+            view = view || z != st.look.zoom;
+            st.look.zoom = z;
+        }
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            st.look.yaw = st.look.pitch = st.look.light = 0.0f;
+            st.look.zoom = 1.0f;
+            view = true;
+        }
+    }
+    ui::Tooltip("Sürükle: döndür  ·  Tekerlek: yakınlaş\nSağ tuşla (ya da Shift ile) sürükle: ışığı çevir\nÇift tık: başa dön");
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, b, ui::col(pal.bg2), 10.0f);
+    // Önizleme: her değişiklikte yeniden; ekran çözünürlüğünde.
+    const int px = std::clamp(static_cast<int>(side), 256, 640);
+    // Grafiğin yeni dokuları yoldaysa beklenir: yoksa eski dokularla boşuna render edilirdi.
+    const bool coming = st.rev != st.shown && m_graph.shown != m_graph.rev && !m_graph.fresh;
+    if ((st.rev != st.shown || view || px != st.previewSize) && !coming) {
+        if (st.rev != st.shown && !m_graph.fresh) st.applied = false;
+        std::string hdr;
+        for (const auto& env : m_s.environments)
+            if (env.id == "studio_small_09") hdr = env.path;
+        st.preview.start(hdr, &m_s.envCache);
+        st.preview.request(cloneMaterial(*st.mat), st.look, px, 96);
+        st.shown = st.rev;
+        st.previewSize = px;
+    }
+    st.preview.upload();
+    if (st.preview.texture()) dl->AddImageRounded(texId(st.preview.texture()), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 10.0f);
+    if (const float prog = st.preview.progress(); prog < 1.0f) dl->AddRectFilled(ImVec2(a.x + 10.0f, b.y - 5.0f), ImVec2(a.x + 10.0f + (side - 20.0f) * prog, b.y - 3.0f), IM_COL32(255, 255, 255, 130), 1.0f);
+    if (m_fileHover.active && m_fileHover.models && overStudio(m_fileHover.at)) {
+        dl->AddRectFilled(a, b, ui::col(pal.bg0, 0.62f), 10.0f);
+        dl->AddRect(a, b, ui::col(pal.accent), 10.0f, 0, 2.5f);
+        const char* const text = ICON_BOX "  Bırakın: önizleme bu modelle";
+        const ImVec2 ts = ImGui::CalcTextSize(text);
+        dl->AddText(ImVec2((a.x + b.x - ts.x) * 0.5f, (a.y + b.y - ts.y) * 0.5f), ui::col(pal.text), text);
+    }
+    drawMapDropOverlay(a, b, "Bırakın: adlarından yerleşir");
+    m_matWidgets.clear();
+    m_matWidgets.emplace_back("preview", ImVec4(a.x, a.y, b.x, b.y));
+}
+
 void Application::drawMaterialStudio() {
     MaterialStudio& st = m_studio;
     st.focused = false;
+    if (!st.open && st.next) std::exchange(st.next, nullptr)(); // eski taslak kaydedildi ya da bırakıldı
     if (!st.open) return;
     const ui::Palette& pal = ui::palette();
     const float s = m_s.dpiScale;
@@ -220,6 +402,7 @@ void Application::drawMaterialStudio() {
     const std::string title = std::string(ICON_PALETTE "  Malzeme atölyesi") + (st.starting || !st.mat ? "" : "  ·  " + (st.info.name.empty() ? std::string("Yeni malzeme") : st.info.name) + (st.dirty ? " *" : "")) + "###matstudio";
     const bool visible = ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking);
     if (!open) {
+        st.next = nullptr;
         if (st.dirty && st.mat && !st.starting) st.askClose = true;
         else st.open = false;
     }
@@ -235,15 +418,24 @@ void Application::drawMaterialStudio() {
         ImGui::PushFont(ui::fonts().semibold, ui::fonts().baseSize * 1.35f);
         ImGui::TextUnformatted("Nereden başlayalım?");
         ImGui::PopFont();
-        ui::Hint("Bir tür seçin; rengi, dokuları ve her ayarı sonra değiştirirsiniz.");
         ImGui::Spacing();
-        const float gap = 12.0f * s, footer = ImGui::GetFrameHeight() + 14.0f * s;
+        const SceneNode* from = selectedNode();
+        const float gap = 12.0f * s, footer = from && from->material ? ImGui::GetFrameHeight() + 14.0f * s : 0.0f;
         ImGui::BeginChild("starters", ImVec2(0, ImGui::GetContentRegionAvail().y - footer));
         const float avail = ImGui::GetContentRegionAvail().x;
         const int cols = std::max(2, static_cast<int>((avail + gap) / (128.0f * s + gap)));
         const float cell = std::floor((avail - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols)), hText = 40.0f * s;
         const MaterialStarter* chosen = nullptr;
         m_matWidgets.clear();
+        drawMapsCard();
+        auto heading = [&](const char* title, const char* hint) {
+            ImGui::Dummy(ImVec2(0, 10.0f * s));
+            ImGui::PushFont(ui::fonts().semibold, 0.0f);
+            ImGui::TextUnformatted(title);
+            ImGui::PopFont();
+            ui::Hint(hint);
+            ImGui::Spacing();
+        };
         auto grid = [&](const std::vector<MaterialStarter>& list) {
         for (size_t i = 0; i < list.size(); ++i) {
             const MaterialStarter& m = list[i];
@@ -265,23 +457,13 @@ void Application::drawMaterialStudio() {
             if ((i + 1) % static_cast<size_t>(cols) == 0) ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
         }
         };
+        heading("Hazır bir türden", "Rengini, haritalarını ve her ayarını sonra değiştirirsiniz.");
         grid(st.starters);
-        ImGui::Dummy(ImVec2(0, 10.0f * s));
-        ImGui::PushFont(ui::fonts().semibold, 0.0f);
-        ImGui::TextUnformatted("Düğüm grafiğiyle");
-        ImGui::PopFont();
-        ui::Hint("Dokusu dosyadan değil hesaptan gelir: her ölçüsü ve rengi değişir, dikiş görünmez.");
-        ImGui::Spacing();
+        heading("Düğüm grafiğiyle", "Dokusu dosyadan değil hesaptan gelir: her ölçüsü ve rengi değişir, dikiş görünmez.");
         grid(materialGraphTemplates());
         ImGui::EndChild();
-        if (ui::GhostButton(ICON_LAYERS "  Doku setinden kur…")) {
-            openTextureSetDialog();
-            if (m_texSets.open) st.open = false;
-        }
-        ui::Tooltip("İndirdiğiniz albedo, normal, pürüzlülük… dosyalarından malzeme kurar");
         SceneNode* sel = selectedNode();
         if (sel && sel->material) {
-            ImGui::SameLine();
             if (ui::GhostButton((ICON_PIPETTE "  Seçili parçadan: " + ui::Elide(sel->name, 180.0f * s)).c_str())) {
                 MaterialPreset p = MaterialLibrary::presetFromMaterial(*sel->material, sel->name);
                 openMaterialStudio(p, true);
@@ -292,6 +474,7 @@ void Application::drawMaterialStudio() {
             openMaterialStudio(p, true);
             st.dirty = false; // henüz bir şey yapılmadı: kapatırken sorulmasın
         }
+        drawMapDropOverlay(ImVec2(st.rect.x + 6.0f, st.rect.y + ImGui::GetFrameHeight() + 6.0f), ImVec2(st.rect.z - 6.0f, st.rect.w - 6.0f), "Bırakın: haritalardan yeni malzeme kurulur");
         ImGui::End();
         return;
     }
@@ -311,46 +494,8 @@ void Application::drawMaterialStudio() {
                              : std::floor(std::clamp(std::min(ImGui::GetContentRegionAvail().x * 0.46f, bodyH - 150.0f * s), 220.0f * s, 640.0f * s));
     ImGui::BeginChild("studioleft", ImVec2(side, bodyH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     {
-        const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + side, a.y + side);
-        ImGui::InvisibleButton("preview", ImVec2(side, side));
-        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        bool view = false;
-        if (ImGui::IsItemActive() && (ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f)) {
-            st.yaw += ImGui::GetIO().MouseDelta.x * 0.5f;
-            st.pitch = std::clamp(st.pitch + ImGui::GetIO().MouseDelta.y * 0.35f, -12.0f, 65.0f);
-            view = true;
-        }
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) st.yaw = st.pitch = 0.0f, view = true;
-        ui::Tooltip("Sürükleyerek çevirin, çift tıklayınca başa döner");
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(a, b, ui::col(pal.bg2), 10.0f);
-        // Önizleme: her değişiklikte yeniden; ekran çözünürlüğünde.
-        const int px = std::clamp(static_cast<int>(side), 256, 640);
-        // Grafiğin yeni dokuları yoldaysa beklenir: yoksa eski dokularla boşuna render edilirdi.
-        const bool coming = st.rev != st.shown && m_graph.shown != m_graph.rev && !m_graph.fresh;
-        if ((st.rev != st.shown || view || px != st.previewSize) && !coming) {
-            if (st.rev != st.shown && !m_graph.fresh) st.applied = false;
-            std::string hdr;
-            for (const auto& env : m_s.environments)
-                if (env.id == "studio_small_09") hdr = env.path;
-            st.preview.start(hdr, &m_s.envCache);
-            st.preview.request(cloneMaterial(*st.mat), st.shape, st.yaw, st.pitch, px, 96);
-            st.shown = st.rev;
-            st.previewSize = px;
-        }
-        st.preview.upload();
-        if (st.preview.texture()) dl->AddImageRounded(texId(st.preview.texture()), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 10.0f);
-        const float prog = st.preview.progress();
-        if (prog < 1.0f) dl->AddRectFilled(ImVec2(a.x + 10.0f, b.y - 5.0f), ImVec2(a.x + 10.0f + (side - 20.0f) * prog, b.y - 3.0f), IM_COL32(255, 255, 255, 130), 1.0f);
-        m_matWidgets.clear();
-        m_matWidgets.emplace_back("preview", ImVec4(a.x, a.y, b.x, b.y));
-
-        int shape = static_cast<int>(st.shape) - 1;
-        const char* const kShapes[] = {"Top", "Küp", "Levha", "Halka"};
-        if (ui::Segmented("shape", &shape, kShapes, 4)) {
-            st.shape = static_cast<PreviewShape>(shape + 1);
-            ++st.rev;
-        }
+        drawStudioPreview(side);
+        drawPreviewObjectPicker(side);
         ImGui::Spacing();
         if (nodes) {
             ImGui::BeginChild("nodeprops", ImVec2(0, 0));
@@ -435,8 +580,12 @@ void Application::drawMaterialStudio() {
             st.open = false;
             ImGui::CloseCurrentPopup();
         }
+        m_matWidgets.emplace_back("close:discard", ImVec4(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y));
         ImGui::SameLine();
-        if (ui::GhostButton("Vazgeç") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::GhostButton("Vazgeç") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            st.next = nullptr;
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
     ImGui::End();
@@ -539,21 +688,6 @@ void Application::drawDeleteMaterialPrompt() {
 }
 
 // ── Doku setinden malzeme ────────────────────────────────────────────────
-
-void Application::openTextureSetDialog() {
-    std::string path;
-    FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp;*.exr"}};
-    if (!showFileDialog(path, FileDialogMode::Open, "Setten bir doku seçin (kalanı aynı klasörden bulunur)", f, 1)) return;
-    // Seçilen dosyanın seti; klasördeki öteki setler listeye girer ama seçili gelmez.
-    openTextureSets(imagesInFolder(pathToUtf8(pathFromUtf8(path).parent_path())));
-    const std::string name = ui::fileName(path);
-    for (size_t i = 0; i < m_texSets.sets.size(); ++i) {
-        const auto& files = m_texSets.sets[i].files;
-        const bool mine = std::any_of(files.begin(), files.end(), [&](const TextureSetFile& t) { return ui::fileName(t.path) == name; });
-        m_texSets.pick[i] = mine ? 1 : 0;
-        if (mine) m_texSets.sel = static_cast<int>(i);
-    }
-}
 
 void Application::openTextureSets(const std::vector<std::string>& images) {
     TextureSetsUi& u = m_texSets;
