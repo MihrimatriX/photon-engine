@@ -6,12 +6,12 @@
 #include "geometry/mesh.h"
 #include "geometry/sphere.h"
 #include "core/image/image_io.h"
-#include "core/image/udim.h"
 #include "core/color/transfer.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
 #include "scene/material_graph.h"
 #include "scene/material_starters.h"
+#include "scene/texture_set.h"
 
 #include <GLFW/glfw3.h>
 
@@ -237,8 +237,10 @@ ThumbnailBaker::Result ThumbnailBaker::bakeMaterial(const Job& job) {
     if (!m_studioHdr.empty() && m_envCache) env = m_envCache->get(m_studioHdr);
     const std::shared_ptr<Material> material = MaterialLibrary::createMaterial(job.preset);
     if (auto* d = dynamic_cast<DisneyMaterial*>(material.get())) ensureGraphMaps(*d, 512); // hazır grafikler pişmemiş gelir
-    const auto scene = makeMaterialStage(material, PreviewShape::Sphere, env);
-    const auto camera = makeCamera(materialStageCamera(PreviewShape::Sphere), 1.0f);
+    PreviewView view;
+    view.shape = PreviewShape::Sphere;
+    const auto scene = makeMaterialStage(material, view, env);
+    const auto camera = makeCamera(materialStageCamera(view), 1.0f);
 
     RenderSettings rs;
     rs.width = kMaterialSize;
@@ -355,8 +357,7 @@ ThumbnailBaker::Result ThumbnailBaker::bakeImage(const Job& job) {
     r.key = job.key;
     std::vector<uint8_t> src;
     int sw = 0, sh = 0;
-    const std::vector<std::string> files = textureFiles(job.imagePath); // UDIM setinde ilk karo
-    if (files.empty() || !loadRGBA8(files.front(), src, sw, sh) || sw <= 0 || sh <= 0) return r;
+    if (!loadMapPixels(job.imagePath, src, sw, sh) || sw <= 0 || sh <= 0) return r;
     const int side = std::min(sw, sh), ox = (sw - side) / 2, oy = (sh - side) / 2, n = std::min(kMaterialSize, side);
     r.w = r.h = n;
     r.rgba.resize(static_cast<size_t>(n) * static_cast<size_t>(n) * 4);

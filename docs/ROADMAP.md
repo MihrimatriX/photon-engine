@@ -38,7 +38,7 @@ flowchart TB
 | Hız (CPU) | Blender Cycles'a göre eşit sürede 1.2–2.2 kat temiz; Embree 8 ışınlı paket (SIMD) kesişimi, kalıcı iş parçacığı havuzu, kilit-dışı karo-yerel uyarlamalı örnekleme ve artımlı ortam güncellemesi eklendi |
 | Hız (GPU) | Vulkan 1.1 yolunda tüm malzeme lobları (anizotropi, normal haritası, ince film, pullar, SSS), hacimler, etiketler ve mavi gürültü; RTX 3070'te ölçüldü: 140 M örnek/sn (CPU 6.3), CPU ile aynı gürültü, 4K 64 spp + OIDN 4.6 sn (CPU 90 sn). IES, gölge yakalayıcı, cam içi ortam ve dispersiyon da GPU'da, 13–22 kat hızlı (`F9.12`–`F9.14`). Yalnız CPU'da: saç |
 | Ticari rakipler | V-Ray, Octane, Corona, Arnold, RenderMan ile yan yana ölçüm deneme lisansı bekler |
-| Testler | 496 C++ birim testi (488 geçti, 0 hata, 8 isteğe bağlı kitaplık testi atlandı; Windows, RTX 3070), 21 arayüz duman testi (70 denetim) yeşil |
+| Testler | 555 C++ birim testi (547 geçti, 0 hata, 8 isteğe bağlı kitaplık testi atlandı; Windows, RTX 3070), 30 arayüz duman testi (135 denetim) yeşil |
 | Arayüz | Yeni pencere, başlangıç ekranı, malzeme atölyesi, UV penceresi, LightMix, çekimler ve stiller; rakiplerle madde madde durum [`RAKIP_ARAYUZ_ARASTIRMASI.md`](RAKIP_ARAYUZ_ARASTIRMASI.md) |
 
 ## 1. Hız
@@ -127,6 +127,7 @@ Doğrulama testleri, profil altyapısı ve güncellenmiş taban ölçümleri tam
 | F4.40 | Kullanıcı malzemelerinde UDIM | Tamamlandı |
 | F4.41 | MaterialX içe aktarma, OpenUSD gerekmeden | Tamamlandı |
 | F4.42 | Malzeme düğüm grafiği: 23 düğüm, 11 hazır grafik, canlı önizleme; sonuç dokuya pişer | Tamamlandı |
+| F4.43 | Kendi haritalarını bırakıp malzeme yapma, yuvaya bırakma, TIFF/PSD; test objesi ve kendi modeliyle önizleme | Tamamlandı |
 
 ## 6. Sağlamlık ve teknik borç
 

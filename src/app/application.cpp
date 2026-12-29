@@ -31,6 +31,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <unordered_set>
+#include <utility>
 #include <cstdio>
 
 #ifndef GL_CLAMP_TO_EDGE
@@ -52,11 +53,14 @@ namespace {
 
 Application* gApp = nullptr;
 
-void dropCallback(GLFWwindow*, int count, const char** paths) {
+// Yalnız OLE sürükle-bırak hedefi kurulamadıysa gelir (FileDrag).
+void dropCallback(GLFWwindow* window, int count, const char** paths) {
     if (!gApp || count <= 0) return;
     std::vector<std::string> v;
     for (int i = 0; i < count; ++i) v.emplace_back(paths[i]); // GLFW yolları UTF-8 verir
-    gApp->onDrop(v);
+    double x = 0.0, y = 0.0;
+    glfwGetCursorPos(window, &x, &y);
+    gApp->onDrop(v, static_cast<float>(x), static_cast<float>(y));
 }
 
 // Kullanıcı verisi: %APPDATA%/PhotonEngine (Windows) ya da ~/.photon-engine.
@@ -146,6 +150,12 @@ void Application::loadPrefs() {
         m_s.homeAtStart = j.value("homeAtStart", m_s.homeAtStart);
         if (auto w = j.find("window"); w != j.end() && w->is_object())
             m_windowPlacement = {w->value("x", 0), w->value("y", 0), w->value("w", 0), w->value("h", 0), w->value("maximized", true)};
+        if (auto s = j.find("studio"); s != j.end() && s->is_object()) {
+            m_studio.modelPath = s->value("model", std::string());
+            const int shape = s->value("shape", static_cast<int>(PreviewShape::Tester));
+            if (shape > static_cast<int>(PreviewShape::Sphere) && shape <= static_cast<int>(PreviewShape::Model) && (shape != static_cast<int>(PreviewShape::Model) || !m_studio.modelPath.empty()))
+                m_studio.look.shape = static_cast<PreviewShape>(shape);
+        }
         if (j.value("theme", std::string("dark")) == "light") ui::setTheme(ui::Theme::Light);
     } catch (const nlohmann::json::exception&) {
         // yanlış türde alan: o ana kadar okunanlar kalır
@@ -164,6 +174,7 @@ void Application::savePrefs() {
     j["liveLink"] = m_s.liveLinkEnabled;
     j["cardSize"] = m_s.cardSize;
     j["homeAtStart"] = m_s.homeAtStart;
+    j["studio"] = {{"shape", static_cast<int>(m_studio.look.shape)}, {"model", m_studio.modelPath}};
     if (m_windowPlacement.w > 0)
         j["window"] = {{"x", m_windowPlacement.x}, {"y", m_windowPlacement.y}, {"w", m_windowPlacement.w}, {"h", m_windowPlacement.h},
                        {"maximized", m_windowPlacement.maximized}};
@@ -215,6 +226,7 @@ Application::~Application() {
         ImGui::DestroyContext();
         m_splashArt.reset();
         for (TexturePtr& t : m_demoArt) t.reset();
+        m_fileDrag.detach();
         m_frame.detach();
         glfwDestroyWindow(m_window);
         m_window = nullptr;
@@ -247,6 +259,9 @@ void Application::initWindow() {
         if (gApp) gApp->paint();
     });
     m_frame.setColors(ui::palette().bg0, ui::palette().light);
+    m_fileDrag.attach(m_window, {[this](const std::vector<std::string>& paths, float x, float y) { onFileHover(paths, x, y); },
+                                 [this] { m_fileHover.active = false; },
+                                 [this](const std::vector<std::string>& paths, float x, float y) { onDrop(paths, x, y); }});
 }
 
 void Application::paint() {
@@ -354,7 +369,7 @@ void Application::scanFolderAssets() {
         if (isSupportedModelFile(pathToUtf8(e.path()))) m_s.models.push_back(pathToUtf8(e.path()));
     std::sort(m_s.models.begin(), m_s.models.end());
     for (const auto& e : fs::directory_iterator(pathFromUtf8(m_s.assetsRoot) / "textures", ec))
-        if (hasExt(e.path(), {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}))
+        if (isImageFile(pathToUtf8(e.path())))
             m_s.textures.push_back(pathToUtf8(e.path()));
     m_s.textures = collapseUdim(m_s.textures);
 }
@@ -390,49 +405,71 @@ void Application::loadAssets() {
     for (const auto& p : m_s.materials.presets()) m_s.thumbs.requestMaterial("mat:" + p.id, libraryThumbnailPreset(p));
 }
 
-void Application::onDrop(const std::vector<std::string>& paths) {
-    for (const auto& p : paths) m_pendingDrops.push_back(p);
+void Application::onDrop(const std::vector<std::string>& paths, float x, float y) {
+    m_dropAt = ImVec2(x, y);
+    m_fileHover.active = false;
+    m_pendingDrops.insert(m_pendingDrops.end(), paths.begin(), paths.end());
 }
 
-// Dışarıdan bırakılan dosyalar türüne göre yönlendirilir: model → içe aktar, .mtlx → malzeme
-// kütüphanesi (+ seçili parça), HDR/EXR → ortam, .photon → proje, resim → seçili malzemenin taban
-// rengi dokusu.
+// Dışarıdan bırakılan dosyalar türüne ve bırakıldıkları yere göre yönlendirilir: model → içe aktar (atölyede: önizleme
+// nesnesi), .mtlx → malzeme kütüphanesi (+ seçili parça), HDR/EXR → ortam, .photon → proje, resim → harita
+// (ui_material_maps.cpp): yuvanın üstündeyse oraya, değilse adından bulunan yere.
 void Application::processDrops() {
     if (m_pendingDrops.empty()) return;
     std::vector<std::string> drops;
     drops.swap(m_pendingDrops);
+    const ImVec2 at = std::exchange(m_dropAt, ImVec2(-FLT_MAX, -FLT_MAX));
+    if (m_opts.screenshotPath.empty()) glfwFocusWindow(m_window); // odak Gezgin'de kalmasın
+    const float u = m_vpSize.x > 0 ? (at.x - m_vpOrigin.x) / m_vpSize.x : -1.0f, v = m_vpSize.y > 0 ? (at.y - m_vpOrigin.y) / m_vpSize.y : -1.0f;
+    const bool studio = overStudio(at), maps = takesMaps(at), overViewport = !studio && u >= 0.0f && v >= 0.0f && u < 1.0f && v < 1.0f;
     // Modeller birlikte içe aktarılır (tek pencere). Viewport'un üstüne bırakıldıysa imlecin
     // altındaki yüzey (zemin ya da bir nesne) hedef nokta olur.
     std::vector<std::string> models;
     for (const auto& p : drops)
         if (isSupportedModelFile(p)) models.push_back(p);
-    // Birlikte bırakılan resimler (ya da bir klasör) doku setidir: hangi dosya ne işe yarıyor, adından bulunur.
+    const bool previewModel = studio && models.size() == 1 && drops.size() == 1 && m_studio.mat && !m_studio.starting;
+    if (previewModel) {
+        loadPreviewModel(models.front());
+    } else if (!models.empty()) {
+        Vec3f hit;
+        const bool placed = overViewport && !m_s.graph.empty() && pickAt(u, v, &hit);
+        requestImport(models, placed ? &hit : nullptr);
+    }
+    // EXR/HDR hem ortam hem harita olabilir: haritaların yerine bırakıldıysa ya da setin içinde adından tanınıyorsa haritadır.
+    auto isMap = [&](const std::string& p, bool inSet) {
+        return isImageFile(p) && (!hasExt(pathFromUtf8(p), {".exr", ".hdr"}) || maps || (inSet && textureRoleFromName(p) != TextureRole::Unknown));
+    };
     std::vector<std::string> images;
+    bool folder = false;
     for (const auto& p : drops) {
-        const fs::path fp = pathFromUtf8(p);
-        if (fs::is_directory(fp)) {
-            const std::vector<std::string> inside = imagesInFolder(p);
-            images.insert(images.end(), inside.begin(), inside.end());
-        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}) || (hasExt(fp, {".exr"}) && drops.size() > 1 && textureRoleFromName(p) != TextureRole::Unknown)) {
+        if (fs::is_directory(pathFromUtf8(p))) {
+            folder = true;
+            for (const std::string& f : imagesInFolder(p))
+                if (isMap(f, true)) images.push_back(f);
+        } else if (isMap(p, drops.size() > 1)) {
             images.push_back(p);
         }
     }
-    const bool asSets = images.size() > 1;
-    if (asSets) openTextureSets(images);
-    if (!models.empty()) {
-        const ImVec2 mp = ImGui::GetIO().MousePos;
-        Vec3f hit;
-        const bool overViewport = m_vpSize.x > 0 && m_vpSize.y > 0 && mp.x >= m_vpOrigin.x && mp.y >= m_vpOrigin.y &&
-                                  mp.x < m_vpOrigin.x + m_vpSize.x && mp.y < m_vpOrigin.y + m_vpSize.y;
-        const bool placed = overViewport && !m_s.graph.empty() &&
-                            pickAt((mp.x - m_vpOrigin.x) / m_vpSize.x, (mp.y - m_vpOrigin.y) / m_vpSize.y, &hit);
-        requestImport(models, placed ? &hit : nullptr);
+    if (folder && images.empty()) setStatus("Klasörde harita bulunamadı", true);
+    if (!images.empty() && !dropImages(images, at)) {
+        if (images.size() > 1) {
+            openTextureSets(images); // birden çok malzeme: hangileri kurulsun?
+        } else {
+            const std::string& p = images.front();
+            addTexture(p);
+            SceneNode* n = selectedNode();
+            // Viewport'ta bir parçanın üstüne bırakıldıysa sorulur: etiket mi, doku mu?
+            if (overViewport && openLabelDrop(p, u, v)) {
+            } else if (n && std::dynamic_pointer_cast<DisneyMaterial>(n->material)) {
+                placeMaps({n->material, n->uid}, images);
+            } else {
+                setStatus("Doku kütüphaneye eklendi. Bir parçaya uygulamak için önce parçayı seçin.");
+            }
+        }
     }
     for (const auto& p : drops) {
         const fs::path fp = pathFromUtf8(p);
-        if (isSupportedModelFile(p)) {
-            continue;
-        } else if (asSets && std::find(images.begin(), images.end(), p) != images.end()) {
+        if (isSupportedModelFile(p) || fs::is_directory(fp) || std::find(images.begin(), images.end(), p) != images.end()) {
             continue;
         } else if (isMaterialPackage(p)) {
             importMaterialPackageFile(p);
@@ -450,46 +487,6 @@ void Application::processDrops() {
             applyEnvironment(a);
         } else if (hasExt(fp, {".photon", ".photonpack"})) {
             confirmDiscard([this, p] { openProject(p); });
-        } else if (hasExt(fp, {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})) {
-            addTexture(p);
-            const ImVec2 mp = ImGui::GetIO().MousePos;
-            const ImVec4& sr = m_studio.rect;
-            if (m_studio.open && m_studio.mat && !m_studio.starting && mp.x >= sr.x && mp.y >= sr.y && mp.x < sr.z && mp.y < sr.w) {
-                const MaterialEdit draft{m_studio.mat, 0};
-                if (const auto g = std::dynamic_pointer_cast<DisneyMaterial>(m_studio.mat); g && g->graph() && m_graph.view) { // düğümlerde: yeni "Doku" düğümü
-                    const ImVec4 c = m_graph.canvas;
-                    const bool on = mp.x >= c.x && mp.y >= c.y && mp.x < c.z && mp.y < c.w;
-                    const float z = m_graph.zoom * m_s.dpiScale;
-                    const ImVec2 at = on ? mp : ImVec2((c.x + c.z) * 0.5f, (c.y + c.w) * 0.5f);
-                    m_graph.pending = false;
-                    addGraphNode(draft, g, "image", Vec2f((at.x - (c.x + c.z) * 0.5f - m_graph.pan.x) / z, (at.y - (c.y + c.w) * 0.5f - m_graph.pan.y) / z), p);
-                    continue;
-                }
-                // Atölyenin üstüne bırakılan doku taslağa: yuvası adından, belli değilse taban rengi.
-                const TextureRole role = textureRoleFromName(p);
-                TextureSlot slot = TextureSlot::Albedo;
-                for (int i = 0; role != TextureRole::Unknown && i < static_cast<int>(TextureSlot::Count); ++i)
-                    if (textureSlotSuits(static_cast<TextureSlot>(i), role)) {
-                        slot = static_cast<TextureSlot>(i);
-                        break;
-                    }
-                setMaterialMap(draft, slot, p);
-                continue;
-            }
-            // Viewport'ta bir parçanın üstüne bırakıldıysa sorulur: etiket mi, taban rengi dokusu mu?
-            if (drops.size() == 1 && m_vpSize.x > 0 && m_vpSize.y > 0 && mp.x >= m_vpOrigin.x && mp.y >= m_vpOrigin.y &&
-                mp.x < m_vpOrigin.x + m_vpSize.x && mp.y < m_vpOrigin.y + m_vpSize.y &&
-                openLabelDrop(p, (mp.x - m_vpOrigin.x) / m_vpSize.x, (mp.y - m_vpOrigin.y) / m_vpSize.y))
-                continue;
-            SceneNode* n = selectedNode();
-            auto d = n ? std::dynamic_pointer_cast<DisneyMaterial>(n->material) : nullptr;
-            if (d) {
-                applyTextureSlotAsync(n->uid, TextureSlot::Albedo, p);
-            } else {
-                setStatus("Doku kütüphaneye eklendi. Bir parçaya uygulamak için önce parçayı seçin.");
-            }
-        } else if (fs::is_directory(fp)) {
-            if (!asSets) setStatus("Klasörde doku seti bulunamadı", true);
         } else {
             setStatus("Desteklenmeyen dosya: " + ui::fileName(p), true);
         }
@@ -751,6 +748,7 @@ void Application::frame(float dt) {
         smokeInput();
     }
     ImGui::NewFrame();
+    beginMapFrame();
     ImGuizmo::BeginFrame();
     handleShortcuts();
     drawDockspace();
@@ -763,6 +761,7 @@ void Application::frame(float dt) {
     drawMaterialTemplatesWindow();
     drawMaterialStudio();
     drawTextureSetsWindow();
+    drawUnplacedMaps();
     drawDeleteMaterialPrompt();
     drawUvEditor();
     drawShots();
@@ -960,15 +959,25 @@ int Application::run() {
         frameSelection();
     }
     else if (ui == "material") { selectFirst(); m_s.rightTab = 1; }
-    else if (ui == "studio" || ui == "studiomake") openMaterialStudio();
+    else if (ui == "studio" || ui == "studiomake" || ui == "mapdrop") openMaterialStudio();
     else if (ui == "studioglass") {
         for (const MaterialStarter& m : materialStarters(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "textures")))
             if (m.preset.id == "start_glass") openMaterialStudio(MaterialPreset(m.preset), true);
-        m_studio.shape = PreviewShape::Ring;
+        m_studio.look.shape = PreviewShape::Ring;
     }
     else if (ui == "minelist") {
         // Kütüphanede "Benim malzemelerim" boşken.
         m_s.materialCategory = "\x01" "mine";
+    }
+    else if (ui.rfind("previewshape-", 0) == 0) { // görüntü: "previewshape-1" … (PreviewShape)
+        if (const MaterialPreset* p = m_s.materials.findById("wood_table")) openMaterialStudio(MaterialPreset(*p), true);
+        m_studio.look.shape = static_cast<PreviewShape>(std::clamp(std::atoi(ui.c_str() + 13), 1, 5));
+    }
+    else if (ui == "previewobj") {
+        selectFirst();
+        m_studio.look = {}; // önceki denemenin tercihi
+        m_studio.modelPath.clear();
+        if (const MaterialPreset* p = m_s.materials.findById("red_leather")) openMaterialStudio(MaterialPreset(*p), true);
     }
     else if (ui == "studioedit" || ui == "mappick" || ui == "studiosave" || ui == "studiospec") {
         // Atölye dokulu bir malzemeyle açık; "studiospec" aynı malzeme Specular/Parlaklık iş akışında.
@@ -1202,6 +1211,7 @@ int Application::run() {
     m_lastFrame = std::chrono::steady_clock::now();
     const auto started = m_lastFrame;
     int frames = 0;
+    bool shot = false; // --screenshot görüntüsü yazıldı
     while (!glfwWindowShouldClose(m_window)) {
         glfwPollEvents();
         // Kaydedilmemiş iş varken kapatma isteği: kapanmayı durdur, sor.
@@ -1288,7 +1298,7 @@ int Application::run() {
                     std::printf("Zaman aşımı: %d kare, etkileşim %d, %d örnek, %zu iş, küçük resim %d, son render %d, bekleyen adım %d\n", frames,
                                 st.interactive ? 1 : 0, st.spp, m_jobs.size(), m_s.thumbs.busy() ? 1 : 0, m_s.finalJob.active.load() ? 1 : 0,
                                 waitAnim ? 1 : 0);
-                takeScreenshot(m_opts.screenshotPath);
+                shot = takeScreenshot(m_opts.screenshotPath);
                 glfwSwapBuffers(m_window);
                 break;
             }
@@ -1305,6 +1315,10 @@ int Application::run() {
     }
     m_running = false;
     m_cleanExit = true;
+    if (!m_opts.screenshotPath.empty() && !shot) {
+        std::printf("SMOKE %s FAIL: görüntü alınmadan pencere kapatıldı\n", m_opts.uiState.c_str());
+        return 1;
+    }
     if (m_opts.screenshotPath.empty() && m_frame.active()) {
         m_windowPlacement = m_frame.placement();
         savePrefs();

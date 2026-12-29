@@ -68,5 +68,7 @@ MaterialPreset mergeTextureSet(MaterialPreset current, const TextureSet& set);
 
 /// Bu görevdeki doku yuvaya uygun mu (doku seçicide öne alınır).
 bool textureSlotSuits(TextureSlot slot, TextureRole role);
+/// Bu görevdeki haritanın gideceği yuva; tanınmayan görev için TextureSlot::Count.
+TextureSlot slotForRole(TextureRole role);
 
 } // namespace photon

@@ -31,7 +31,7 @@ std::string lowerExt(const fs::path& p) {
 
 bool isImage(const fs::path& p) {
     const std::string e = lowerExt(p);
-    for (const char* k : {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".exr", ".hdr"})
+    for (const char* k : {".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".psd", ".bmp", ".webp", ".exr", ".hdr"})
         if (e == k) return true;
     return false;
 }

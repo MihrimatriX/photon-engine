@@ -56,6 +56,18 @@ Animasyon render'ı sahnenin (malzemeler dahil) özel bir kopyasıyla kendi iş 
 her karede kopyadaki patlatma miktarı değişir ve render sahnesi yeniden kurulur. Kullanıcı render
 sürerken sahneyi düzenlese bile kareler etkilenmez.
 
+### `src/app/file_drag.cpp`
+
+file_drag.cpp — OLE IDropTarget: yolları okur, konumu pencere pikseline çevirir, sürüklenen simgeyi sistemin
+kendi yardımcısına (IDropTargetHelper) çizdirir.
+
+### `src/app/file_drag.h`
+
+file_drag.h — Gezgin'den pencereye sürüklenen dosyalar. GLFW yalnız bırakma anını bildirir; burada sürükleme
+boyunca imlecin yeri ve dosyalar da gelir, böylece dosya nereye düşecekse orası önceden yanar.
+Windows'ta OLE sürükle-bırak hedefidir. Kurulamazsa (öteki sistemler, yönetici olarak açılmış uygulama: Windows
+normal programdan gelen OLE sürüklemesini ona iletmez) attach() false döner ve GLFW'nin bırakma olayı kalır.
+
 ### `src/app/file_watcher.cpp`
 
 file_watcher.cpp — Sahnedeki içe aktarılmış model dosyaları için mtime yoklayıcısı (F4.34).
@@ -357,10 +369,15 @@ ui_material_graph.cpp — Malzeme atölyesinin düğüm görünümü: tuval (kay
 düğüm ekleme menüsü ve seçili düğümün ayarları. Grafik her değişiklikte arka planda hesaplanır (graph_worker);
 tuval hesabı hiç beklemez.
 
+### `src/app/ui_material_maps.cpp`
+
+ui_material_maps.cpp — Kullanıcının kendi haritaları: büyük küçük resimli yuva satırları, Gezgin'den bırakılan
+dosyaların doğru yuvaya gitmesi, haritalardan yeni malzeme ve adından tanınmayan haritayı sorma.
+
 ### `src/app/ui_material_studio.cpp`
 
-ui_material_studio.cpp — Kullanıcının kendi malzemeleri: sıfırdan malzeme yapılan "Malzeme atölyesi", doku
-setinden malzeme kuran pencere ve kütüphanedeki "Benim malzemelerim"in kaydetme, silme, taşıma işlemleri.
+ui_material_studio.cpp — Kullanıcının kendi malzemeleri: "Malzeme atölyesi" (başlangıç ekranı, önizleme nesnesi),
+birden çok doku setinden malzeme kuran pencere ve kütüphanedeki "Benim malzemelerim"in kaydetme, silme, taşıma işlemleri.
 
 ### `src/app/ui_properties.cpp`
 
@@ -695,6 +712,15 @@ boyutunun tabakalanması ters CDF dönüşümüyle korunur.
 ### `src/core/image/pixel_rect.h`
 
 pixel_rect.h — Görüntü içinde piksel dikdörtgeni ve onunla çalışan küçük yardımcılar (bölge render).
+
+### `src/core/image/tiff_reader.cpp`
+
+tiff_reader.cpp — Windows Imaging Component ile TIFF çözme.
+
+### `src/core/image/tiff_reader.h`
+
+tiff_reader.h — TIFF dokuları (Substance, Photoshop, Megascans). Windows'ta sistemin kendi çözücüsü (WIC)
+kullanılır; ek kütüphane gerekmez. Öteki sistemlerde tiffSupported() false döner.
 
 ### `src/core/image/tone_mapping.cpp`
 

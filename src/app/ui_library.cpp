@@ -7,6 +7,7 @@
 #include "app/ui_common.h"
 #include "ui/icons.h"
 #include "ui/widgets.h"
+#include "core/image/image_io.h"
 #include "ui/drag_drop.h"
 #include "ui/file_dialog.h"
 
@@ -112,14 +113,14 @@ void Application::drawLibraryMaterials() {
     static const std::string kFavorites = "\x01" "favorites", kMine = "\x01" "mine"; // hiçbir kategori adıyla çakışmaz
     // Kendi malzemesini yapmak kütüphanenin ilk düğmesi.
     if (ui::GhostButton(ICON_PLUS "  Yeni malzeme", ImVec2(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 4.0f, 0))) openMaterialStudio();
-    ui::Tooltip("Malzeme atölyesi: sıfırdan kendi malzemenizi yapın");
+    ui::Tooltip("Malzeme atölyesi: kendi haritalarınızdan ya da hazır bir türden malzeme yapın");
     m_libraryNew = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
     ImGui::SameLine(0, 4);
-    if (ui::IconButton(ICON_CHEVRON_DOWN, "Doku setinden, seçili parçadan ya da dosyadan")) ImGui::OpenPopup("newmat");
+    if (ui::IconButton(ICON_CHEVRON_DOWN, "Haritalardan, seçili parçadan ya da dosyadan")) ImGui::OpenPopup("newmat");
     if (ImGui::BeginPopup("newmat")) {
+        if (ImGui::MenuItem(ICON_IMAGES "  Haritalardan (PBR)…")) newMaterialFromMaps();
         if (ImGui::MenuItem(ICON_PALETTE "  Sıfırdan…")) openMaterialStudio();
         if (ImGui::MenuItem(ICON_WORKFLOW "  Düğümlerle…")) openNodeStudio();
-        if (ImGui::MenuItem(ICON_LAYERS "  Doku setinden…")) openTextureSetDialog();
         SceneNode* from = selectedNode();
         if (ImGui::MenuItem(ICON_PIPETTE "  Seçili parçadan…", nullptr, false, from && from->material)) openMaterialStudio(MaterialLibrary::presetFromMaterial(*from->material, from->name), true);
         ImGui::Separator();
@@ -386,7 +387,7 @@ void Application::drawLibraryTextures() {
     const ui::Palette& pal = ui::palette();
     if (ui::GhostButton(ICON_IMAGE_PLUS "  Doku ekle…", ImVec2(-FLT_MIN, 0))) {
         std::string path;
-        FileDialogFilter f[] = {{"Resimler", "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.webp"}};
+        FileDialogFilter f[] = {{"Resimler", kImageFilePatterns}};
         if (showFileDialog(path, FileDialogMode::Open, "Doku seç", f, 1)) addTexture(path);
     }
     ImGui::BeginChild("libcontent", ImVec2(0, 0), ImGuiChildFlags_None);

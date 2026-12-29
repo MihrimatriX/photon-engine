@@ -1,6 +1,8 @@
 // texture_set.cpp — Doku adlarını sözcüklere ayırıp görev tablosunda arama.
 #include "scene/texture_set.h"
 
+#include "core/color/transfer.h"
+#include "core/image/image_io.h"
 #include "core/image/udim.h"
 #include "core/platform/path.h"
 
@@ -9,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace photon {
 
@@ -73,8 +76,29 @@ const std::unordered_map<std::string, TextureRole>& roleTable() {
         {"rma", R::RMA}, {"mra", R::MRA}, {"mrao", R::MRA}, {"metallicroughnessao", R::MRA},
         {"metallicsmoothness", R::MetallicSmoothness}, {"metalsmoothness", R::MetallicSmoothness}, {"metallicgloss", R::MetallicSmoothness},
         {"maskmap", R::MaskMap}, {"mads", R::MaskMap},
-        {"specularsmoothness", R::SpecularSmoothness}, {"specularglossiness", R::SpecularSmoothness}, {"specgloss", R::SpecularSmoothness}, {"specglos", R::SpecularSmoothness}};
+        {"specularsmoothness", R::SpecularSmoothness}, {"specularglossiness", R::SpecularSmoothness}, {"specgloss", R::SpecularSmoothness}, {"specglos", R::SpecularSmoothness},
+        {"renk", R::BaseColor}, {"pürüzlülük", R::Roughness}, {"puruzluluk", R::Roughness}, {"parlaklık", R::Glossiness}, {"parlaklik", R::Glossiness}, {"metalik", R::Metalness},
+        {"kabartma", R::Bump}, {"yükseklik", R::Displacement}, {"yukseklik", R::Displacement}, {"opaklık", R::Opacity}, {"opaklik", R::Opacity}, {"ışıma", R::Emission}, {"isima", R::Emission}};
     return t;
+}
+
+/// Malzeme adında geçmeyen, yalnız harita anlatan sözcükler: adın neresinde olursa olsun görevi söyler
+/// ("robot_albedo_govde", "Normal (1)"). "metal", "rough", "color" bunlardan değildir: "brushed_metal_dark".
+bool isMapWord(const std::string& w) {
+    static const std::unordered_set<std::string> k = {
+        "basecolor", "basecolour", "albedo", "diffuse", "diff", "diffusecolor", "albedotransparency", "normal", "normals", "nor", "nrm", "nmap", "roughness", "rgh", "glossiness",
+        "metalness", "ambientocclusion", "occlusion", "ao", "height", "heightmap", "displacement", "disp", "opacity", "emissive", "emission", "emissivecolor", "specular", "orm", "aorm", "rma",
+        "mra", "mrao", "maskmap", "occlusionroughnessmetallic", "metallicroughness", "metallicroughnessao", "metallicsmoothness", "specularsmoothness", "specularglossiness", "clearcoatroughness",
+        "coatroughness", "transmission", "subsurface", "sss", "anisotropy", "pürüzlülük", "puruzluluk", "yükseklik", "yukseklik"};
+    return k.count(w) != 0;
+}
+
+/// Tablodaki sözcük; "normalmap" gibi bitişik yazılanda "map" atılır. Yoksa boş.
+std::string roleWord(const std::string& w) {
+    const auto& t = roleTable();
+    if (t.count(w)) return w;
+    if (w.size() > 4 && w.compare(w.size() - 3, 3, "map") == 0 && t.count(w.substr(0, w.size() - 3))) return w.substr(0, w.size() - 3);
+    return {};
 }
 
 bool allDigits(const std::string& w) { return !w.empty() && std::all_of(w.begin(), w.end(), [](unsigned char c) { return std::isdigit(c); }); }
@@ -82,7 +106,8 @@ bool allDigits(const std::string& w) { return !w.empty() && std::all_of(w.begin(
 /// Görevden sonra gelebilen, anlam taşımayan sözcükler: çözünürlük, biçim, normal yönü, sürüm.
 bool isNoise(const std::string& w) {
     static const char* const kWords[] = {"gl", "ogl", "opengl", "dx", "directx", "d3d", "jpg", "jpeg", "png", "tga", "tif", "tiff", "exr", "8b", "16b", "8bit", "16bit",
-                                         "srgb", "raw", "linear", "acescg", "utility", "map", "tex", "texture", "lod0", "seamless", "tile", "tiled", "s", "l", "xl", "udim"};
+                                         "srgb", "raw", "linear", "acescg", "utility", "map", "tex", "texture", "lod0", "seamless", "tile", "tiled", "s", "l", "xl", "udim",
+                                         "final", "new", "copy", "bake", "baked", "export", "edit", "fixed", "son", "yeni", "kopya", "low", "high", "lowres", "highres", "hires"};
     if (std::any_of(std::begin(kWords), std::end(kWords), [&](const char* k) { return w == k; })) return true;
     if (w.size() >= 2 && w.back() == 'k' && allDigits(w.substr(0, w.size() - 1))) return true; // 2k, 16k
     if (w.size() >= 2 && w[0] == 'v' && allDigits(w.substr(1))) return true;                   // v2
@@ -101,10 +126,38 @@ int resolutionOf(const std::string& path) {
     return best;
 }
 
-std::string lowerExt(const fs::path& p) {
-    std::string e = pathToUtf8(p.extension());
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return e;
+/// Dosyalar ortak adlarına göre, görevleri adlarından; tanınmayan Unknown kalır. @p normalKind: set → "gl", "dx", "".
+/// Aynı görevin daha düşük çözünürlüklü ya da öteki yöndeki kopyaları alınmaz.
+std::map<std::string, TextureSet> groupByStem(const std::vector<std::string>& paths, std::map<std::string, std::string>& normalKind) {
+    std::map<std::string, TextureSet> sets;
+    for (const std::string& path : collapseUdim(paths)) {
+        std::string stem;
+        bool dx = false, gl = false;
+        const TextureRole role = textureRoleFromName(path, &stem, &dx, &gl);
+        TextureSet& set = sets[stem];
+        set.name = stem;
+        if (role != TextureRole::Unknown)
+            if (TextureSetFile* same = set.find(role)) {
+                bool replace = resolutionOf(path) > resolutionOf(same->path);
+                if (role == TextureRole::Normal) {
+                    const std::string have = normalKind[stem];
+                    if (have == "dx" && gl) replace = true;
+                    if (have == "gl" && dx) replace = false;
+                }
+                if (replace) {
+                    same->path = path;
+                    if (role == TextureRole::Normal) normalKind[stem] = dx ? "dx" : (gl ? "gl" : "");
+                }
+                continue;
+            }
+        if (role == TextureRole::Normal) normalKind[stem] = dx ? "dx" : (gl ? "gl" : "");
+        set.files.push_back({path, role});
+    }
+    return sets;
+}
+
+int knownFiles(const TextureSet& s) {
+    return static_cast<int>(std::count_if(s.files.begin(), s.files.end(), [](const TextureSetFile& f) { return f.role != TextureRole::Unknown; }));
 }
 
 } // namespace
@@ -147,19 +200,38 @@ TextureRole textureRoleFromName(const std::string& path, std::string* stem, bool
     for (size_t e = w.size(); e-- > 0;) {
         for (size_t len = std::min<size_t>(3, e + 1); len >= 1; --len) {
             const size_t first = e + 1 - len;
-            if (first == 0 && w.size() > len) continue; // görev adın başında olamaz ("metal_plate" bir metaliklik haritası değil)
             std::string phrase;
             for (size_t k = first; k <= e; ++k) phrase += w[k];
+            phrase = roleWord(phrase);
             const auto it = table.find(phrase);
             if (it == table.end()) continue;
+            // Adın başındaki "metal_2k" bir metaliklik haritası değil, metalin kendisidir; "rough_final" haritadır.
+            if (first == 0 && w.size() > len && (phrase.size() == 1 || phrase == "metal" || phrase == "coat" || phrase == "fuzz")) continue;
             if (phrase.size() == 1 && isNoise(phrase) && e > 1 && w[e - 1].size() > 2 && table.count(w[e - 1])) continue; // "Brick_height_S": S boyuttur
             size_t n = first;
-            while (n > 1 && isNoise(w[n - 1])) --n; // "Metal032_2K-JPG_Color"
+            while (n > (first == 0 ? 0u : 1u) && isNoise(w[n - 1])) --n; // "Metal032_2K-JPG_Color"
             if (stem) *stem = prefix(n);
             return it->second;
         }
         if (!isNoise(w[e])) break;
     }
+    // Görev adın sonunda değil: yalnız harita anlatan bir sözcük arada ya da başta geçiyorsa odur.
+    for (size_t e = w.size(); e-- > 0;)
+        for (size_t len = std::min<size_t>(3, e + 1); len >= 1; --len) {
+            const size_t first = e + 1 - len;
+            std::string phrase;
+            for (size_t k = first; k <= e; ++k) phrase += w[k];
+            if (allDigits(w[e])) continue; // "wood_normal_01": numara malzemenin adında kalır
+            while (phrase.size() > 1 && std::isdigit(static_cast<unsigned char>(phrase.back()))) phrase.pop_back(); // "normal2"
+            phrase = roleWord(phrase);
+            if (!isMapWord(phrase)) continue;
+            if (stem) {
+                stem->clear(); // kalan sözcükler: "robot albedo gövde" → "robot gövde"
+                for (size_t i = 0; i < w.size(); ++i)
+                    if ((i < first || i > e) && !isNoise(w[i]) && !(i == 0 && w[i] == "t")) *stem += (stem->empty() ? "" : " ") + w[i];
+            }
+            return table.at(phrase);
+        }
     size_t n = w.size();
     while (n > 1 && isNoise(w[n - 1])) --n;
     if (stem) *stem = prefix(n);
@@ -167,31 +239,8 @@ TextureRole textureRoleFromName(const std::string& path, std::string* stem, bool
 }
 
 std::vector<TextureSet> recognizeTextureSets(const std::vector<std::string>& paths) {
-    std::map<std::string, TextureSet> sets;
-    std::map<std::string, std::string> normalKind; // set → "gl", "dx", ""
-    for (const std::string& path : collapseUdim(paths)) {
-        std::string stem;
-        bool dx = false, gl = false;
-        const TextureRole role = textureRoleFromName(path, &stem, &dx, &gl);
-        TextureSet& set = sets[stem];
-        set.name = stem;
-        if (role != TextureRole::Unknown)
-            if (TextureSetFile* same = set.find(role)) {
-                bool replace = resolutionOf(path) > resolutionOf(same->path);
-                if (role == TextureRole::Normal) {
-                    const std::string have = normalKind[stem];
-                    if (have == "dx" && gl) replace = true;
-                    if (have == "gl" && dx) replace = false;
-                }
-                if (replace) {
-                    same->path = path;
-                    if (role == TextureRole::Normal) normalKind[stem] = dx ? "dx" : (gl ? "gl" : "");
-                }
-                continue;
-            }
-        if (role == TextureRole::Normal) normalKind[stem] = dx ? "dx" : (gl ? "gl" : "");
-        set.files.push_back({path, role});
-    }
+    std::map<std::string, std::string> normalKind;
+    std::map<std::string, TextureSet> sets = groupByStem(paths, normalKind);
     // Adında görev yazmayan dosya ("wood.jpg"): adını taşıdığı setin taban rengi, yoksa tek başına bir taban rengi.
     std::vector<TextureSet> out;
     for (auto& [key, set] : sets) {
@@ -207,15 +256,84 @@ std::vector<TextureSet> recognizeTextureSets(const std::vector<std::string>& pat
     return out;
 }
 
+MapAssignment assignMaps(const std::vector<std::string>& paths) {
+    std::map<std::string, std::string> normalKind;
+    const std::map<std::string, TextureSet> sets = groupByStem(paths, normalKind);
+    std::vector<const TextureSet*> order;
+    for (const auto& [stem, set] : sets) order.push_back(&set);
+    std::stable_sort(order.begin(), order.end(), [](const TextureSet* a, const TextureSet* b) { return knownFiles(*a) > knownFiles(*b); });
+    MapAssignment out;
+    for (const TextureSet* s : order) {
+        if (knownFiles(*s) >= 2) ++out.materials;
+        for (const TextureSetFile& f : s->files) {
+            if (f.role == TextureRole::Unknown || out.set.find(f.role)) {
+                out.unplaced.push_back(f.path);
+                continue;
+            }
+            if (out.set.name.empty() && !allDigits(s->name)) out.set.name = s->name; // "Normal (1).png" malzemeye "1" adını vermesin
+            if (f.role == TextureRole::Normal) {
+                const std::string kind = normalKind[s->name];
+                out.set.normalDirectX = kind == "dx";
+                out.set.normalFromName = !kind.empty();
+            }
+            out.set.files.push_back(f);
+        }
+    }
+    return out;
+}
+
+bool loadMapPixels(const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
+    const std::vector<std::string> files = textureFiles(path);
+    if (files.empty()) return false;
+    std::string ext = pathToUtf8(pathFromUtf8(files.front()).extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext != ".exr" && ext != ".hdr") return loadRGBA8(files.front(), rgba, w, h);
+    const auto img = ext == ".exr" ? loadImageEXR(files.front()) : loadImageHDR(files.front());
+    if (!img || img->width() <= 0) return false;
+    // Renk dokusu doğrusaldır, ekranda sRGB eğrisi ister; normal, pürüzlülük… sayıdır, olduğu gibi gösterilir.
+    const TextureRole role = textureRoleFromName(files.front());
+    const bool color = role == TextureRole::BaseColor || role == TextureRole::Emission || role == TextureRole::SpecularColor || role == TextureRole::Unknown;
+    w = img->width();
+    h = img->height();
+    rgba.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    uint8_t* out = rgba.data();
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x, out += 4) {
+            const Color3f c = img->getPixel(x, y);
+            const float v[3] = {c.r, c.g, c.b};
+            for (int k = 0; k < 3; ++k) {
+                const float t = std::clamp(v[k], 0.0f, 1.0f);
+                out[k] = static_cast<uint8_t>((color ? srgbEncode(t) : t) * 255.0f + 0.5f);
+            }
+            out[3] = 255;
+        }
+    return true;
+}
+
+TextureRole guessTextureRole(const uint8_t* rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0) return TextureRole::Unknown;
+    const int step = std::max(1, std::min(w, h) / 128);
+    double r = 0.0, g = 0.0, b = 0.0, chroma = 0.0;
+    size_t n = 0, unit = 0;
+    for (int y = 0; y < h; y += step)
+        for (int x = 0; x < w; x += step, ++n) {
+            const uint8_t* p = rgba + (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+            r += p[0], g += p[1], b += p[2];
+            chroma += std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]});
+            const float nx = p[0] / 127.5f - 1.0f, ny = p[1] / 127.5f - 1.0f, nz = p[2] / 127.5f - 1.0f;
+            if (nz > 0.0f && std::abs(nx * nx + ny * ny + nz * nz - 1.0f) < 0.25f) ++unit; // birim vektör
+        }
+    const double k = 1.0 / static_cast<double>(n);
+    r *= k, g *= k, b *= k, chroma *= k;
+    if (static_cast<double>(unit) * k > 0.9 && std::abs(r - 127.5) < 26.0 && std::abs(g - 127.5) < 26.0 && b > 185.0) return TextureRole::Normal;
+    return chroma > 10.0 ? TextureRole::BaseColor : TextureRole::Unknown; // gri: pürüzlülük, AO, yükseklik… olabilir
+}
+
 std::vector<std::string> imagesInFolder(const std::string& folder) {
-    static const char* const kExt[] = {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".exr", ".hdr"};
     std::vector<std::string> out;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(pathFromUtf8(folder), ec)) {
-        const std::string ext = lowerExt(e.path());
-        if (e.is_regular_file(ec) && std::any_of(std::begin(kExt), std::end(kExt), [&](const char* k) { return ext == k; }))
-            out.push_back(pathToUtf8(e.path()));
-    }
+    for (const auto& e : fs::directory_iterator(pathFromUtf8(folder), ec))
+        if (const std::string p = pathToUtf8(e.path()); e.is_regular_file(ec) && isImageFile(p)) out.push_back(p);
     std::sort(out.begin(), out.end());
     return out;
 }

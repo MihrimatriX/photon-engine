@@ -226,10 +226,10 @@ void Application::drawMenuBar() {
         SceneNode* part = selectedNode();
         const bool has = part && part->material;
         if (ImGui::MenuItem(ICON_PLUS "  Yeni malzeme…")) openMaterialStudio();
-        ui::Tooltip("Malzeme atölyesi: sıfırdan kendi malzemenizi yapın");
+        ui::Tooltip("Malzeme atölyesi: kendi haritalarınızdan ya da hazır bir türden malzeme yapın");
         if (ImGui::MenuItem(ICON_WORKFLOW "  Düğümlerle yeni malzeme…")) openNodeStudio();
         ui::Tooltip("Dokuları, desenleri ve renkleri birbirine bağlayarak kurun");
-        if (ImGui::MenuItem(ICON_LAYERS "  Doku setinden malzeme…")) openTextureSetDialog();
+        if (ImGui::MenuItem(ICON_IMAGES "  Haritalardan malzeme (PBR)…")) newMaterialFromMaps();
         ui::Tooltip("Albedo, normal, pürüzlülük… dosyalarını tanır ve bağlar. Dosyaları ya da klasörü pencereye bırakmak da olur");
         if (ImGui::MenuItem(ICON_PALETTE "  Seçili parçanınkini atölyede aç…", nullptr, false, has)) openMaterialStudio(MaterialLibrary::presetFromMaterial(*part->material, part->name), true);
         if (ImGui::MenuItem(ICON_FOLDER_OPEN "  Malzeme dosyası aç…", materialFileImportAvailable() ? ".photonmat, .mtlx" : ".photonmat")) openMaterialFileDialog();

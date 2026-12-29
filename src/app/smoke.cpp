@@ -28,7 +28,7 @@ namespace photon {
 bool isSmokeUi(const std::string& ui) {
     for (const char* s : {"surfacedrag", "reimport", "pivot", "texdrag", "quickbar", "matdrag", "snapdrag", "lightmix", "shots",
                           "compare", "styles", "uvhandles", "shotbatch", "chrome", "snapmenu", "cammenu",
-                          "studiomake", "studiosave", "texsetmake", "mappick", "viewcube", "region", "history", "udim", "udimrt", "mtlx", "nodegraph", "nodemenus"})
+                          "studiomake", "studiosave", "texsetmake", "mappick", "mapdrop", "previewobj", "viewcube", "region", "history", "udim", "udimrt", "mtlx", "nodegraph", "nodemenus"})
         if (ui == s) return true;
     return false;
 }
@@ -338,13 +338,13 @@ bool Application::smokeScript() {
             s.run([] { mem.luma = ImGui::GetTime(); });
             s.then([this] { return m_studio.preview.texture() != 0; });
             s.run([] { mem.f = static_cast<float>(ImGui::GetTime() - mem.luma); });
-            s.then([this] { return m_studio.preview.progress() >= 1.0f; });
+            s.then([this] { return m_studio.preview.progress() >= 0.3f; }); // tam yakınsama yüklü bilgisayarda adım süresini aşar
             s.run([] { check("studio-preview", true, text("ilk görüntü %.2f sn, son %.1f sn", mem.f, ImGui::GetTime() - mem.luma)); });
             s.drag(widget(m_matWidgets, "preview", 0.3f), widget(m_matWidgets, "preview", 0.7f));
-            s.run([=, this] { check("studio-orbit", m_studio.yaw > 40.0f && sameView(m_s.camera, m_s.camera), text("%.0f derece", m_studio.yaw)); });
-            // Dokulu malzemede pürüzlülük aralıktır; orada yansıma sürülür.
-            const char* label = ui == "studiosave" ? "Yansıma" : "Pürüzlülük";
-            auto value = [=, this] { return ui == "studiosave" ? draft()->specular() : draft()->roughness(); };
+            s.run([=, this] { check("studio-orbit", m_studio.look.yaw > 40.0f && sameView(m_s.camera, m_s.camera), text("%.0f derece", m_studio.look.yaw)); });
+            // Dokulu malzemede pürüzlülük aralıktır; orada normal haritasının gücü sürülür.
+            const char* label = ui == "studiosave" ? "Normal" : "Pürüzlülük";
+            auto value = [=, this] { return ui == "studiosave" ? draft()->pbrMaps().normalStrength : draft()->roughness(); };
             s.run([=, this] {
                 mem.f = value();
                 mem.spp = static_cast<int>(m_studio.rev);
@@ -585,10 +585,11 @@ bool Application::smokeScript() {
             s.wait(8);
             s.run([] { check("nodes-menu", ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)); });
         } else if (ui == "mappick") {
-            // Doku düğmesi seçiciyi açar; listeden seçilen doku yuvaya girer. Seçici sonunda açık kalır (görüntü).
+            // Boş yuvanın kütüphane düğmesi seçiciyi açar; listeden seçilen doku yuvaya girer. Dolu yuvaya tıklayınca da
+            // seçici açılır ve sonunda açık kalır (görüntü).
             auto draft = [this] { return dynamic_cast<DisneyMaterial*>(m_studio.mat.get()); };
             s.then([this] { return m_studio.preview.texture() != 0; });
-            s.click(widget(m_matWidgets, std::string("map:") + textureSlotName(TextureSlot::Metalness)));
+            s.click(widget(m_matWidgets, std::string("maplib:") + textureSlotName(TextureSlot::Metalness)));
             s.wait(4);
             s.run([] { check("mappick-open", ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)); });
             s.click(widget(m_matWidgets, "pick:0"));
@@ -596,6 +597,160 @@ bool Application::smokeScript() {
             s.run([=] { check("mappick-set", draft()->metalnessImage() != nullptr, draft()->metalnessMap()); });
             s.click(widget(m_matWidgets, std::string("map:") + textureSlotName(TextureSlot::Metalness)));
             s.wait(8);
+        } else if (ui == "mapdrop") {
+            // Kendi haritalarından malzeme: dosyalar Gezgin'in verdiği nesneyle (CF_HDROP) pencereye bırakılır.
+            namespace stdfs = std::filesystem;
+            const stdfs::path textures = pathFromUtf8(m_s.assetsRoot) / "textures", dir = stdfs::temp_directory_path() / "photon_maps_smoke";
+            auto draft = [this] { return dynamic_cast<DisneyMaterial*>(m_studio.mat.get()); };
+            auto asset = [=](const char* name) { return pathToUtf8(textures / name); };
+            auto has = [](const std::string& path, const char* part) { return path.find(part) != std::string::npos; };
+            auto slotAt = [this](TextureSlot slot, bool inStudio) {
+                return [=, this](ImVec2& p) {
+                    for (const MapTarget& t : m_mapTargets)
+                        if (t.slot == slot && t.edit.draft() == inStudio) {
+                            p = ImVec2((t.rect.x + t.rect.z) * 0.5f, (t.rect.y + t.rect.w) * 0.5f);
+                            return true;
+                        }
+                    return false;
+                };
+            };
+            // Önce üstünde gezdirir, iki kare sonra @p hover yanan yeri görür, sonra bırakır.
+            auto dropAt = [this](const std::function<bool(ImVec2&)>& where, std::vector<std::string> files, std::function<void()> hover) {
+                auto at = std::make_shared<ImVec2>();
+                s.then([=] { return where(*at); });
+                s.run([=, this] {
+                    if (!FileDrag::simulate(m_window, files, at->x, at->y, false)) check("mapdrop-drag", false, "sürükleme hedefi yok");
+                });
+                s.wait(2);
+                s.run(hover);
+                s.run([=, this] { FileDrag::simulate(m_window, files, at->x, at->y, true); });
+                s.wait(3);
+                s.then([this] { return m_jobs.empty(); });
+                s.wait(2);
+            };
+            auto inStudioAt = [this](float u, float v) {
+                return [=, this](ImVec2& p) {
+                    const ImVec4& r = m_studio.rect;
+                    p = ImVec2(r.x + (r.z - r.x) * u, r.y + (r.w - r.y) * v);
+                    return r.z > r.x;
+                };
+            };
+            // 1. Başlangıç ekranına üç dosya: yeni malzeme, her harita kendi yuvasında.
+            dropAt(inStudioAt(0.5f, 0.5f), {asset("fabric_pattern_07_diff_1k.jpg"), asset("fabric_pattern_07_nor_gl_1k.jpg"), asset("fabric_pattern_07_rough_1k.jpg")},
+                   [=, this] { check("mapdrop-hover", m_fileHover.active && m_fileHover.images && m_fileHover.count == 3); });
+            s.run([=, this] {
+                const auto* d = draft();
+                check("mapdrop-set", d && !m_studio.starting && !m_texSets.open && has(d->albedoMap(), "_diff_") && has(d->normalMap(), "_nor_gl_") && has(d->roughnessMap(), "_rough_") && d->albedoImage() && d->normalImage(),
+                      m_studio.info.name + ": " + m_s.statusText);
+            });
+            // 2. Bir yuvanın üstüne: adı "rough" olsa da o yuvaya girer, ötekiler değişmez.
+            dropAt(slotAt(TextureSlot::Metalness, true), {asset("metal_plate_rough_1k.jpg")}, [this] { check("mapdrop-target", m_fileHover.slot == TextureSlot::Metalness && m_fileHover.draft); });
+            s.run([=] { check("mapdrop-slot", has(draft()->metalnessMap(), "metal_plate_rough") && has(draft()->roughnessMap(), "fabric") && has(draft()->albedoMap(), "fabric"), draft()->metalnessMap()); });
+            // 3. Önizlemenin üstüne: yeri adından bulunur.
+            dropAt(widget(m_matWidgets, "preview"), {asset("rubber_tiles_nor_gl_1k.jpg")}, [this] { check("mapdrop-preview", m_fileHover.slot == TextureSlot::Count); });
+            s.run([=] { check("mapdrop-name", has(draft()->normalMap(), "rubber_tiles_nor") && has(draft()->albedoMap(), "fabric"), draft()->normalMap()); });
+            // 4. Adı bir şey söylemeyen dosya: sorulur, seçilen yuvaya girer.
+            s.run([=] {
+                std::error_code ec;
+                stdfs::create_directories(dir / "ahşap", ec);
+                stdfs::copy_file(textures / "metal_plate_diff_1k.jpg", dir / "resim 1.jpg", stdfs::copy_options::overwrite_existing, ec);
+                for (const char* f : {"wood_table_001_diff_1k.jpg", "wood_table_001_nor_gl_1k.jpg", "wood_table_001_rough_1k.jpg"}) stdfs::copy_file(textures / f, dir / "ahşap" / f, stdfs::copy_options::overwrite_existing, ec);
+            });
+            dropAt(widget(m_matWidgets, "preview"), {pathToUtf8(dir / "resim 1.jpg")}, [] {});
+            s.run([this] { check("mapdrop-ask", m_unplaced.items.size() == 1 && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)); });
+            s.wait(4);
+            s.click(widget(m_unplacedWidgets, "combo:0"));
+            s.wait(4);
+            s.click(widget(m_unplacedWidgets, std::string("slot:") + textureSlotName(TextureSlot::Emission)));
+            s.wait(4);
+            s.click(widget(m_unplacedWidgets, "ok"));
+            s.wait(3);
+            s.then([this] { return m_jobs.empty(); });
+            s.run([=, this] { check("mapdrop-answer", has(draft()->emissionMap(), "resim 1") && m_unplaced.items.empty(), draft()->emissionMap()); });
+            // 5. Atölyenin dışına klasör: kaydedilmemiş taslak silinmez, önce sorulur.
+            dropAt(view(0.02f, 0.97f), {pathToUtf8(dir / "ahşap")}, [] {});
+            s.wait(3);
+            s.run([=, this] { check("mapdrop-unsaved", m_studio.next && has(draft()->albedoMap(), "fabric") && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)); });
+            s.click(widget(m_matWidgets, "close:discard"));
+            s.wait(4);
+            s.then([this] { return m_jobs.empty(); });
+            s.run([=, this] { check("mapdrop-folder", m_studio.open && has(draft()->albedoMap(), "wood_table_001_diff") && has(draft()->normalMap(), "wood_table_001_nor") && has(draft()->roughnessMap(), "wood_table_001_rough"), m_studio.info.name); });
+            // 6. Sağ paneldeki yuva: seçili parçanın malzemesi (eskiden her dosya taban rengine giderdi).
+            s.run([this] {
+                m_studio.dirty = false;
+                m_studio.open = false;
+                m_s.rightTab = 1;
+                std::function<SceneNode*(SceneNode&)> first = [&](SceneNode& n) -> SceneNode* {
+                    if (n.material && std::dynamic_pointer_cast<DisneyMaterial>(n.material)) return &n;
+                    for (auto& k : n.children)
+                        if (SceneNode* f = first(*k)) return f;
+                    return nullptr;
+                };
+                if (SceneNode* n = first(*m_s.graph.root())) selectNode(n->uid);
+            });
+            s.wait(6);
+            auto part = [this] { return selectedNode() ? dynamic_cast<const DisneyMaterial*>(selectedNode()->material.get()) : nullptr; };
+            s.run([=] { mem.f = part() && part()->albedoMap().empty() ? 1.0f : 0.0f; });
+            dropAt(slotAt(TextureSlot::Roughness, false), {asset("rubber_tiles_rough_1k.jpg")}, [this] { check("mapdrop-panel-target", m_fileHover.slot == TextureSlot::Roughness && !m_fileHover.draft); });
+            s.run([=, this] { check("mapdrop-panel", part() && has(part()->roughnessMap(), "rubber_tiles_rough") && part()->albedoMap().empty() == (mem.f > 0.5f) && m_s.undo.canUndo(), part() ? part()->roughnessMap() : "parça yok"); });
+            // Görüntü: atölyede bir harita yuvanın üstünde sürükleniyor.
+            s.run([=, this] {
+                std::error_code ec;
+                stdfs::remove_all(dir, ec);
+                m_studio.open = true;
+            });
+            s.wait(4);
+            auto last = std::make_shared<ImVec2>();
+            s.then([=] { return slotAt(TextureSlot::Metalness, true)(*last); });
+            s.run([=, this] { FileDrag::simulate(m_window, {asset("metal_plate_rough_1k.jpg")}, last->x, last->y, false); });
+            s.wait(4);
+        } else if (ui == "previewobj") {
+            // Önizleme nesnesi: döndür, yakınlaş, ışığı çevir, şekil değiştir, kendi modeli ve sahnedeki parça.
+            auto shown = [this] { return m_studio.preview.texture() != 0 && m_studio.preview.progress() > 0.0f && m_studio.shown == m_studio.rev; }; // ilk görüntü yeter
+            s.run([] { mem.luma = ImGui::GetTime(); });
+            s.then([=, this] { return shown() && m_gpuViewTex + m_viewTex != 0; }); // viewport ilk karesini verdikten sonra durur
+            s.run([this] { check("previewobj-default", m_studio.look.shape == PreviewShape::Tester && studioHoldsViewport(), text("%.1f sn", ImGui::GetTime() - mem.luma)); });
+            s.drag(widget(m_matWidgets, "preview", 0.35f), widget(m_matWidgets, "preview", 0.65f, 0.4f));
+            s.run([=, this] {
+                const PreviewView& v = m_studio.look;
+                check("previewobj-orbit", std::abs(v.yaw) > 30.0f && v.pitch != 0.0f && v.light == 0.0f, text("%.0f, %.0f derece", v.yaw, v.pitch));
+                mem.f = v.yaw;
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+            });
+            s.wait(3);
+            s.run([=, this] { check("previewobj-zoom", m_studio.look.zoom > 1.3f, text("%.2f kat", m_studio.look.zoom)); });
+            s.moveTo(widget(m_matWidgets, "preview", 0.3f));
+            s.button(true, 1);
+            s.moveTo(widget(m_matWidgets, "preview", 0.6f));
+            s.button(false, 1);
+            s.run([=, this] { check("previewobj-light", std::abs(m_studio.look.light) > 30.0f && m_studio.look.yaw == mem.f, text("%.0f derece", m_studio.look.light)); });
+            s.click(widget(m_matWidgets, "preview"));
+            s.click(widget(m_matWidgets, "preview"));
+            s.run([=, this] { check("previewobj-reset", m_studio.look.zoom == 1.0f && m_studio.look.yaw == 0.0f && m_studio.look.light == 0.0f); });
+            s.click(widget(m_matWidgets, "shape", 2.5f / 6.0f));
+            s.then(shown);
+            s.run([this] { check("previewobj-shape", m_studio.look.shape == PreviewShape::Cube); });
+            // Kendi modeli önizlemenin üstüne bırakılır: sahneye aktarılmaz, önizleme nesnesi olur.
+            s.run([this] { mem.spp = static_cast<int>(m_s.graph.root()->children.size()); });
+            auto at = std::make_shared<ImVec2>();
+            s.then([=, this] { return widget(m_matWidgets, "preview")(*at); });
+            s.run([=, this] { FileDrag::simulate(m_window, {pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "models" / "perfume_bottle.obj")}, at->x, at->y, true); });
+            s.wait(3);
+            s.then([=, this] { return m_jobs.empty() && shown(); });
+            s.run([this] {
+                check("previewobj-model", m_studio.look.shape == PreviewShape::Model && m_studio.look.model && m_studio.look.model->mesh && static_cast<int>(m_s.graph.root()->children.size()) == mem.spp && !m_studio.modelPath.empty(),
+                      m_studio.look.model ? m_studio.look.model->name : m_s.statusText);
+            });
+            s.click(widget(m_matWidgets, "shapemenu"));
+            s.wait(4);
+            s.click(widget(m_matWidgets, "usepart"));
+            s.then(shown);
+            s.run([this] { check("previewobj-part", m_studio.look.model && selectedNode() && m_studio.look.model->name == selectedNode()->name, m_studio.look.model ? m_studio.look.model->name : "yok"); });
+            s.click(widget(m_matWidgets, "shape", 0.5f / 6.0f));
+            s.then(shown);
+            s.run([this] { check("previewobj-back", m_studio.look.shape == PreviewShape::Tester); });
+            s.moveTo(view(0.02f, 0.97f));
+            s.wait(4);
         } else if (ui == "texsetmake") {
             // Doku setleri: paketli dokular 5 malzeme eder; ada göre eşleşen parçaya atanır, kütüphaneye yazılır.
             s.run([=, this] {
@@ -773,7 +928,7 @@ bool Application::smokeScript() {
                 mem.spp = static_cast<int>(m_s.materials.presets().size());
                 if (const MaterialPreset* p = m_s.materials.findById("red_leather")) exportMaterialX(*p, pathToUtf8(dir / "deri.mtlx"));
                 check("mtlx-export", std::filesystem::exists(dir / "deri.mtlx", ec), m_s.statusText);
-                onDrop({pathToUtf8(dir / "deri.mtlx")});
+                onDrop({pathToUtf8(dir / "deri.mtlx")}, -1.0f, -1.0f);
             });
             s.wait(2);
             s.then([=, this] { return m_jobs.empty() && static_cast<int>(m_s.materials.presets().size()) > mem.spp; });

@@ -30,10 +30,12 @@
 
 #include "core/image/image_io.h"
 #include "core/color/transfer.h"
+#include "core/image/tiff_reader.h"
 #include "core/platform/path.h"
 #include "core/profiling/profiler.h"
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
@@ -562,6 +564,13 @@ std::optional<Image> loadImageLDR(const std::string& path, TextureEncoding encod
                   << " for path: " << path << std::endl;
         return std::nullopt;
     }
+    if (fileIsTiff(path)) {
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        if (decodeTiffFile(path, 3, kMaxImageDim, px, w, h)) return imageFromRgb8(px.data(), w, h, encoding);
+        std::cerr << "LDR Load Error: " << (tiffSupported() ? "unreadable TIFF" : "TIFF is not supported on this platform") << " for path: " << path << std::endl;
+        return std::nullopt;
+    }
     int w = 0, h = 0, channels = 0;
     if (!stbi_info(path.c_str(), &w, &h, &channels)) {
         std::cerr << "LDR Load Error: " << stbi_failure_reason() << " for path: " << path << std::endl;
@@ -617,10 +626,19 @@ bool webpSupported() {
 #endif
 }
 
+bool isImageFile(const std::string& path) {
+    std::string e = pathToUtf8(pathFromUtf8(path).extension());
+    for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if ((e == ".tif" || e == ".tiff") && !tiffSupported()) return false;
+    const std::string all = std::string(kImageFilePatterns) + ";";
+    return e.size() > 1 && all.find("*" + e + ";") != std::string::npos;
+}
+
 bool loadRGBA8(const std::string& path, std::vector<uint8_t>& out, int& w, int& h) {
     int channels = 0;
     if (!imageFileOk(path)) return false;
     if (fileIsWebP(path)) return decodeWebPFile(path, 4, out, w, h);
+    if (fileIsTiff(path)) return decodeTiffFile(path, 4, kMaxImageDim, out, w, h);
     uint8_t* data = stbi_load(path.c_str(), &w, &h, &channels, 4);
     if (!data) return false;
     if (!imageDimsOk(w, h)) {

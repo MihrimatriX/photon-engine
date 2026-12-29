@@ -424,6 +424,12 @@ MaterialPreset mergeTextureSet(MaterialPreset current, const TextureSet& set) {
     return current;
 }
 
+TextureSlot slotForRole(TextureRole role) {
+    for (int i = 0; role != TextureRole::Unknown && i < static_cast<int>(TextureSlot::Count); ++i)
+        if (const auto s = static_cast<TextureSlot>(i); s != TextureSlot::Specular && textureSlotSuits(s, role)) return s;
+    return TextureSlot::Count;
+}
+
 bool textureSlotSuits(TextureSlot slot, TextureRole role) {
     using S = TextureSlot;
     using R = TextureRole;
