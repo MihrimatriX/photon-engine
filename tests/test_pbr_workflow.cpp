@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "core/image/image_io.h"
+#include "core/image/tiff_reader.h"
 #include "core/platform/path.h"
 #include "core/math/frame.h"
 #include "geometry/sphere.h"
@@ -18,7 +19,9 @@
 #include "scene/texture_slots.h"
 
 #include <cmath>
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <random>
 
 using namespace photon;
@@ -259,6 +262,19 @@ TEST(PbrWorkflow, TextureNamesFromTheUsualLibraries) {
                           Case{"Chair_MaskMap.png", R::MaskMap, "chair"},
                           Case{"vd3kaegs_4K_Albedo.jpg", R::BaseColor, "vd3kaegs"}, // Megascans
                           Case{"TexturesCom_Brick_height_S.tif", R::Displacement, "textures com brick"},
+                          Case{"rough_final.png", R::Roughness, ""}, // elle adlandırılmış
+                          Case{"albedo_4k.png", R::BaseColor, ""},
+                          Case{"Normal (1).png", R::Normal, "1"},
+                          Case{"wood_normal2.png", R::Normal, "wood"},
+                          Case{"wood_normalmap.png", R::Normal, "wood"},
+                          Case{"robot_albedo_body.png", R::BaseColor, "robot body"},
+                          Case{"robot_ao_body_2k.png", R::AO, "robot body"},
+                          Case{"wood_roughness_01.png", R::Roughness, "wood 01"},
+                          Case{"kapak_pürüzlülük.png", R::Roughness, "kapak"},
+                          Case{"kapak_renk_son.png", R::BaseColor, "kapak"},
+                          Case{"metal_2k.jpg", R::Unknown, "metal"}, // malzemenin adı
+                          Case{"rough_wood.jpg", R::Unknown, "rough wood"},
+                          Case{"robot_arm_left.png", R::Unknown, "robot arm left"},
                           Case{"metal_plate.jpg", R::Unknown, "metal plate"}, // görev değil, ad
                           Case{"brushed_metal_dark.jpg", R::Unknown, "brushed metal dark"}}) {
         std::string stem;
@@ -591,4 +607,127 @@ TEST(TextureSlots, WorkflowSwitchKeepsLook) {
     EXPECT_EQ(d.albedoMap(), map);
     EXPECT_FLOAT_EQ(d.metallic(), 1.0f);
     EXPECT_NEAR(d.eval(wo, wi, facing()).g, before.g, before.g * 0.01f);
+}
+
+// ── Kullanıcının bıraktığı haritalar ─────────────────────────────────────
+
+TEST(OwnMaps, AssignsDroppedFilesToOneMaterial) {
+    // Substance dışa aktarması.
+    MapAssignment a = assignMaps({"x/Robot_BaseColor.png", "x/Robot_Metallic.png", "x/Robot_Normal_DirectX.png", "x/Robot_Roughness.png", "x/Robot_AO.png"});
+    EXPECT_EQ(a.materials, 1);
+    EXPECT_EQ(a.set.name, "robot");
+    EXPECT_EQ(a.set.files.size(), 5u);
+    EXPECT_TRUE(a.unplaced.empty());
+    EXPECT_TRUE(a.set.normalDirectX && a.set.normalFromName);
+
+    // Ortak adı olmayan dosyalar da tek malzemedir; tanınmayan sorulmak üzere ayrılır.
+    a = assignMaps({"x/albedo.png", "x/my_normal.png", "x/rough_final.png", "x/resim 1.png"});
+    EXPECT_LE(a.materials, 1);
+    EXPECT_TRUE(a.set.find(TextureRole::BaseColor) && a.set.find(TextureRole::Normal) && a.set.find(TextureRole::Roughness));
+    ASSERT_EQ(a.unplaced.size(), 1u);
+    EXPECT_EQ(a.unplaced[0], "x/resim 1.png");
+
+    // İki tam set tek malzeme değildir.
+    a = assignMaps({"x/Wood_Color.png", "x/Wood_Normal.png", "x/Metal_Color.png", "x/Metal_Normal.png"});
+    EXPECT_EQ(a.materials, 2);
+
+    // Her tanınan görevin bir yuvası var; paketli haritalar için ilk uygun yuva.
+    EXPECT_EQ(slotForRole(TextureRole::BaseColor), TextureSlot::Albedo);
+    EXPECT_EQ(slotForRole(TextureRole::Glossiness), TextureSlot::Roughness);
+    EXPECT_EQ(slotForRole(TextureRole::AO), TextureSlot::Ao);
+    EXPECT_EQ(slotForRole(TextureRole::Unknown), TextureSlot::Count);
+    for (int r = 1; r < static_cast<int>(TextureRole::Count); ++r) EXPECT_NE(slotForRole(static_cast<TextureRole>(r)), TextureSlot::Count) << textureRoleName(static_cast<TextureRole>(r));
+}
+
+// Adı bir şey söylemeyen dosyanın görevi görüntüsünden: uygulamanın kendi haritalarının hepsinde sınanır.
+TEST(OwnMaps, GuessesNormalAndColorFromThePicture) {
+    int checked = 0;
+    for (const std::string& f : imagesInFolder(PHOTON_ASSETS_DIR "/textures")) {
+        const TextureRole role = textureRoleFromName(f);
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        ASSERT_TRUE(loadMapPixels(f, px, w, h)) << f;
+        const TextureRole guess = guessTextureRole(px.data(), w, h);
+        if (role == TextureRole::Normal) EXPECT_EQ(guess, TextureRole::Normal) << f;
+        else if (role == TextureRole::Roughness) EXPECT_EQ(guess, TextureRole::Unknown) << f << ": gri harita sorulur";
+        else EXPECT_NE(guess, TextureRole::Normal) << f;
+        ++checked;
+    }
+    EXPECT_GE(checked, 15);
+    const std::vector<uint8_t> gray(64 * 64 * 4, 128), blue = [] {
+        std::vector<uint8_t> v;
+        for (int i = 0; i < 64 * 64; ++i) v.insert(v.end(), {40, 60, 220, 255}); // mavi boya normal haritası değildir
+        return v;
+    }();
+    EXPECT_EQ(guessTextureRole(gray.data(), 64, 64), TextureRole::Unknown);
+    EXPECT_EQ(guessTextureRole(blue.data(), 64, 64), TextureRole::BaseColor);
+    EXPECT_EQ(guessTextureRole(nullptr, 0, 0), TextureRole::Unknown);
+}
+
+TEST(OwnMaps, ReadsFloatMapsForThePreview) {
+    TempDir dir;
+    Image img(4, 4);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) img.setPixel(x, y, Color3f(0.5f, 0.5f, 0.5f));
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    for (const auto& [name, expected] : {std::pair<const char*, int>{"a_roughness.exr", 128}, {"a_basecolor.exr", 188}}) { // sayı olduğu gibi, renk sRGB
+        const std::string file = dir.str() + "/" + name;
+        ASSERT_TRUE(saveImageEXR(img, file));
+        ASSERT_TRUE(loadMapPixels(file, px, w, h)) << name;
+        EXPECT_EQ(w, 4);
+        EXPECT_NEAR(px[0], expected, 1) << name;
+    }
+    EXPECT_FALSE(loadMapPixels(dir.str() + "/yok.exr", px, w, h));
+    EXPECT_FALSE(loadMapPixels(dir.str() + "/yok.png", px, w, h));
+}
+
+TEST(OwnMaps, ReadsTiff) {
+    if (!tiffSupported()) GTEST_SKIP() << "TIFF yalnız Windows'ta";
+    // Sıkıştırılmamış, 2x2, RGB, küçük uçlu TIFF: üst satır kırmızı yeşil, alt satır mavi beyaz.
+    TempDir dir;
+    std::vector<uint8_t> f = {'I', 'I', 42, 0, 8, 0, 0, 0};
+    auto u16 = [&](unsigned v) { f.push_back(v & 255u), f.push_back((v >> 8) & 255u); };
+    auto u32 = [&](unsigned v) { u16(v & 0xFFFFu), u16(v >> 16); };
+    struct Tag { unsigned id, type, count, value; };
+    constexpr unsigned kTags = 10, kBits = 8 + 2 + kTags * 12 + 4, kPixels = kBits + 6;
+    u16(kTags);
+    for (const Tag& t : {Tag{256, 3, 1, 2}, {257, 3, 1, 2}, {258, 3, 3, kBits}, {259, 3, 1, 1}, {262, 3, 1, 2}, {273, 4, 1, kPixels}, {277, 3, 1, 3}, {278, 3, 1, 2}, {279, 4, 1, 12}, {284, 3, 1, 1}}) {
+        u16(t.id), u16(t.type), u32(t.count), u32(t.value);
+    }
+    u32(0);
+    for (int i = 0; i < 3; ++i) u16(8);
+    f.insert(f.end(), {255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255});
+    const std::string file = dir.str() + "/kılıf_basecolor.tif"; // adında Türkçe harf
+    std::ofstream(pathFromUtf8(file), std::ios::binary).write(reinterpret_cast<const char*>(f.data()), static_cast<std::streamsize>(f.size()));
+
+    EXPECT_TRUE(fileIsTiff(file) && isImageFile(file));
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    ASSERT_TRUE(loadMapPixels(file, px, w, h));
+    ASSERT_EQ(w, 2);
+    ASSERT_EQ(h, 2);
+    EXPECT_EQ(std::vector<uint8_t>(px.begin(), px.end()), (std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255}));
+
+    // Malzemede PNG ile aynı yönde: aynı görüntünün ikisi de aynı pikselleri vermeli.
+    const std::string png = dir.str() + "/ayni.png";
+    ASSERT_TRUE(saveRGBA8PNG(px.data(), 2, 2, png, false));
+    const auto a = loadImageLDR(file, TextureEncoding::SRGB), b = loadImageLDR(png, TextureEncoding::SRGB);
+    ASSERT_TRUE(a && b);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 2; ++x) {
+            const Color3f p = a->getPixel(x, y), q = b->getPixel(x, y);
+            EXPECT_NEAR(p.r, q.r, 1e-3f);
+            EXPECT_NEAR(p.g, q.g, 1e-3f);
+            EXPECT_NEAR(p.b, q.b, 1e-3f);
+        }
+
+    // Bozuk dosya: hata, çökme değil.
+    std::ofstream(pathFromUtf8(file), std::ios::binary).write(reinterpret_cast<const char*>(f.data()), 40);
+    EXPECT_FALSE(loadMapPixels(file, px, w, h));
+}
+
+TEST(OwnMaps, KnowsImageFiles) {
+    for (const char* f : {"a.png", "a.JPG", "a.tif", "a.TIFF", "a.psd", "a.exr", "a.hdr", "a.webp", "a.tga"}) EXPECT_TRUE(isImageFile(f)) << f;
+    for (const char* f : {"a.obj", "a", "png", "a.png.txt", ".png/a"}) EXPECT_FALSE(isImageFile(f)) << f;
 }

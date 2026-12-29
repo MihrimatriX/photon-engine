@@ -4,6 +4,7 @@
 
 #include "scene/material_library.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,22 @@ struct TextureSet {
 /// dosya varsa çözünürlüğü yüksek olan kalır; OpenGL ve DirectX normali birlikteyse OpenGL alınır. UDIM karoları
 /// tek dosya sayılır (yolu "<UDIM>" desenidir).
 std::vector<TextureSet> recognizeTextureSets(const std::vector<std::string>& paths);
+
+/// Tek bir malzemeye bırakılan haritalar: görevleri adlarından. @p unplaced: adı bir şey söylemeyen ya da görevi
+/// dolu olan dosyalar (kullanıcıya sorulur). @p materials: kendi başına bir malzeme eden set sayısı; 1'den
+/// büyükse dosyalar tek malzemenin değildir.
+struct MapAssignment {
+    TextureSet set;
+    std::vector<std::string> unplaced;
+    int materials = 0;
+};
+MapAssignment assignMaps(const std::vector<std::string>& paths);
+
+/// Haritanın göstermek ve tanımak için 8-bit pikselleri (EXR ve HDR dahil; UDIM setinde ilk karo).
+bool loadMapPixels(const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h);
+/// Adı bir şey söylemeyen haritanın görevi, görüntüsünden: birim vektörler Normal, renkli görüntü BaseColor. Gri
+/// harita pürüzlülük, AO ya da yükseklik olabilir: Unknown.
+TextureRole guessTextureRole(const uint8_t* rgba, int w, int h);
 
 /// Klasördeki resim dosyaları (alt klasörlere inmez), ada göre sıralı.
 std::vector<std::string> imagesInFolder(const std::string& folder);

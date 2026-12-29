@@ -19,6 +19,11 @@
 
 namespace photon {
 
+/// Doku olarak okunabilen dosyalar: dosya penceresi süzgeci, bırakılan dosyalar ve klasör taraması aynı listeyi
+/// kullanır. PSD'nin birleştirilmiş görüntüsü okunur; TIFF yalnız Windows'ta.
+inline constexpr const char* kImageFilePatterns = "*.png;*.jpg;*.jpeg;*.tga;*.tif;*.tiff;*.psd;*.bmp;*.webp;*.exr;*.hdr";
+bool isImageFile(const std::string& path);
+
 /// How the 8-bit values of an LDR file map to numbers.
 enum class TextureEncoding {
     SRGB,   ///< Color: base color, emission. Decoded with the sRGB EOTF.
@@ -94,7 +99,7 @@ std::optional<Image> loadImageEXR(const std::string& path);
 /// Bu derleme WebP okuyabiliyor mu (libwebp)? WebP dosyaları uzantıdan değil imzadan tanınır.
 bool webpSupported();
 
-/// Load an 8-bit PNG/JPG/TGA/BMP (and, when built with libwebp, WebP) file. Fails for .hdr (use
+/// Load a PNG/JPG/TGA/BMP/PSD (on Windows also TIFF; when built with libwebp, WebP) file as 8 bits. Fails for .hdr (use
 /// loadImageHDR).
 std::optional<Image> loadImageLDR(const std::string& path,
                                   TextureEncoding encoding = TextureEncoding::SRGB);

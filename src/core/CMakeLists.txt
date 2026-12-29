@@ -17,6 +17,7 @@ target_sources(photon_core PRIVATE
     image/histogram.cpp
     image/image.cpp
     image/image_io.cpp
+    image/tiff_reader.cpp
     image/udim.cpp
     image/cryptomatte.cpp
     image/tone_mapping.cpp
@@ -51,6 +52,9 @@ target_include_directories(photon_core SYSTEM
 )
 
 target_link_libraries(photon_core PRIVATE photon_build_flags)
+if(WIN32)
+    target_link_libraries(photon_core PRIVATE windowscodecs ole32) # TIFF: Windows'un görüntü çözücüsü
+endif()
 
 if(PHOTON_WEBP_FOUND)
     target_link_libraries(photon_core PRIVATE webpdecoder)
