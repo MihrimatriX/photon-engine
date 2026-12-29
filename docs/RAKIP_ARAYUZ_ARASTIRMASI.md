@@ -25,9 +25,10 @@ erişime kapalıydı: kullanıcı memnuniyeti hakkında yeterli veri yok.
 | Konu | Kimde güçlü | Durum | Bizdeki karşılığı |
 |---|---|---|---|
 | Malzemeyi parçaya sürükleme, bırakmadan önizleme | KeyShot | Yapıldı | Sürükleme vardı; imleç parçanın üstündeyken malzeme artık render'da görünür. |
-| Kendi malzemesini yapma | KeyShot, Marmoset | Yapıldı | Malzeme atölyesi: 14 başlangıç, canlı önizleme (top, küp, levha, halka), geri al, kütüphaneye kaydetme. |
+| Kendi malzemesini yapma | KeyShot, Marmoset | Yapıldı | Malzeme atölyesi: kendi haritalarından, 14 hazır türden ya da boş; canlı önizleme, geri al, kütüphaneye kaydetme. |
 | PBR iş akışları | Marmoset | Yapıldı | Metal/Pürüzlülük ve Specular/Parlaklık; kanal, aralık, ters, OpenGL/DirectX normali; her yuvaya doku. |
-| Doku setinden malzeme | Marmoset, KeyShot | Yapıldı | Görev dosya adından bulunur (Substance, Poly Haven, ambientCG, Megascans, ORM/ARM/MaskMap). |
+| Kendi haritalarını bırakıp malzeme yapma | Marmoset, KeyShot | Yapıldı | Dosyalar ya da klasör pencereye bırakılır; görev adından bulunur (Substance, Poly Haven, ambientCG, Megascans, ORM/ARM/MaskMap), bulunamazsa sorulur. Yuvanın üstüne bırakılan harita o yuvaya girer, hedef önceden yanar. |
+| Malzeme önizleme nesnesi | Marmoset, KeyShot | Yapıldı | Test objesi, küre, küp, levha, halka, kullanıcının modeli ya da sahnedeki parça; döndürme, yakınlaşma, ışığı çevirme. |
 | Malzemeyi başkasına verme | KeyShot (`.kmp`) | Yapıldı | `.photonmat` (dokular içinde) ve MaterialX: OpenPBR yazar; OpenPBR, Standard Surface, glTF, UsdPreviewSurface ve Disney okur. |
 | UV'yi ve dokuyu görme, elle yerleştirme | V-Ray, KeyShot | Yapıldı | UV penceresi (U), UV kontrol deseni, dokuyu modelde sürükleme (D), UV'siz parçaya izdüşüm. |
 | Sahneye yerleştirme | Lumion | Yapıldı | Etiketli hızlı çubuk, hizalama, dizi, akıllı kılavuz, ölçü. Yüzeye oturtma vardı. |

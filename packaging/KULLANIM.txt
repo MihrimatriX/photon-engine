@@ -36,10 +36,17 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
     önbellek için Alembic önerilir; dokuları "gömülü" (embed media) aktarmak yol sorununu önler.
 
   Kendi malzemeniz
-  - Malzeme panelinde "Yeni malzeme": bir türle ya da boş başlayın, sağda ayarlayın, solda canlı görün,
-    "Kütüphaneye kaydet" deyin. Her ayarın yanındaki resim düğmesi o ayara doku bağlar.
-  - Yanındaki ok > "Doku setinden…": klasörü seçin; renk, normal, pürüzlülük, metalik, AO, opaklık haritaları
-    dosya adından tanınır (ORM / ARM / MaskMap paketleri dahil).
+  - En kısa yol: albedo, normal, pürüzlülük, metalik, AO… dosyalarınızı ya da klasörünü pencereye bırakın. Her
+    harita adından tanınıp yuvasına yerleşir (ORM / ARM / MaskMap paketleri dahil); sonra "Kütüphaneye kaydet".
+  - Ya da Malzeme panelinde "Yeni malzeme" > "Haritaları seç…": dosyaların hepsini birden seçin.
+    "Boş PBR malzeme" boş yuvalarla, hazır türler dolu bir malzemeyle başlatır.
+  - Bir haritayı belli bir yuvaya koymak için o satırın üstüne bırakın (satır yanar) ya da "Dosya seç…" deyin.
+    Dolu yuvadaki resme tıklayınca harita değişir; resmi başka yuvaya sürüklemek de olur.
+  - Adından anlaşılmayan haritanın hangi yuvaya gireceği sorulur.
+  - Okunan dosyalar: PNG, JPG, TGA, TIFF, PSD, BMP, WebP, EXR, HDR.
+  - Önizleme: sürükle: döndür, tekerlek: yakınlaş, sağ tuşla (ya da Shift ile) sürükle: ışığı çevir, çift tık: başa
+    dön. Altındaki listeden test objesi, küre, küp, levha ya da halka seçilir. Klasör düğmesi kendi modelinizi ya da
+    sahnedeki seçili parçayı önizleme nesnesi yapar; modeli önizlemenin üstüne bırakmak da yeter.
   - Düğümler (atölyenin üstündeki sekme): dokuları ve desenleri birbirine bağlayarak malzeme kurun.
     Sağ tık, çift tık ya da Boşluk: düğüm ekle. Uçtan uca sürükle: bağla; boşa bırakınca takılacak düğüm sorulur.
     Dolu girişten çekmek bağı koparır, bağa sağ tık araya düğüm ekler. Tekerlek: yakınlaş, orta/sağ fare: kaydır,

@@ -87,16 +87,20 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 ![Malzeme atölyesi](docs/screenshots/malzeme-atolyesi.png)
 ![Düğüm grafiği](docs/screenshots/malzeme-dugumleri.png)
 
-- **Malzeme atölyesi:** 14 başlangıçtan biriyle (plastik, metal, araç boyası, cam, ahşap, kumaş...) ya da boş
-  başlayın; top, küp, levha ya da halka üzerinde canlı önizleyip kütüphaneye kaydedin. Seçili parçanın ya da
-  hazır bir malzemenin kopyası da düzenlenebilir.
+- **Kendi haritalarınızdan:** albedo, normal, pürüzlülük, metalik, AO... dosyalarını ya da klasörünü pencereye
+  bırakın (ya da **Haritaları seç…** ile hepsini birden seçin). Her harita adından tanınıp yuvasına yerleşir
+  (Substance, Poly Haven, ambientCG, Megascans, Unreal, Unity; paketli **ORM / ARM / MaskMap** dahil). Bir yuvanın
+  üstüne bırakılan harita o yuvaya girer; sürüklerken hedef yuva yanar. Adı bir şey söylemeyen harita sorulur.
+  PNG, JPG, TGA, TIFF, PSD, BMP, WebP, EXR ve HDR okunur (TIFF yalnız Windows'ta). Birden çok malzemenin
+  haritaları birlikte bırakılırsa hangilerinin kurulacağı sorulur ve ada göre eşleşen parçalara atanır.
+- **Malzeme atölyesi:** haritalarınızla, 14 hazır türden biriyle (plastik, metal, araç boyası, cam, ahşap, kumaş...)
+  ya da boş başlayıp kütüphaneye kaydedin. Seçili parçanın ya da hazır bir malzemenin kopyası da düzenlenebilir.
+- **Önizleme nesnesi:** katlı bir test objesi, küre, küp, levha, halka, **kendi modeliniz** ya da sahnedeki seçili parça.
+  Sürükleyince döner, tekerlekle yakınlaşır, sağ tuşla (ya da Shift ile) sürükleyince ışık döner.
 - **İki PBR iş akışı:** Metal/Pürüzlülük ve Specular/Parlaklık. Taban rengi, metalik, pürüzlülük, yansıma,
   geçirgenlik, opaklık, normal, kabartma, AO, yer değiştirme, vernik, anizotropi, kumaş, SSS ve ışıma yuvalarına
   doku konur. Tek değerli haritalarda **kanal** (R, G, B, A), **ters** ve **aralık**; normalde şiddet ve
   **OpenGL / DirectX** yönü seçilir.
-- **Doku setinden malzeme:** klasörü ya da dosyaları seçin; haritaların görevi dosya adından bulunur (Substance,
-  Poly Haven, ambientCG, Megascans, Unreal, Unity; paketli **ORM / ARM / MaskMap** dahil). Birden çok set ada göre
-  eşleşen parçalara tek adımda atanır.
 - **Düğüm grafiği:** atölyede **Düğümler**'e geçin; doku, desen (gürültü, hücre, tuğla, örgü, çizik...), renk ve
   değer düğümlerini bağlayarak malzeme kurun. Her düğümde canlı küçük resim, sağ tıkla aranabilir ekleme menüsü
   ve hazır grafikler (tuğla, parke, mermer, terrazzo, aşınmış boya, pas, karbon...) var. Dokulu bir malzeme de
@@ -453,7 +457,7 @@ arayüzü çizip ekran görüntüsü alır ve çıkar (görsel regresyon için).
    zemine oturtulur, kamera kadrajlanır, varsayılan stüdyo ışıkları kurulur. Dosya → Son dosyalar.
 2. **Kütüphane → Malzeme**'den bir küreyi viewport'taki parçanın üzerine bırakın (ya da parçayı seçip çift tıklayın).
    MaterialX (`.mtlx`) ya da `.photonmat` dosyası bırakılırsa malzemeleri kütüphaneye eklenir.
-   Kendi malzemeniz için kütüphanedeki **Yeni malzeme**'ye basın; yanındaki okta doku setinden kurma ve dosyadan açma var.
+   Kendi malzemeniz için PBR haritalarınızı pencereye bırakın ya da kütüphanedeki **Yeni malzeme**'ye basın.
 3. **Kütüphane → Ortam / Stüdyo** ile aydınlatmayı değiştirin. Ortamı **Özellikler → Ortam**'dan döndürün.
 4. Parçayı tıklayıp **W / E / R** ile taşıyın, döndürün, ölçekleyin (Ctrl+tık ile birden çok nesne;
    Ctrl basılıyken adımlı). Nesneyi başka bir nesnenin üstüne koymak için araç çubuğundaki **yüzeye oturarak

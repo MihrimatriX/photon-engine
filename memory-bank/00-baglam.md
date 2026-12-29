@@ -195,6 +195,11 @@ Her çalışma oturumunun sonunda iki şey güncellenir: aşağıdaki "Kaldığ�
   - Shader değişince `scripts/compile_shaders.ps1`; ilk çalıştırma sürücünün derlemesi yüzünden bir kez yavaştır.
   - GPU çekirdeklerinin sürücü derlemesi ~27 sn'dir ve neredeyse tamamı `shade` çekirdeğidir (koşut derlemenin faydası yok). NVIDIA'nın önbelleği program dosyasına bağlıdır, her derlemede sıfırlanır; bu yüzden `KernelCache` (`engine/vulkan_kernel_cache.*`) derlenmiş çekirdekleri `gpu_cache`'e yazar (ilk çalıştırma 29.5 → 2.3 sn). Hazırlık sürerken CPU çizer (`RenderDevice::prepare`).
   - Bölge render çekirdekleri değiştirmez: `CropCamera` alt dikdörtgenin ışınlarını tam karedekiyle aynı üretir.
+- **2026-12-29 (oturum 21 devamı):**
+  - Kullanıcı: kendi haritalarını Marmoset gibi atıp malzeme yapamıyor; önizlemede 3B test objesi istiyor. Yapılan F4.43.
+  - Neden: Gezgin'den sürüklerken ImGui'nin imleci -FLT_MAX'tır, `processDrops` ise `NewFrame`'den önce `io.MousePos` okuyordu; atölyeye ya da yuvaya bırakılan dosya hiç tanınmıyor, seçili parçanın taban rengine gidiyordu. Duman testleri olayı doğrudan `onDrop`'a verdiği için görmemişti; `FileDrag::simulate` artık Windows'un nesnesini (CF_HDROP) kayıtlı hedefe verir.
+  - Aynı oturumda bulunan eski hata: atölye odaktayken viewport'un durması GPU ton eşlemede çalışmıyordu (`m_viewTex` boş kalıyor).
+  - Tuzak: `SHCreateDataObject`'e klasörsüz tam PIDL verilince CF_HDROP boş gelir; `IShellItemArray` → `BHID_DataObject` kullan.
 - **Sıradaki adımlar:**
   - Adım 4 sürüyor: STEP/IGES, Rhino .3dm, varyasyonlar, etiketler, malzeme şablonları ve patlatılmış görünüm tamam; kütüphane büyütme (F4.30) yapıldı; sıradaki adaylar: ilk açılışta örnek sahne + kısa rehber, ürün sunum kamera hazırları / turntable sihirbazı. CAD'de kalanlar F4.20, varyasyonlarda F4.23, etiketlerde F4.25, şablonlarda F4.27, patlatmada F4.29, kütüphanede F4.31.
   - Adım 2 tamam (OpenUSD, şekilli ışıklar, MaterialX, OCIO/ACES 2, glTF, OpenVDB, Hydra). Adım 3 (GPU hızı) donanım yükseltmesinden sonra. Hydra'da kalanlar F7.24. glTF'te kalanlar F7.20 (KTX2, emisyon dokusu, varyant seçimi, animasyon). MaterialX'te kalanlar F7.17 (3B düğümler için vuruş başına değerlendirme), renk yönetiminde kalanlar F7.19 (cICP/ICC, ACEScg render uzayı). Mesh yayıcılar hâlâ çift yüzlü.

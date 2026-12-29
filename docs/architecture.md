@@ -546,6 +546,15 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   kadar tam kaliteyi bellekte hesaplar; dosyaya yalnız kaydederken ve parçaya uygularken yazılır.
   Bağlanan yuvada çarpan duran ayarlar nötre alınır (`openGraphSlot`), bağ kalkınca katman kapanır (`closeGraphSlot`).
   Sınır: konum, normal ve eğrilik girdileri, 3B gürültü ve komşu piksel isteyen işlemler (bulanıklaştırma) yok.
+- **Dosya bırakma** (`app/file_drag.*`, `app/ui_material_maps.cpp`, F4.43): GLFW yalnız bırakma anını bildirir ve o
+  karede ImGui'nin imleci hâlâ pencerenin dışındadır; bırakılan yer bu yüzden ImGui'den okunmaz. Pencere kendi OLE
+  hedefini (`IDropTarget`) kurar: sürükleme boyunca konum ve dosyalar gelir (`onFileHover`), hedef yuva önceden yanar.
+  Yönetici olarak açılmış uygulamada ve öteki sistemlerde GLFW'nin olayı kullanılır, konum `glfwGetCursorPos`'tan.
+  Çizilen her yuva `addMapTarget` ile yerini yazar; `processDrops` bir önceki karenin yerlerine bakar. Görev sırası:
+  üstündeki yuva → addaki görev (`assignMaps`) → görüntüden normal ya da renk (`guessTextureRole`) → kullanıcıya sor.
+- **Önizleme nesnesi** (`app/material_preview.*`): nesne sahnede durur; döndürürken kamera, ışıklar ve fon birlikte
+  döner, böylece ağ ve BVH girdisi sürüklerken yeniden kurulmaz ve ışık bakışa göre sabit kalır. Kullanıcının modeli
+  tek ağa birleşir, 2 birime sığdırılır, UV'si yoksa kutu izdüşümü alır.
 - `DisneyMaterial::loadMap` aynı dosyayı kullanan malzemelere aynı `Image`'ı verir (zayıf işaretçili
   süreç önbelleği; görüntüler yüklendikten sonra değişmez).
 - Normal haritası (F5.3): pertürbe edilmiş normal bakış yönünün arkasına düşerse bakışa doğru bükülür
