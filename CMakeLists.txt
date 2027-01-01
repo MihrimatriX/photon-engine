@@ -745,6 +745,7 @@ if(PHOTON_BUILD_PYTHON_C)
     add_library(photon_c SHARED src/python/photon_c.cpp)
     target_include_directories(photon_c PUBLIC "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(photon_c PRIVATE photon_scene photon_engine photon_core photon_build_flags)
+    target_compile_definitions(photon_c PRIVATE PHOTON_VERSION="${PROJECT_VERSION}")
     photon_copy_oidn_dlls(photon_c)
 endif()
 

@@ -63,9 +63,6 @@ bool isProjectPath(const std::string& path);
 
 struct ProjectData;
 
-/// Kameranın proje JSON'u (scene_ops.cpp): projede, kayıtlı kameralarda ve varyasyonlarda ortak.
-nlohmann::json cameraJson(const OrbitCamera& c);
-void readCamera(const nlohmann::json& j, OrbitCamera& c);
 /// Toplu render özeti: "3 görüntü render edildi" ya da "Toplu render durdu: 1 / 3 ..." (looks.cpp).
 std::string batchSummary(const AppState::RenderBatch& b);
 /// Örnek etiket görüntüsü (saydam kenarlı rozet, 512×256 PNG): --ui labels denemesi ve belgeler için.
@@ -451,7 +448,6 @@ public:
     void placeSelectionOnGround();
     void applyCameraPreset(const char* id);
     CameraParams cameraParams() const;
-    CameraParams cameraParamsFor(const OrbitCamera& c) const;
     /// pickAt gibi ama @p skip kümesindeki düğümlerin (sürüklenen nesnenin) arkasına bakar; hiçbir
     /// yüzey yoksa zemin düzlemi (y = 0). Yüzeye oturarak taşıma için.
     bool pickSurfaceExcluding(float u, float v, const std::unordered_set<uint64_t>& skip, Vec3f& point, Vec3f& normal);
@@ -472,9 +468,10 @@ public:
     void drawCompositionGuides(const ImVec2& origin, const ImVec2& size);
     /// Gerçek zamanlı modun girdileri: ortam/LUT önbellekten, ışıklar ve zemin her kare.
     void prepareRealtime(const AABB& sceneBounds);
-    void saveProjectAs();
-    void savePackageAs();
-    void saveProject();
+    /// Kaydetme işlevleri: dosya penceresi iptal edildiyse ya da yazılamadıysa false.
+    bool saveProjectAs();
+    bool savePackageAs();
+    bool saveProject();
     void openProjectDialog();
     /// @p recovery: otomatik kayıt dosyası açılıyor; belge asıl dosyasına bağlanır ve
     /// kaydedilene kadar kaydedilmemiş sayılır, son dosyalara eklenmez.
@@ -626,6 +623,7 @@ private:
     void drawImageProps();
     void drawImageSettings();
     void drawRenderDialog();
+    void drawRemoteRenderPopup();
     void drawAboutWindows();
     void drawDocumentDialogs();
     void drawCommandPalette();
@@ -643,6 +641,8 @@ private:
     bool m_cleanExit = false;       ///< run() istisnayla düşerse kurtarma dosyası kalmalı
     bool m_quitConfirmed = false;
     std::function<void()> m_pendingDiscard;
+    std::vector<std::string> m_saveWarnings; ///< son kaydın uyarıları (pakete girmeyen dosyalar)
+    bool m_remoteRenderOpen = false;         ///< "Başka bilgisayarda render et" penceresi bu kare açılsın
     bool textureSlot(const char* label, std::string& path);
 
     // ── ui_material.cpp: malzeme düzenleyici ──

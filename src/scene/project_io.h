@@ -25,6 +25,7 @@ struct ProjectData {
     std::vector<LightDesc> lights;
     std::vector<CameraTrack> cameraTracks; ///< Kamera animasyonları (anahtar kareler)
     std::vector<Look> looks;               ///< Varyasyonlar (renk seçenekleri, model setleri; look.h)
+    std::string writer; ///< okunan dosyayı yazan program ("PhotonEngine 0.6.0"); 0.5.1 ve öncesinde boş. Yazarken bu sürüm.
 };
 
 /// Paketleme (package.cpp) için yazım kancaları. mapAsset: doku/HDRI/IES yolunu paket içi ada
@@ -43,9 +44,9 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
 bool saveProject(const std::string& path, const SceneGraph& graph, const ProjectData& data,
                  std::string* error = nullptr);
 
-/// Projeyi oku; @p graph temizlenip yeniden kurulur.
+/// Projeyi oku; @p graph temizlenip yeniden kurulur. @p confined: yalnız projenin klasöründeki dosyalar açılır (paket).
 bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data,
-                 std::string* error = nullptr);
+                 std::string* error = nullptr, bool confined = false);
 
 /// render.ocio ↔ OcioView ("config", "display", "view", "look"; boş alanlar yazılmaz).
 nlohmann::json ocioViewToJson(const OcioView& view);

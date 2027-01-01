@@ -12,6 +12,11 @@
 // içe aktarıcının sürümü olmadan da aynı sahneyi açar. Kamera animasyonları, ışıklar, ortam ve
 // render ayarları proje JSON'undadır.
 //
+// Büyük sahneler: 4 GB'ı aşan paket Zip64'tür (zip.h); dokular ve hacimler belleğe alınmadan kopyalanır.
+//
+// Başka bilgisayarda render: photon_render paketi doğrudan açar, çıktı ayarlarını içinden alır
+// (render_job.h). Paketi yazan sürüm projedeki "writer" alanındadır.
+//
 // Açma: paket kullanıcı veri klasöründeki önbelleğe (packages/<karma>) çıkarılır ve oradan
 // yüklenir; aynı paket ikinci kez açılınca yeniden çıkarılmaz. Okuma güvenilmeyen dosyaya
 // karşı denetlidir (zip.h: güvensiz yol, CRC, boyut sınırları).

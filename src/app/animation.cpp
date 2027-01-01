@@ -6,12 +6,12 @@
 // viewport etkileşimli modda (düşük çözünürlük + anlık gürültü giderme) izler, durunca temizlenir.
 // Render, her kare için Final modlu bir RenderSession ile PNG dizisi yazar (turntable ile aynı yol).
 #include "app/application.h"
-#include "app/camera_keys.h"
 #include "core/image/imager.h"
 #include "core/image/image_io.h"
 #include "core/platform/path.h"
 #include "engine/denoiser.h"
 #include "engine/render_session.h"
+#include "scene/project_camera.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -294,23 +294,9 @@ void Application::startAnimationRender() {
             sc.targetSpp = rs.samplesPerPixel;
             sc.aovs = denoise;
             Denoiser denoiser;
-            const float aspect = static_cast<float>(rs.width) / static_cast<float>(rs.height);
             for (int i = 0; i < frames && !j.cancel; ++i) {
-                const float t = static_cast<float>(i) / std::max(1.0f, track.fps);
-                const OrbitCamera cam = orbitFromKey(track.evaluate(t), baseCam);
-                auto frameCam = makeCamera(cameraParamsFor(cam), aspect);
-                // Fotoğrafik pozlama açıksa bulanıklığın uzunluğu enstantane süresinden gelir
-                // (kare süresini aşamaz); değilse enstantane açısından.
-                const float shutterFrac = rs.photo.enabled ? rs.photo.shutterFraction(std::max(1.0f, track.fps))
-                                                           : rs.shutterAngle / 360.0f;
-                if (rs.motionBlur && shutterFrac > 0.0f) {
-                    const float shutterDt = shutterFrac / std::max(1.0f, track.fps);
-                    const OrbitCamera camEnd = orbitFromKey(track.evaluate(t + shutterDt), baseCam);
-                    auto endCam = makeCamera(cameraParamsFor(camEnd), aspect);
-                    if (frameCam && endCam) frameCam->setShutterEnd(endCam->describeGpu());
-                }
-                RenderSettings frameRs = rs;
-                frameRs.frameSeed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
+                RenderSettings frameRs;
+                auto frameCam = trackFrameCamera(track, i, baseCam, rs, frameRs); // photon_render --frames ile ortak
                 session.begin(std::move(frameCam), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }

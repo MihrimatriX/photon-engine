@@ -824,6 +824,7 @@ int Application::run() {
             }
     };
     if (ui == "render") m_s.showRenderDialog = true;
+    else if (ui == "remoterender") m_s.showRenderDialog = m_remoteRenderOpen = true; // paket kaydedilmiş gibi
     else if (ui == "palette") m_s.showCommandPalette = true;
     else if (ui == "finalrender") {
         // Son render yolunun uçtan uca denemesi: küçük çıktı geçici klasöre, pencere açık.

@@ -1,4 +1,4 @@
-// process.cpp — runProcess: POSIX (fork/execvp, poll) ve Windows (CreateProcessW, okuma thread'i).
+// process.cpp — utf8Args; runProcess: POSIX (fork/execvp, poll) ve Windows (CreateProcessW, okuma thread'i).
 #include "core/platform/process.h"
 
 #include <algorithm>
@@ -13,6 +13,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <cerrno>
 #include <csignal>
@@ -61,6 +62,20 @@ std::wstring widen(const std::string& s) {
     return w;
 }
 } // namespace
+
+std::vector<std::string> utf8Args(int, char**) {
+    std::vector<std::string> out;
+    int n = 0;
+    LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
+    for (int i = 0; w && i < n; ++i) {
+        const int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
+        std::string s(static_cast<size_t>(std::max(0, len - 1)), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w[i], -1, s.data(), len, nullptr, nullptr);
+        out.push_back(std::move(s));
+    }
+    if (w) LocalFree(w);
+    return out;
+}
 
 ProcessResult runProcess(const std::vector<std::string>& argv, int timeoutSeconds) {
     ProcessResult r;
@@ -112,6 +127,8 @@ ProcessResult runProcess(const std::vector<std::string>& argv, int timeoutSecond
 }
 
 #else
+
+std::vector<std::string> utf8Args(int argc, char** argv) { return {argv, argv + argc}; }
 
 ProcessResult runProcess(const std::vector<std::string>& argv, int timeoutSeconds) {
     ProcessResult r;

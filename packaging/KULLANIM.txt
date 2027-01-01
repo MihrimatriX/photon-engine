@@ -69,19 +69,28 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
   - Ctrl+S: sahne, malzemeler, ışıklar, ortam ve kayıtlı kameralar .photon dosyasına yazılır.
   - .photon dosyasını çift tıklamak için "Birlikte aç > photon_app.exe" seçin.
   - Örnek: photon_app.exe ornekler\vitrin.photon
+  - Tek dosyada her şey: Dosya > Paket olarak kaydet (.photonpack). Modeller, dokular, HDRI, IES, ışıklar,
+    kameralar ve render ayarları dosyanın içindedir; başka bilgisayarda da aynı sahne açılır.
   - Otomatik kayıt: kaydedilmemiş değişiklikler iki dakikada bir kullanıcı klasörüne yazılır.
     Uygulama beklenmedik şekilde kapanırsa bir sonraki açılışta kurtarmak isteyip istemediğiniz
     sorulur. Kaydedilmemiş sahneyi kapatırken, yeni sahnede ve proje açarken de onay istenir.
 
 4) KOMUT SATIRINDAN RENDER (otomasyon, toplu iş)
 ------------------------------------------------
-  photon_render.exe <sahne.photon | model.obj | --cornell> [seçenekler]
-     --out dosya.png|.jpg|.exr   çıktı (varsayılan output.png)
+  photon_render.exe <sahne.photon | sahne.photonpack | model.obj | --cornell> [seçenekler]
+  Verilmeyen çözünürlük, örnek sayısı, gürültü giderme, gürültü eşiği, süre sınırı, sekme ve biçim sahnede
+  kayıtlı olandır (Render penceresinde ne seçtiyseniz); sahnede yoksa 1280x720, 64 örnek, PNG.
+     --out dosya.png|.jpg|.exr   çıktı (varsayılan: sahnenin adı, çalışma klasöründe; modelde render.png)
      --res 1920x1080             çözünürlük
      --spp 256                   piksel başına örnek (kalite)
      --bounces 12                en fazla ışık sekmesi
      --threads 8                 iş parçacığı sayısı
-     --no-denoise                yapay zekâ gürültü gidermeyi kapat
+     --denoise, --no-denoise     yapay zekâ gürültü gidermeyi aç, kapat
+     --frames 0-119              kamera animasyonunun kareleri (aşağıya bakın)
+     --resume                    var olan çıktıları atla (yarıda kalan işi sürdürür)
+     --info                      render etmeden içindekileri yaz: yazan sürüm, mesh ve üçgen sayısı, dokular,
+                                 çıktı ayarları, kare aralığı, eksik dosyalar
+     --pack sahne.photonpack     render etmeden tek dosyalık paket yaz; --res, --spp gibi ayarlar pakete girer
      --stats rapor.json          süre ve hız istatistiği
      --noise 0.02                uyarlamalı örnekleme: temizlenen pikseller erken durur
      --clamp 10                  dolaylı ışıktaki parlak noktaları (firefly) kes
@@ -91,6 +100,23 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
      --passes                    çıktı .exr ise render geçişleri tek dosyada (aşağıya bakın)
      --device auto               render cihazı (auto, cpu; GPU'lar --list-devices ile görünür)
      --list-devices              makinedeki cihazları ve neden kullanılamadıklarını listele
+  Çıkış kodu: 0 tamam, 1 hata, 2 yanlış kullanım, 3 paket yazıldı ama bulunamayan dosya var.
+
+  BAŞKA (DAHA GÜÇLÜ) BİLGİSAYARDA RENDER
+  - Render penceresi (Ctrl+P) > "Başka bilgisayarda render et…": sahneyi ve penceredeki ayarları paket olarak
+    kaydeder, öteki bilgisayarda çalıştırılacak komutu gösterir. Komut satırından:
+         .\photon_render.exe sahne.photon --pack sahne.photonpack
+  - PhotonEngine klasörünü ve paketi öteki bilgisayara kopyalayın. Paketi photon_render.exe'nin üzerine
+    bırakmak yeter; görüntü paketin adıyla kaydedilir ve yeri pencerede yazar. Ya da:
+         .\photon_render.exe sahne.photonpack --out sahne.png
+  - Kamera animasyonu kare kare render edilir. İlk kare 0'dır; dosyalar sahne.0000.png, sahne.0001.png… olur:
+         .\photon_render.exe sahne.photonpack --frames all
+         .\photon_render.exe sahne.photonpack --frames 0-119x2      (iki karede bir)
+    İşi bilgisayarlara bölebilirsiniz (birinde 0-59, ötekinde 60-119): kareler tek makinede alınmış gibi olur.
+    Yarıda kalırsa aynı komutu --resume ile yeniden çalıştırın.
+    Kare başına örnek sayısı Render penceresi > Turntable > "Örnek / kare" değeridir; --spp ile değişir.
+  - İki bilgisayarda aynı PhotonEngine sürümünü kullanın. Ekran kartı ve işlemci çok küçük farklar
+    verebilir; bir animasyonun bütün karelerini aynı tür cihazda alın (--device).
 
   Örnekler (PowerShell, paket klasöründe):
      .\photon_render.exe ornekler\vitrin.photon --out vitrin.png --res 1920x1080 --spp 128

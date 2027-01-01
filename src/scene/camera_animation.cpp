@@ -108,7 +108,8 @@ void CameraTrack::sortKeys() {
 
 int CameraTrack::frameCount() const {
     const float f = std::max(1.0f, fps);
-    return std::max(1, static_cast<int>(std::floor(duration() * f + 0.5f)) + 1);
+    // Üst sınır: bozuk ya da yabancı bir dosyadaki ölçüsüz süre tamsayıyı taşırmasın.
+    return static_cast<int>(std::clamp(std::floor(duration() * f + 0.5f), 0.0f, 1e6f)) + 1;
 }
 
 nlohmann::json cameraTrackToJson(const CameraTrack& track) {
