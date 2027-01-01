@@ -85,6 +85,7 @@ struct Options {
     bool motionBlur = false;
     float shutterAngle = -1.0f; ///< < 0 → projedeki / varsayılan 180°
     bool guiding = false;
+    bool caustics = false;
     std::string gpuMode;        ///< auto|megakernel|wavefront|rt
     std::string tonemap;        ///< boş → projedeki değer
     OcioView ocio;              ///< --ocio-* (biri verilirse ton eşleme "ocio" olur)
@@ -106,6 +107,7 @@ void usage() {
                  "              [--fnumber 8] [--shutter-speed 1/125] [--iso 100]  (fotoğrafik pozlama; f/8, 1/125, ISO 100 = 0 EV)\n"
                  "              [--passes]  (çıktı .exr: render geçişleri, LG_*, Cryptomatte tek dosyada)\n"
                  "              [--motion-blur] [--shutter 180] [--guiding]\n"
+                 "              [--caustics]  (camın, sıvının, aynanın düşürdüğü ışık foton haritasıyla; GPU)\n"
                  "              [--device auto|cpu|vulkan:0|hybrid] [--gpu-mode auto|megakernel|wavefront|rt] [--list-devices]\n"
                  "              [--tonemap pbr-neutral|agx|aces2|aces1|filmic|reinhard|linear|ocio]\n"
                  "              [--ocio-config dosya.ocio] [--ocio-display ad] [--ocio-view ad] [--ocio-look ad]\n"
@@ -302,6 +304,7 @@ int main(int argc, char** argv) {
         else if (a == "--motion-blur") o.motionBlur = true;
         else if (a == "--shutter") o.shutterAngle = static_cast<float>(std::atof(next().c_str()));
         else if (a == "--guiding") o.guiding = true;
+        else if (a == "--caustics") o.caustics = true;
         else if (a == "--gpu-mode") o.gpuMode = next();
         else if (a == "--tonemap") o.tonemap = next();
         else if (a == "--ocio-config") { o.ocio.config = next(); o.ocioSet = true; }
@@ -444,6 +447,7 @@ int main(int argc, char** argv) {
                                  0.0f, 360.0f);
     rs.seed = static_cast<uint32_t>(o.seed >= 0 ? o.seed : data.render.value("seed", 0ll));
     rs.pathGuiding = o.guiding || data.render.value("pathGuiding", false);
+    rs.caustics = o.caustics || data.render.value("caustics", false);
     {
         const std::string sp = !o.sampler.empty() ? o.sampler : data.render.value("sampler", std::string("blue-noise"));
         if (!parseSamplingPattern(sp.c_str(), rs.samplingPattern)) {

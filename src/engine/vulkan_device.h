@@ -125,6 +125,11 @@ private:
     bool ensureComputePipeline();
     bool ensureRtPipeline();
     bool ensureWfPipelines(bool wantRt);
+    bool ensureCausticPipeline(bool wantRt);
+    /// Kostik tamponlarını ve hedef kutularını bu kare için hazırlar.
+    bool prepareCaustics(const CameraGpuDesc& camera, int width, int height);
+    /// Örneğin fotonlarını atıp ızgaraya yazan geçişi m_cmdBuf'a kaydeder.
+    void recordCausticPass(uint32_t sampleIdx, bool useRt);
     void destroyPipelines();
     void destroyTlas();
     void destroyAllBlas();
@@ -186,6 +191,8 @@ private:
     vk::VkPipeline m_pipeWfShadow = vk::VK_NULL_HANDLE;
     vk::VkPipeline m_pipeWfShadeRt = vk::VK_NULL_HANDLE;
     vk::VkPipeline m_pipeWfShadowRt = vk::VK_NULL_HANDLE;
+    vk::VkPipeline m_pipeCaustics = vk::VK_NULL_HANDLE;
+    vk::VkPipeline m_pipeCausticsRt = vk::VK_NULL_HANDLE;
 
     // Sahne tamponları
     std::shared_ptr<const Scene> m_scene;
@@ -212,6 +219,11 @@ private:
     GpuBuffer m_labelBuf;    ///< binding 24: GPU etiket izdüşümleri (F4.25)
     GpuBuffer m_lightSampBuf; ///< binding 25: ortam alias tabloları + ışık seçim tablosu
     GpuBuffer m_lightNodeBuf; ///< binding 26: ışık BVH'si
+    GpuBuffer m_causticGridBuf;   ///< binding 27: kostik fotonlarının ızgarası
+    GpuBuffer m_causticPhotonBuf; ///< binding 28: fotonlar
+    GpuBuffer m_causticInfoBuf;   ///< binding 29: foton sayısı, yarıçap, hedef kutuları
+    std::vector<AABB> m_causticTargets;
+    uint32_t m_causticPhotons = 0; ///< örnek başına foton (kostik açıkken)
 
     // Çıktı ve Wavefront tamponları
     GpuBuffer m_outBeautyBuf;

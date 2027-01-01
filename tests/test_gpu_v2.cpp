@@ -1353,6 +1353,86 @@ TEST_F(VulkanProduct, TintedGlassAndLiquid) {
     runCase("tinted_glass", scene, 0.01, 0.002);
 }
 
+// Kadehteki şarap: havaya ve cama bakan yüzleri ayrı malzemelerdir, aynı ortamı kapatırlar.
+TEST_F(VulkanProduct, LiquidClosedByTwoMaterials) {
+    auto scene = litScene();
+    auto glass = std::make_shared<Dielectric>(1.52f, Color3f(1.0f));
+    auto top = std::make_shared<Dielectric>(1.345f, Color3f(1.0f));
+    auto wall = std::make_shared<Dielectric>(1.345f / 1.52f, Color3f(1.0f));
+    for (const auto& m : {glass, top, wall}) {
+        if (m != glass) m->setAbsorption(Color3f(0.6f, 0.05f, 0.1f), 0.5f);
+        scene->retainMaterial(m);
+    }
+    const auto quad = [&](float y, bool up, const Material* m) {
+        return up ? makeQuad(Vec3f(-1, y, -1), Vec3f(-1, y, 1), Vec3f(1, y, 1), Vec3f(1, y, -1), m)
+                  : makeQuad(Vec3f(-1, y, -1), Vec3f(1, y, -1), Vec3f(1, y, 1), Vec3f(-1, y, 1), m);
+    };
+    scene->addShape(quad(0.5f, true, top.get()));    // hava → şarap
+    scene->addShape(quad(0.25f, false, wall.get())); // şarap → cam
+    scene->addShape(quad(0.1f, false, glass.get())); // cam → hava
+    scene->buildAccelerator();
+    runCase("liquid_interface", scene, 0.012, 0.003);
+}
+
+// Köşede kir, kenarda aşınma, yukarıda toz: komşuluk ışınları GPU'da da aynı kapsamayı verir.
+TEST_F(VulkanProduct, DirtAndWear) {
+    const auto check = [&](const char* name, bool sphere, const std::function<void(SurfaceDirt&)>& set) {
+        auto scene = litScene();
+        auto m = std::make_shared<DisneyMaterial>(Color3f(0.8f, 0.75f, 0.7f), 0.0f, 0.5f, 0.5f);
+        PbrMaps maps;
+        set(maps.dirt);
+        m->setPbrMaps(maps);
+        scene->retainMaterial(m);
+        if (sphere) {
+            scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.6f, 0.0f), 0.6f, m.get()));
+        } else {
+            std::vector<Vec3f> p;
+            for (int i = 0; i < 8; ++i) p.push_back({i & 1 ? 0.6f : -0.6f, i & 2 ? 0.9f : 0.0f, i & 4 ? 0.5f : -0.5f});
+            scene->addShape(std::make_shared<TriangleMesh>(
+                p, std::vector<Vec3f>{}, std::vector<Vec2f>{},
+                std::vector<uint32_t>{0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5}, m.get()));
+        }
+        scene->buildAccelerator();
+        runCase(name, scene, 0.012, 0.004);
+    };
+    check("corner dirt", false, [](SurfaceDirt& d) { d.amount = 1.0f, d.radius = 0.3f, d.color = Color3f(0.05f, 0.02f, 0.01f); });
+    check("worn edges", false, [](SurfaceDirt& d) { d.wearAmount = 1.0f, d.wearRadius = 0.15f, d.wearColor = Color3f(0.9f, 0.3f, 0.1f); });
+    check("settled dust", true, [](SurfaceDirt& d) { d.amount = 0.8f, d.radius = 0.0f, d.settle = 1.0f, d.color = Color3f(0.1f); });
+}
+
+// Kostikler: fotonlarla bulunan ışık, yol izleyicinin kaba kuvvetle bulduğuyla aynıdır (büyük ışık, çok örnek).
+TEST_F(VulkanProduct, CausticPhotonsMatchPathTracing) {
+    const auto build = [] {
+        auto scene = std::make_shared<Scene>();
+        auto floorMat = std::make_shared<Lambertian>(Color3f(0.7f));
+        auto glass = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+        glass->setAbsorption(Color3f(0.9f, 0.5f, 0.3f), 1.0f);
+        auto metal = std::make_shared<DisneyMaterial>(Color3f(0.95f, 0.7f, 0.4f), 1.0f, 0.15f, 0.5f);
+        for (const std::shared_ptr<Material>& m : {std::shared_ptr<Material>(floorMat), std::shared_ptr<Material>(glass), std::shared_ptr<Material>(metal)})
+            scene->retainMaterial(m);
+        scene->addShape(floorQuad(floorMat.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(-0.6f, 0.6f, 0.0f), 0.45f, glass.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.6f, 0.45f, 0.1f), 0.45f, metal.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-0.9f, 3.0f, -0.9f), Vec3f(1.8f, 0.0f, 0.0f), Vec3f(0.0f, 0.0f, 1.8f), Color3f(6.0f)));
+        return scene;
+    };
+    auto scene = build();
+    scene->buildAccelerator();
+    const PerspectiveCamera cam(Vec3f(0.0f, 2.2f, 3.0f), Vec3f(0.0f, 0.2f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 36.0f, 1.0f);
+    gpu->setScene(scene);
+    rs.samplesPerPixel = 4096;
+    const Image ref = renderOn(*gpu, cam, rs, nullptr);
+    rs.caustics = true;
+    rs.samplesPerPixel = 256;
+    std::vector<std::pair<const char*, GpuMode>> modes = {{"megakernel", GpuMode::Megakernel}, {"wavefront", GpuMode::Wavefront}};
+    if (gpu->info().hardwareRayTracing) modes.push_back({"rayquery", GpuMode::RayQuery});
+    for (const auto& [name, mode] : modes) {
+        SCOPED_TRACE(name);
+        rs.gpuMode = mode;
+        verifyParity(renderOn(*gpu, cam, rs, nullptr), ref, 0.01, 0.002);
+    }
+}
+
 // Saçan ortam: süt ve bulanık renkli cam (kanaldan kanala değişen σt, ileri saçılma)
 TEST_F(VulkanProduct, ScatteringGlass) {
     auto scene = litScene();

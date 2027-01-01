@@ -1462,6 +1462,8 @@ void Application::drawImageSettings() {
                                        "(fiziksel olarak doğru); 5–20 arası kostik gürültüsünü bastırır");
             ui::SliderF("##clamp", &m_s.settings.clampIndirect, 0.0f, 100.0f, m_s.settings.clampIndirect > 0.0f ? "%.1f" : "kapalı",
                         ImGuiSliderFlags_Logarithmic);
+            ui::Prop("Kostikler", "Camın, suyun ve metalin çevresine düşürdüğü ışık desenleri, foton haritasıyla");
+            ui::Toggle("ca", &m_s.settings.caustics);
             ui::Prop("Path Guiding", "SD-Tree (Müller 2017) yol kılavuzluğu: zor dolaylı ışık ve kostiklerde gürültüyü azaltır");
             ui::Toggle("pg", &m_s.settings.pathGuiding);
             ui::Prop("GPU yürütme modu", "Vulkan yürütme stratejisi: Otomatik donanıma göre en hızlı yolu seçer");

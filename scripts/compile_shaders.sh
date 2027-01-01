@@ -54,6 +54,13 @@ glslangValidator -V --target-env vulkan1.2 -DPHOTON_USE_RAY_QUERY -I"$SHADERS" \
 spv_to_header "$TMPDIR/pt_rt.spv" "kPathTracerRayQuerySpv" "$SHADERS/pathtracer_rt_spv.h" write
 close_header "$SHADERS/pathtracer_rt_spv.h"
 
+echo "[+] caustics.comp -> caustics_spv.h (kostik fotonları, hesaplama BVH2 ve donanım RT)..."
+glslangValidator -V --target-env vulkan1.1 -I"$SHADERS" "$SHADERS/caustics.comp" -o "$TMPDIR/caustics.spv"
+spv_to_header "$TMPDIR/caustics.spv" "kCausticsSpv" "$SHADERS/caustics_spv.h" write
+glslangValidator -V --target-env vulkan1.2 -DPHOTON_USE_RAY_QUERY -I"$SHADERS" "$SHADERS/caustics.comp" -o "$TMPDIR/caustics_rt.spv"
+spv_to_header "$TMPDIR/caustics_rt.spv" "kCausticsRtSpv" "$SHADERS/caustics_spv.h" append
+close_header "$SHADERS/caustics_spv.h"
+
 WF_OUT="$SHADERS/pathtracer_wf_spv.h"
 STAGES=("Gen" "Intersect" "Shade" "Shadow")
 for s in 0 1 2 3; do

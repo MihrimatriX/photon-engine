@@ -383,6 +383,7 @@ void Application::newScene() {
     clearSelection();
     m_s.camera = OrbitCamera{};
     m_s.settings.exposure = 0.0f;
+    m_s.settings.caustics = true;
     m_s.settings.photo = PhotoExposure{};
     markDocumentChanged();
     m_s.documentDirty = false;
@@ -1353,6 +1354,7 @@ ProjectData Application::currentProjectData() const {
                                    {"shutter", m_s.settings.photo.shutterSeconds}, {"iso", m_s.settings.photo.iso}}},
                 {"maxBounces", m_s.settings.maxBounces}, {"denoise", m_s.denoise},
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
+                {"caustics", m_s.settings.caustics},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
                 {"pixelFilter", pixelFilterName(m_s.settings.filter.type)}, {"filterWidth", m_s.settings.filter.width},
                 {"sampler", samplingPatternName(m_s.settings.samplingPattern)}, {"lightMix", m_s.lightMix},
@@ -1503,6 +1505,7 @@ bool Application::openProject(const std::string& path, bool recovery) {
     m_s.settings.maxBounces = d.render.value("maxBounces", m_s.settings.maxBounces);
     m_s.imager = imagerFromJson(d.render.value("imager", json::object()));
     m_s.settings.clampIndirect = d.render.value("clampIndirect", 0.0f);
+    m_s.settings.caustics = d.render.value("caustics", false); // alanı olmayan eski projenin görüntüsü değişmez
     m_s.settings.adaptiveSampling = d.render.value("adaptive", m_s.settings.adaptiveSampling);
     m_s.settings.noiseThreshold = d.render.value("noiseThreshold", m_s.settings.noiseThreshold);
     // Filtre alanı olmayan eski projeler kutu filtreyle render edilmişti; öyle kalır.

@@ -52,6 +52,21 @@ void mediumLeave(inout uvec2 st, uint matIdx) {
         st.y >>= 16u;
     } else if ((st.y >> 16u) == key) {
         st.y &= 0xFFFFu;
+    } else if ((floatBitsToUint(materials[matIdx].emit_flags.w) & MAT_MEDIUM) != 0u) {
+        // Sıvı–cam arayüzü: aynı ortamı kapatan başka malzemeden girildi (CPU MediumStack::leave).
+        uint ids[4] = uint[4](st.x & 0xFFFFu, st.x >> 16u, st.y & 0xFFFFu, st.y >> 16u);
+        for (int i = 0; i < 4; ++i) {
+            if (ids[i] == 0u) break;
+            uint other = ids[i] - 1u;
+            if ((floatBitsToUint(materials[other].emit_flags.w) & MAT_MEDIUM) != 0u &&
+                materials[other].flakeCol_ssScale == materials[matIdx].flakeCol_ssScale &&
+                materials[other].ssRad_ssAniso.rgb == materials[matIdx].ssRad_ssAniso.rgb) {
+                for (int j = i; j < 3; ++j) ids[j] = ids[j + 1];
+                ids[3] = 0u;
+                st = uvec2(ids[0] | (ids[1] << 16u), ids[2] | (ids[3] << 16u));
+                break;
+            }
+        }
     }
 }
 

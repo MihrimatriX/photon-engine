@@ -29,6 +29,26 @@ struct ScalarMap {
     bool operator==(const ScalarMap&) const = default;
 };
 
+/// Kir ve kenar aşınması (V-Ray "Dirt", Corona "Ambient occlusion" karşılığı): malzemenin üstünde opak bir katman.
+/// Kir köşelerde, temas yerlerinde ve oluklarda birikir; aşınma dışbükey kenarlarda alttaki yüzeyi açar. İsabet
+/// başına rastgele seçilir (ağırlık = kapsama), komşuluk kısa ışınlarla ölçülür: UV ya da pişirme gerekmez.
+struct SurfaceDirt {
+    Color3f color{0.11f, 0.085f, 0.06f};
+    float amount = 0.0f;      ///< 0 = kapalı
+    float roughness = 0.85f;
+    float radius = 0.02f;     ///< köşenin etki uzaklığı (sahne birimi); 0 = komşuluğa bakma, yalnız maske
+    float settle = 0.0f;      ///< 1 = yalnız yukarı bakan yüzeyler (çöken toz)
+
+    Color3f wearColor{0.75f, 0.72f, 0.68f};
+    float wearAmount = 0.0f;  ///< 0 = kapalı
+    float wearRoughness = 0.35f;
+    float wearRadius = 0.003f;
+    float wearMetallic = 1.0f;
+
+    bool any() const { return amount > 0.0f || wearAmount > 0.0f; }
+    bool operator==(const SurfaceDirt&) const = default;
+};
+
 struct PbrMaps {
     // ── Taban haritalarının okunuşu ──
     Color3f tint{1.0f};                                ///< taban rengi dokusuyla çarpılır
@@ -56,6 +76,8 @@ struct PbrMaps {
     // ── Katmanlar ──
     ScalarMap coat, coatRoughness, transmission, specular, subsurface, anisotropy;
     std::string sheenColorMap;                         ///< sRGB; kumaş rengiyle çarpılır
+    SurfaceDirt dirt;
+    ScalarMap dirtMask;                                ///< kirin miktarıyla çarpılır (parmak izi, leke, toz)
 
     bool operator==(const PbrMaps&) const = default;
 };
@@ -63,7 +85,7 @@ struct PbrMaps {
 /// PbrMaps yollarının yüklü hâli.
 struct PbrImages {
     std::shared_ptr<const Image> specularColor, bumpNormal, ao, coat, coatRoughness, transmission, specular, subsurface,
-        anisotropy, sheenColor;
+        anisotropy, sheenColor, dirtMask;
     bool any() const {
         return bumpNormal || ao || coat || coatRoughness || transmission || specular || subsurface || anisotropy || sheenColor;
     }

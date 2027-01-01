@@ -92,6 +92,7 @@ public:
         return m_base->shadingNormal(wo, si);
     }
     bool isVolumeBoundary() const override { return m_base->isVolumeBoundary(); }
+    bool mayCastCaustics() const override { return m_base->mayCastCaustics(); }
     float refractiveIndex(const SurfaceInteraction& si) const override { return m_base->refractiveIndex(si); }
     const Medium* interiorMedium() const override { return m_base->interiorMedium(); }
     bool isDispersive() const override { return m_base->isDispersive(); }

@@ -30,6 +30,7 @@ enum class TextureSlot {
     SheenColor,
     Subsurface,
     Emission,
+    DirtMask, ///< kir maskesi (pbr_maps.h SurfaceDirt)
     Count
 };
 

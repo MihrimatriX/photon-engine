@@ -14,6 +14,8 @@
 
 namespace photon {
 
+struct SurfaceDirt; // pbr_maps.h
+
 /// Homojen katılımcı ortam (participating medium): bir cismin İÇİNİ dolduran madde.
 /// σa soğurma, σs saçılma katsayısıdır (1/sahne birimi); toplam sönüm σt = σa + σs.
 /// Işın ortamda d kadar yol alınca enerjisinin exp(−σt·d)'si kalır (Beer–Lambert).
@@ -26,6 +28,7 @@ struct Medium {
     Color3f sigmaT() const { return sigmaA + sigmaS; }
     bool scatters() const { return !sigmaS.isBlack(); }
     bool empty() const { return sigmaA.isBlack() && sigmaS.isBlack(); }
+    bool operator==(const Medium&) const = default;
 };
 
 /// Rastgele yürüyüş yüzey altı saçılımının (SSS) bir yüzey noktasındaki katsayıları
@@ -63,6 +66,9 @@ struct BSDFSample {
     bool subsurface = false;
     Color3f weight;          ///< subsurface = true iken giriş ağırlığı (f·|cos|/pdf)
 };
+
+/// Kostik düşüren yüzeyin en yüksek pürüzlülüğü; üstünde parıltı geniştir, yol izleyici yeter (pt_caustics.glsl ile aynı).
+constexpr float kCausticRoughness = 0.2f;
 
 /// Bir BSDF değerinin lob gruplarına dağılımı (render geçişleri: difüz / parlak / geçirgen).
 /// diffuse + glossy + transmission = eval(wo, wi).
@@ -133,6 +139,12 @@ public:
     /// ortam değiştirir ve integratör interiorMedium()'u izler. İnce yüzeyler (difüz
     /// geçirgen yaprak) false döner: ışın geçer ama "içeride" kalınmaz.
     virtual bool isVolumeBoundary() const { return false; }
+
+    /// Yüzeyinin herhangi bir noktası başka bir yüzeye kostik düşürebilir mi (cam, sıvı, ayna, parlak metal)?
+    /// Kostik fotonlarının hedefleri bundan çıkar; noktadaki karar pt_caustics.glsl isCausticCaster'dadır ve
+    /// bunun dediğinden geniş olamaz.
+    virtual bool mayCastCaustics() const { return false; }
+
     /// Kırıcı sınırın bağıl indisi (iç / dış); kırılma lobu yoksa 0. Kırılan yolun throughput'u
     /// radyans ölçeklemesiyle (L/η² korunur) geçici olarak 1/η² küçülür ve çıkışta geri gelir;
     /// integratör Rus ruletinde bu çarpanı yok saymak için indisi buradan okur.
@@ -165,6 +177,11 @@ public:
     /// kenarları gölgelendirmede bu yarıçapla (sahne birimi) yuvarlanır; geometri değişmez.
     void setRoundEdgeRadius(float r) { m_roundEdges = r > 0.0f ? r : 0.0f; }
     float roundEdgeRadius() const { return m_roundEdges; }
+
+    /// Kir ve kenar aşınması katmanı; yoksa nullptr. İntegratör katmanı seçip si.surfaceLayer'a yazar.
+    virtual const SurfaceDirt* surfaceDirt() const { return nullptr; }
+    /// Kir maskesinin bu noktadaki değeri [0, 1].
+    virtual float surfaceDirtMask(const SurfaceInteraction&) const { return 1.0f; }
 
     /// Yalnız delta (Dirac) lobları varsa true: kusursuz ayna, pürüzsüz cam. Bu yüzeylerde
     /// ışık örneklemesi (NEE) anlamsızdır (BSDF tek bir yön dışında 0) ve bir sonraki

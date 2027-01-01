@@ -69,6 +69,7 @@ void main() {
     uint totalLights = nExplicit + (hasEnv ? 1u : 0u);
 
     uint volCount = floatBitsToUint(u.camEndVert_p.w);
+    bool caustics = (u.extra.z & FEAT_CAUSTICS) != 0u;
 
     for (uint s = 0u; s < sampleCount; ++s) {
         uint rng = initRng(px, py, firstSample + s);
@@ -97,6 +98,8 @@ void main() {
         uint passThroughs = 0u;
         uvec2 mediumStack = uvec2(0u); // içinde bulunulan cisimler (pt_media.glsl)
         float lambda = 0.0;            // > 0: dispersiyon nedeniyle tek dalga boylu yol
+        bool causticChain = false;     // son mat yüzeyden beri yalnız kostik cisimlere değildi (pt_caustics.glsl)
+        bool causticFrom = false;      // yolda kostiklerini fotonlardan alan bir yüzey var
 
         SurfHit sh;
         uint bounce = 0u;
@@ -128,6 +131,7 @@ void main() {
                         prevSlot = 0u;
                         visMask = VIS_DIFFUSE;
                         diffBounces += events;
+                        causticChain = causticFrom = false;
                     }
                 }
 
@@ -199,7 +203,7 @@ void main() {
                         }
                         break;
                     }
-                    if (hasEnv) {
+                    if (hasEnv && !causticChain) {
                         vec3 Le = evalEnvironment(rd);
                         float w = 1.0;
                         if (!specBounce) {
@@ -259,7 +263,7 @@ void main() {
                         break;
                     }
 
-                    rm = resolveMaterial(sh.matIdx, sh, wo);
+                    rm = resolveMaterial(sh.matIdx, sh, wo, rayTime, rng);
 
                     if (firstSeg) {
                         firstSeg = false;
@@ -281,7 +285,7 @@ void main() {
                     // Yayıcı isabeti (Light Linking MIS uyumlu)
                     if (max(rm.emission.r, max(rm.emission.g, rm.emission.b)) > 0.0) {
                         bool linked = (bounce == 0u) || (sh.emitterIdx < 0) || isLightLinked(uint(sh.emitterIdx), prevSlot);
-                        if (linked) {
+                        if (linked && !(causticChain && sh.emitterIdx >= 0)) {
                             float w = 1.0;
                             if (!specBounce && sh.emitterIdx >= 0) {
                                 float lPdf = lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p) *
@@ -320,9 +324,34 @@ void main() {
             if (bounce >= maxBounces) break;
             if (!isVolVertex) applyDispersion(sh.matIdx, rm, lambda, throughput, rng);
 
+            bool thinGlass = !isVolVertex && rm.type == 2u && rm.thinWalled;
+            if (isVolVertex) {
+                causticChain = causticFrom = false;
+            } else if (caustics && !thinGlass) {
+                if (isCausticCaster(rm)) {
+                    causticChain = causticFrom;
+                } else {
+                    causticChain = false;
+                    causticFrom = true;
+                    for (int g = nGroups > 0u ? 0 : -1; g < int(nGroups); ++g) {
+                        vec3 fd, fs, ft;
+                        vec3 c = throughput * gatherCaustics(rm, wo, sh, firstSample, bounce, g, fd, fs, ft);
+                        float k = 1.0;
+                        if (diffBounces >= 1u && clampInd > 0.0) k = clampInd / max(clampInd, maxComp(c));
+                        L += c * k;
+                        if (g >= 0) sumLG[g] += c * k;
+                        if (wantPasses) {
+                            sumPass[1] += bounce == 0u ? throughput * fd * k : c * firstLobe0 * k;
+                            sumPass[3] += bounce == 0u ? throughput * fs * k : c * firstLobe1 * k;
+                            sumPass[5] += bounce == 0u ? throughput * ft * k : c * firstLobe2 * k;
+                        }
+                    }
+                }
+            }
+
             // Birleşik doğrudan ışık örneklemesi (yüzey veya hacim NEE + MIS — tek gölge çağrı noktası)
             bool deltaMat = !isVolVertex && isMatDelta(rm);
-            if (totalLights > 0u && !deltaMat) {
+            if (totalLights > 0u && !deltaMat && (!causticChain || thinGlass)) {
                 LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, false, rng);
                 if (ls.valid) {
                     vec3 fCos = vec3(0.0);
@@ -416,6 +445,7 @@ void main() {
                     rd = bs.wi;
                     continue;
                 }
+                if (thinGlass) causticChain = causticFrom = false; // fotonlar ince camdan yalnız düz geçer
 
                 if (wantPasses && bounce == 0u) {
                     firstLobe0 = bs.lobeFrac0;

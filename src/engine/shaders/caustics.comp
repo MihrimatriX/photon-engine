@@ -1,0 +1,128 @@
+// caustics.comp — Kostik fotonları: her çağrı bir foton. Kostik cismin kutusunun yüzeyinde bir nokta ve o noktadan
+// görünen bir ışık yönü seçilir (ışık seçimi yol izleyicinin ışık örneklemesidir: alan, nokta, yönlü, ortam, güneş);
+// foton oradan içeri girip cisimlerden geçer ve ilk mat yüzeye yazılır. Kutular üst üste binebilir: fotonu, ilk
+// değdiği noktayı içeren ilk kutu sayar.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#ifdef PHOTON_USE_RAY_QUERY
+#extension GL_EXT_ray_query : require
+#endif
+
+#include "pathtracer_common.glsl"
+
+layout(push_constant) uniform CausticPush {
+    uint unused;
+    uint sampleIdx;
+} pc;
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+bool inTarget(uint k, vec3 p) {
+    return all(greaterThanEqual(p, causticTargets[2u * k].xyz)) && all(lessThanEqual(p, causticTargets[2u * k + 1u].xyz));
+}
+
+void main() {
+    uint slot = gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64u + gl_GlobalInvocationID.x;
+    uint total = causticInfo.y;
+    if (slot >= total) return;
+
+    uint rng = initRng(slot & 0xFFFFu, slot >> 16u, pc.sampleIdx ^ 0x5bf03635u);
+    // Bütün örneklerin fotonları tek bir karıştırılmış Sobol dizisidir.
+    uint epoch = pc.sampleIdx / max(0xFFFFFFFFu / total, 1u);
+    g_bnBlockSeed = bnMix32(floatBitsToUint(u.camEndHoriz_p.w) * 0x9e3779b9u + epoch + 0x51ed270bu);
+    g_bnRevIndex = bitfieldReverse(pc.sampleIdx * total + slot);
+    g_bnActive = true;
+    g_bnDim = 0u;
+    float rayTime = ((u.flags.w & 1u) != 0u) ? sample1D(rng) : 0.0;
+
+    float pick = sample1D(rng);
+    uint target = 0u;
+    while (target + 1u < causticInfo.x && pick >= causticTargets[2u * target].w) ++target;
+    vec3 lo = causticTargets[2u * target].xyz, size = causticTargets[2u * target + 1u].xyz - lo;
+    float pTarget = causticTargets[2u * target + 1u].w;
+
+    // Kutu yüzeyinde düzgün nokta: yüz çifti alanıyla orantılı seçilir.
+    vec3 face = vec3(size.y * size.z, size.z * size.x, size.x * size.y);
+    float half_ = face.x + face.y + face.z;
+    float f = sample1D(rng) * 2.0 * half_;
+    float side = f >= half_ ? 1.0 : 0.0;
+    f -= side * half_;
+    int axis = f < face.x ? 0 : (f < face.x + face.y ? 1 : 2);
+    vec2 uv = sample2D(rng);
+    vec3 t = axis == 0 ? vec3(side, uv) : (axis == 1 ? vec3(uv.y, side, uv.x) : vec3(uv, side));
+    vec3 q = lo + size * t;
+    vec3 n = vec3(0.0);
+    n[axis] = side * 2.0 - 1.0;
+
+    LightSampleGpu ls = sampleOneLight(q, n, LINK_ANY, false, rng);
+    if (!ls.valid) return;
+    // Kosinüs foton ağırlığına değil kabul olasılığına girer: yazılan fotonların ağırlıkları yakın kalır.
+    float cosT = dot(ls.wi, n);
+    if (cosT <= 0.0 || sample1D(rng) >= cosT) return;
+    vec3 flux = ls.Li * (2.0 * half_ / (ls.pdf * pTarget * float(total)));
+    flux *= traceShadowTransmittance(q, ls.wi, ls.dist, rayTime, ls.lightIdx, rng);
+    if (!isFiniteVec3(flux) || maxComp(flux) <= 0.0) return;
+
+    vec3 ro = q, rd = -ls.wi;
+    uint visMask = VIS_TRANSMISSION;
+    uvec2 mediumStack = uvec2(0u);
+    float lambda = 0.0;
+    float first = maxComp(flux);
+    uint volCount = floatBitsToUint(u.camEndVert_p.w);
+    uint hops = 0u;
+    bool entered = false;
+    for (uint iter = 0u; iter < 64u && hops < u.counts.w; ++iter) {
+        HitInfo hi = traceSurface(ro, rd, rayTime, visMask, false, rng);
+        if ((u.extra.z & FEAT_MEDIA) != 0u) {
+            uint events;
+            if (!traverseMedium(mediumStack, ro, rd, hi, rayTime, 1.0, rng, flux, events) || events > 0u) return;
+        }
+        if (!hi.hit) return;
+        if (volCount > 0u) {
+            int vol = -1;
+            float volT;
+            vec3 volEmit;
+            sampleVolumes(ro, rd, hi.t, rng, vol, volT, volEmit);
+            if (vol >= 0) return;
+        }
+        SurfHit sh = resolveHit(hi, ro, rd, rayTime);
+        vec3 wo = -rd;
+        ResolvedMat rm = resolveMaterial(sh.matIdx, sh, wo, rayTime, rng);
+        bool thin = rm.type == 2u && rm.thinWalled;
+        if (!entered && !thin) {
+            entered = true;
+            for (uint k = 0u; k < target; ++k)
+                if (inTarget(k, sh.p)) return;
+            if (!inTarget(target, sh.p)) return;
+            if (ls.lightIdx >= 0 && !isLightLinked(uint(ls.lightIdx), sh.linkSlot)) return;
+        }
+        if (!thin && !isCausticCaster(rm)) {
+            vec3 ng = dot(sh.ng, sh.ng) > 1e-12 ? normalize(sh.ng) : sh.n;
+            if (hops > 0u) storeCausticPhoton(slot, causticRadius(pc.sampleIdx), sh.p, wo, ng, flux, hops, ls.groupIdx);
+            return;
+        }
+        applyDispersion(sh.matIdx, rm, lambda, flux, rng);
+        BsdfSampleGpu bs = sampleBsdf(rm, wo, sh, rng);
+        if (!bs.valid || bs.subsurface || (thin && !bs.passThrough)) return;
+        // Foton akı taşır, radyans değil: kırılmanın η² ölçeği geri alınır, gölgeleme normali düzeltmesi
+        // ışık yönündekidir (Veach 1997 §5.3).
+        float cosI = abs(dot(bs.wi, sh.n));
+        flux *= bs.f * (cosI / bs.pdf);
+        if (!bs.passThrough) {
+            if (bs.refracted) flux *= bs.etaScale;
+            float a = abs(dot(wo, sh.n)) * abs(dot(bs.wi, sh.ng)), b = abs(dot(wo, sh.ng)) * cosI;
+            if (b > 1e-6) flux *= min(a / b, 4.0);
+            crossMediumBoundary(mediumStack, sh, wo, bs.wi);
+            ++hops;
+            visMask = bs.refracted ? VIS_TRANSMISSION : VIS_GLOSSY;
+        }
+        if (!isFiniteVec3(flux)) return;
+        float keep = maxComp(flux) / first;
+        if (hops > 2u && keep < 1.0) {
+            if (rand1(rng) >= keep) return;
+            flux /= keep;
+        }
+        ro = offsetOrigin(sh, bs.wi);
+        rd = bs.wi;
+    }
+}

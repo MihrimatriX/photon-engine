@@ -251,6 +251,8 @@ void Application::drawRenderDialog() {
         if (ui::BeginProps("qadv")) {
             ui::Prop("Sekme sayısı");
             ui::SliderI("##mb", &m_s.settings.maxBounces, 1, 32);
+            ui::Prop("Kostikler", "Camın, suyun ve metalin çevresine düşürdüğü ışık desenleri, foton haritasıyla");
+            ui::Toggle("ca", &m_s.settings.caustics);
             ui::Prop("Path Guiding", "SD-Tree (Müller 2017) yol kılavuzluğu: zor dolaylı ışıkta gürültüyü azaltır");
             ui::Toggle("pg", &m_s.settings.pathGuiding);
             ui::Prop("Mavi gürültü", "Örnekleri pikseller arasında Morton sırasıyla paylaştırır (Ahmed-Wonka 2020): "

@@ -447,7 +447,7 @@ void Application::drawUnplacedMaps() {
             // En çok sorulanlar üstte.
             static constexpr TextureSlot kOrder[] = {TextureSlot::Albedo, TextureSlot::Roughness, TextureSlot::Metalness, TextureSlot::Normal, TextureSlot::Ao, TextureSlot::Displacement, TextureSlot::Bump,
                                                      TextureSlot::Opacity, TextureSlot::Emission, TextureSlot::SpecularColor, TextureSlot::Transmission, TextureSlot::Coat, TextureSlot::CoatRoughness,
-                                                     TextureSlot::Anisotropy, TextureSlot::SheenColor, TextureSlot::Subsurface};
+                                                     TextureSlot::Anisotropy, TextureSlot::SheenColor, TextureSlot::Subsurface, TextureSlot::DirtMask};
             if (ImGui::Selectable("Kullanma", it.slot == TextureSlot::Count)) it.slot = TextureSlot::Count;
             for (const TextureSlot k : kOrder) {
                 if (ImGui::Selectable(textureSlotName(k), it.slot == k)) it.slot = k;

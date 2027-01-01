@@ -257,7 +257,7 @@ json colJson(const Color3f& c) { return json::array({c.r, c.g, c.b}); }
 constexpr std::pair<const char*, ScalarMap PbrMaps::*> kScalarMaps[] = {
     {"bump", &PbrMaps::bump}, {"ao", &PbrMaps::ao}, {"coat", &PbrMaps::coat}, {"coatRoughness", &PbrMaps::coatRoughness},
     {"transmission", &PbrMaps::transmission}, {"specular", &PbrMaps::specular}, {"subsurface", &PbrMaps::subsurface},
-    {"anisotropy", &PbrMaps::anisotropy}};
+    {"anisotropy", &PbrMaps::anisotropy}, {"dirtMask", &PbrMaps::dirtMask}};
 
 /// PbrMaps'in yollar dışındaki alanları; yalnız varsayılandan farklı olanlar.
 json pbrToJson(const PbrMaps& m) {
@@ -277,6 +277,10 @@ json pbrToJson(const PbrMaps& m) {
     if (m.specGloss) j["specGloss"] = {{"factor", colJson(m.specularFactor)}};
     if (m.bumpStrength != 1.0f) j["bumpStrength"] = m.bumpStrength;
     if (m.aoStrength != 1.0f) j["aoStrength"] = m.aoStrength;
+    if (const SurfaceDirt& d = m.dirt; !(d == def.dirt))
+        j["dirt"] = {{"color", colJson(d.color)}, {"amount", d.amount}, {"roughness", d.roughness}, {"radius", d.radius}, {"settle", d.settle},
+                     {"wearColor", colJson(d.wearColor)}, {"wearAmount", d.wearAmount}, {"wearRoughness", d.wearRoughness},
+                     {"wearRadius", d.wearRadius}, {"wearMetallic", d.wearMetallic}};
     for (const auto& [key, slot] : kScalarMaps) {
         const ScalarMap& s = m.*slot;
         if (s.channel != MapChannel::Auto || s.invert) j[key] = {{"channel", mapChannelKey(s.channel)}, {"invert", s.invert}};
@@ -309,6 +313,20 @@ void pbrFromJson(const json& j, PbrMaps& m) {
     }
     m.bumpStrength = j.value("bumpStrength", m.bumpStrength);
     m.aoStrength = j.value("aoStrength", m.aoStrength);
+    if (auto it = j.find("dirt"); it != j.end() && it->is_object()) {
+        SurfaceDirt& d = m.dirt;
+        d.color = readColor(*it, "color", d.color);
+        d.wearColor = readColor(*it, "wearColor", d.wearColor);
+        const auto unit = [&](const char* key, float def) { return std::clamp(it->value(key, def), 0.0f, 1.0f); };
+        d.amount = unit("amount", d.amount);
+        d.roughness = unit("roughness", d.roughness);
+        d.radius = std::max(0.0f, it->value("radius", d.radius));
+        d.settle = unit("settle", d.settle);
+        d.wearAmount = unit("wearAmount", d.wearAmount);
+        d.wearRoughness = unit("wearRoughness", d.wearRoughness);
+        d.wearRadius = std::max(0.0f, it->value("wearRadius", d.wearRadius));
+        d.wearMetallic = unit("wearMetallic", d.wearMetallic);
+    }
     for (const auto& [key, slot] : kScalarMaps)
         if (auto it = j.find(key); it != j.end() && it->is_object()) {
             (m.*slot).channel = mapChannelFromKey(it->value("channel", std::string("auto")));

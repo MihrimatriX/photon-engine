@@ -14,6 +14,7 @@
 #include "geometry/mesh_instance.h"
 #include "geometry/sphere.h"
 #include "geometry/triangle.h"
+#include "integrators/caustics.h"
 #include "lights/area_light.h"
 #include "lights/directional_light.h"
 #include "lights/environment_light.h"
@@ -33,6 +34,7 @@
 #include "engine/shaders/pathtracer_rt_spv.h"
 #include "engine/shaders/pathtracer_spv.h"
 #include "engine/shaders/pathtracer_wf_spv.h"
+#include "engine/shaders/caustics_spv.h"
 
 #include <algorithm>
 #include <array>
@@ -518,6 +520,9 @@ VulkanDevice::~VulkanDevice() {
     freeBuf(m_labelBuf);
     freeBuf(m_lightSampBuf);
     freeBuf(m_lightNodeBuf);
+    freeBuf(m_causticGridBuf);
+    freeBuf(m_causticPhotonBuf);
+    freeBuf(m_causticInfoBuf);
     freeBuf(m_outBeautyBuf);
     freeBuf(m_outAovBuf);
     freeBuf(m_outPassBuf);
@@ -888,7 +893,7 @@ bool VulkanDevice::createPipelines(std::string* error) {
         addB(23, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         addB(24, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         addB(25, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        addB(26, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        for (uint32_t i = 26; i <= 29; ++i) addB(i, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         vk::VkDescriptorSetLayoutCreateInfo ci{};
         ci.bindingCount = static_cast<uint32_t>(b.size());
         ci.pBindings = b.data();
@@ -1027,6 +1032,11 @@ bool VulkanDevice::ensureWfPipelines(bool wantRt) {
            compileComputePipe(shaders::kWfShadowSpv, shaders::kWfShadowSpvSize, m_plWf, m_pipeWfShadow);
 }
 
+bool VulkanDevice::ensureCausticPipeline(bool wantRt) {
+    if (wantRt) return compileComputePipe(shaders::kCausticsRtSpv, shaders::kCausticsRtSpvSize, m_plWfRt, m_pipeCausticsRt);
+    return compileComputePipe(shaders::kCausticsSpv, shaders::kCausticsSpvSize, m_plWf, m_pipeCaustics);
+}
+
 void VulkanDevice::prepare(const RenderSettings& settings) {
     // render() ile aynı seçim; donanım RT'nin kullanılacağı varsayılır (sahnede üçgen yoksa kalan
     // çekirdekler ilk render'da derlenir).
@@ -1050,6 +1060,8 @@ void VulkanDevice::destroyPipelines() {
     dp(m_pipeWfShadow);
     dp(m_pipeWfShadeRt);
     dp(m_pipeWfShadowRt);
+    dp(m_pipeCaustics);
+    dp(m_pipeCausticsRt);
     dpl(m_plCompute);
     dpl(m_plRt);
     dpl(m_plWf);
@@ -1395,6 +1407,7 @@ void VulkanDevice::updateScene(std::shared_ptr<const Scene> scene, SceneUpdateKi
     }
     const bool hadScene = (m_scene != nullptr);
     m_scene = std::move(scene);
+    if (!hadScene || kind != SceneUpdateKind::Lights) m_causticTargets = causticTargets(*m_scene);
 
     if (!hadScene || kind == SceneUpdateKind::Full) {
         ++m_stats.fullUploads;
@@ -1951,6 +1964,7 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
         gm.specF_sheenTex = gpu::Vec4{0.04f, 0.04f, 0.04f, kNoTex};
         gm.tex2 = gpu::Vec4{kNoTex, kNoTex, kNoTex, kNoTex};
         gm.tex3 = gm.tex2;
+        gm.dirtParams.w = kNoTex; // miktarlar sıfır: katman yok
 
         if (const auto* d = dynamic_cast<const DisneyMaterial*>(mptr)) {
             const Color3f emit = d->emission();
@@ -1962,6 +1976,13 @@ void VulkanDevice::rebuildMaterialsAndTextures() {
             const PbrImages& pi = d->pbrImages();
             if (pi.any()) mf |= 32u;
             if (pm.specGloss) mf |= 64u;
+            if (const SurfaceDirt& dirt = pm.dirt; dirt.any()) {
+                m_features |= gpu::kGpuFeatureDirt;
+                gm.dirtCol_amount = makeC4(dirt.color, dirt.amount);
+                gm.dirtParams = gpu::Vec4{dirt.roughness, dirt.radius, dirt.settle, i32ToF32(packTex(pi.dirtMask, false))};
+                gm.wearCol_amount = makeC4(dirt.wearColor, dirt.wearAmount);
+                gm.wearParams = gpu::Vec4{dirt.wearRoughness, dirt.wearRadius, dirt.wearMetallic, 0.0f};
+            }
             gm.mapRange = gpu::Vec4{pm.roughnessMin, pm.roughnessMax - pm.roughnessMin, pm.metalnessMin, pm.metalnessMax - pm.metalnessMin};
             gm.mapNormal = gpu::Vec4{pm.normalStrength, pm.normalDirectX ? -pm.normalStrength : pm.normalStrength, pm.bumpStrength, pm.aoStrength};
             gm.tint_specTex = makeC4(pm.tint, i32ToF32(pm.specGloss ? packTex(pi.specularColor, true) : -1));
@@ -2436,9 +2457,9 @@ bool VulkanDevice::ensureOutputBuffers(int w, int h, bool wantAovs, uint32_t pas
 void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
     auto writeSet = [&](vk::VkDescriptorSet ds, bool withAs, bool withWf) {
         if (!ds) return;
-        std::array<vk::VkDescriptorBufferInfo, 27> bi{};
+        std::array<vk::VkDescriptorBufferInfo, 30> bi{};
         std::vector<vk::VkWriteDescriptorSet> writes;
-        writes.reserve(27);
+        writes.reserve(30);
         auto addBuf = [&](uint32_t b, vk::VkDescriptorType t, const GpuBuffer& gb) {
             bi[b] = vk::VkDescriptorBufferInfo{gb.buf, 0, vk::VK_WHOLE_SIZE};
             vk::VkWriteDescriptorSet w{};
@@ -2469,6 +2490,9 @@ void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
         addBuf(24, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_labelBuf);
         addBuf(25, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_lightSampBuf);
         addBuf(26, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_lightNodeBuf);
+        addBuf(27, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_causticGridBuf);
+        addBuf(28, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_causticPhotonBuf);
+        addBuf(29, vk::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, m_causticInfoBuf);
 
         vk::VkWriteDescriptorSetAccelerationStructureKHR asWrite{};
         if (withAs && m_tlas != vk::VK_NULL_HANDLE) {
@@ -2500,6 +2524,54 @@ void VulkanDevice::updateDescriptorSets(bool wantWavefront) {
         if (m_hasRayQuery && m_tlas != vk::VK_NULL_HANDLE) writeSet(m_dsWfRt, true, true);
     }
     m_descriptorsDirty = false;
+}
+
+/// Kuyruksuz kipte bir foton haritasını paylaşan örnek sayısı.
+constexpr int kCausticBatch = 4;
+
+bool VulkanDevice::prepareCaustics(const CameraGpuDesc& camera, int width, int height) {
+    const CausticPass plan = planCaustics(m_causticTargets, camera, width, height);
+    m_causticPhotons = plan.photons;
+    const auto fit = [&](GpuBuffer& b, vk::VkDeviceSize bytes, BufferHome home) {
+        if (b.buf != vk::VK_NULL_HANDLE && b.size >= bytes) return true;
+        m_descriptorsDirty = true;
+        return createBuffer(bytes, vk::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, b, false, home);
+    };
+    std::vector<gpu::Vec4> info(2 + 2 * m_causticTargets.size());
+    if (!fit(m_causticGridBuf, std::max<vk::VkDeviceSize>(plan.photons * 2ull * 8ull, 64), BufferHome::Device) ||
+        !fit(m_causticPhotonBuf, std::max<vk::VkDeviceSize>(plan.photons * sizeof(gpu::GpuCausticPhoton), 64), BufferHome::Device) ||
+        !fit(m_causticInfoBuf, (2 + 2 * kMaxCausticTargets) * sizeof(gpu::Vec4), BufferHome::Upload) || !m_causticInfoBuf.mapped)
+        return false;
+    info[0] = gpu::Vec4{u32ToF32(static_cast<uint32_t>(m_causticTargets.size())), u32ToF32(plan.photons),
+                        u32ToF32(plan.photons * 2u - 1u), 0.0f};
+    info[1] = gpu::Vec4{plan.radius, 0.0f, 0.0f, 0.0f};
+    float sum = 0.0f;
+    for (size_t i = 0; i < m_causticTargets.size(); ++i) {
+        sum += plan.pick[i];
+        info[2 + 2 * i] = makeV4(m_causticTargets[i].pMin, sum);
+        info[3 + 2 * i] = makeV4(m_causticTargets[i].pMax, plan.pick[i]);
+    }
+    std::memcpy(m_causticInfoBuf.mapped, info.data(), info.size() * sizeof(gpu::Vec4));
+    return true;
+}
+
+void VulkanDevice::recordCausticPass(uint32_t sampleIdx, bool useRt) {
+    const auto barrier = [&](vk::VkFlags srcStage, vk::VkFlags srcAccess) {
+        vk::VkMemoryBarrier mb{};
+        mb.srcAccessMask = srcAccess;
+        mb.dstAccessMask = vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT;
+        m_vk.cmdPipelineBarrier(m_cmdBuf, srcStage, vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    };
+    fullBarrier(); // önceki örneğin okumaları bitsin
+    m_vk.cmdFillBuffer(m_cmdBuf, m_causticGridBuf.buf, 0, static_cast<vk::VkDeviceSize>(m_causticPhotons) * 16u, 0);
+    barrier(vk::VK_PIPELINE_STAGE_TRANSFER_BIT, vk::VK_ACCESS_TRANSFER_WRITE_BIT);
+    const uint32_t push[4] = {0u, sampleIdx, 0u, 0u};
+    const vk::VkPipelineLayout layout = useRt ? m_plWfRt : m_plWf;
+    m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, useRt ? m_pipeCausticsRt : m_pipeCaustics);
+    m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, useRt ? &m_dsWfRt : &m_dsWf, 0, nullptr);
+    m_vk.cmdPushConstants(m_cmdBuf, layout, vk::VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, push);
+    m_vk.cmdDispatch(m_cmdBuf, m_causticPhotons / 64u, 1, 1);
+    barrier(vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, vk::VK_ACCESS_SHADER_WRITE_BIT);
 }
 
 SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSettings& settings, RenderTargets& targets,
@@ -2587,8 +2659,22 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     } else {
         if (!ensureComputePipeline()) return SampleBatchResult{false, 0};
     }
+    const bool caustics = settings.caustics && !m_causticTargets.empty() && (m_lightCount > 0 || m_hasEnv);
+    const bool causticRt = m_hasRayQuery && m_tlas != vk::VK_NULL_HANDLE && settings.gpuMode != GpuMode::Megakernel;
+    if (caustics && !useWavefront && count > kCausticBatch) {
+        // Megakernel bütün örnekleri tek gönderimde izler: fotonlar birkaç örnekte bir yenilensin diye parçalanır.
+        for (int s = 0; s < count; s += kCausticBatch) {
+            const SampleBatchResult part = render(camera, settings, targets, firstSample + s, std::min(kCausticBatch, count - s), cancel);
+            res.samplesTraced += part.samplesTraced;
+            if (!part.completed) return SampleBatchResult{false, res.samplesTraced};
+        }
+        res.completed = true;
+        return res;
+    }
     if (!ensureOutputBuffers(w, h, wantAovs, passStride, useWavefront)) return SampleBatchResult{false, 0};
-    if (m_descriptorsDirty || useWavefront) updateDescriptorSets(useWavefront);
+    if ((caustics || m_causticInfoBuf.buf == vk::VK_NULL_HANDLE) && !prepareCaustics(camera.describeGpu(), w, h)) return SampleBatchResult{false, 0};
+    if (caustics && !ensureCausticPipeline(causticRt)) return SampleBatchResult{false, 0};
+    if (m_descriptorsDirty || useWavefront || caustics) updateDescriptorSets(useWavefront || caustics);
     if (!m_uboBuf.mapped || !m_readbackBuf.mapped) return SampleBatchResult{false, 0};
 
     // UBO doldur
@@ -2643,7 +2729,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
     ubo.camEndFwd_p = makeV4(cam1.forward, u32ToF32(bnLog2));
     ubo.lightSel = gpu::UVec4{m_lightSel[0], m_lightSel[1], m_lightSel[2], m_lightSel[3]};
     if (env) ubo.envSamp = gpu::Vec4{env->sunPdfWeight(), env->meanLuminance(), m_envHasDist ? 1.0f : 0.0f, 0.0f};
-    ubo.extra = gpu::UVec4{m_envFullOffset, m_iesOffset, m_features, f32ToU32(m_envFullScale)};
+    ubo.extra = gpu::UVec4{m_envFullOffset, m_iesOffset, m_features | (caustics ? gpu::kGpuFeatureCaustics : 0u), f32ToU32(m_envFullScale)};
     std::memcpy(m_uboBuf.mapped, &ubo, sizeof(ubo));
 
     // Gönderim boyu: hedef ~0.1 sn. Tahmin yavaş parçada hemen düşer, hızlıda en çok 1.5 kat artar (boş
@@ -2696,6 +2782,7 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
                        vk::VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        vk::VK_ACCESS_SHADER_READ_BIT | vk::VK_ACCESS_SHADER_WRITE_BIT);
 
+            if (caustics) recordCausticPass(static_cast<uint32_t>(firstSample + s), causticRt);
             uint32_t pc[4] = {0u, static_cast<uint32_t>(firstSample + s), 0u, s == 0 ? 1u : 0u};
             m_vk.cmdBindPipeline(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_pipeWfGen);
             m_vk.cmdBindDescriptorSets(m_cmdBuf, vk::VK_PIPELINE_BIND_POINT_COMPUTE, m_plWf, 0, 1, &m_dsWf, 0, nullptr);
@@ -2752,6 +2839,12 @@ SampleBatchResult VulkanDevice::render(const Camera& camera, const RenderSetting
             }
         }
     } else {
+        if (caustics) {
+            beginCommands();
+            recordCausticPass(static_cast<uint32_t>(firstSample), causticRt);
+            m_vk.endCommandBuffer(m_cmdBuf);
+            if (!submitAndWait(m_cmdBuf)) return SampleBatchResult{false, 0};
+        }
         const uint32_t gx = (static_cast<uint32_t>(w) + 7u) / 8u;
         const uint32_t gy = (static_cast<uint32_t>(h) + 7u) / 8u;
         // Her bant bütün örneklerini tek seferde izler ve yalnız kendi piksellerini yazar: bantlar arasında

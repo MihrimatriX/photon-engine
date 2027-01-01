@@ -105,6 +105,76 @@ TEST(Media, GlassAbsorptionFollowsBeerLambert) {
     EXPECT_NEAR(L.b, 1.0f, 1e-3f);
 }
 
+// Kadehteki sıvı iki malzemeyle kapanır: havaya ve cama bakan yüzlerinin kırılma indisi farklıdır. Birinden girip
+// ötekinden çıkan ışın sıvıdan çıkmış sayılır; yoksa soğurma yolun sonuna kadar sürer ve kadeh kararırdı.
+TEST(Media, LiquidClosedByTwoMaterialsEndsAtTheSecond) {
+    Scene scene;
+    auto top = std::make_shared<Dielectric>(1.0f, Color3f(1.0f));
+    auto wall = std::make_shared<Dielectric>(1.0f, Color3f(1.0f));
+    for (const auto& m : {top, wall}) {
+        m->setAbsorption(Color3f(0.5f, 0.25f, 0.9f), 1.0f);
+        scene.retainMaterial(m);
+    }
+    const auto quad = [&](float z, bool up, const Material* m) {
+        std::vector<uint32_t> idx = up ? std::vector<uint32_t>{0, 1, 2, 0, 2, 3} : std::vector<uint32_t>{0, 2, 1, 0, 3, 2};
+        scene.addShape(std::make_shared<TriangleMesh>(std::vector<Vec3f>{{-9, -9, z}, {9, -9, z}, {9, 9, z}, {-9, 9, z}},
+                                                      std::vector<Vec3f>{}, std::vector<Vec2f>{}, idx, m));
+    };
+    quad(1.0f, true, top.get());
+    quad(-1.0f, false, wall.get());
+    scene.setEnvironment(whiteFurnace());
+    scene.buildAccelerator();
+    PathTracer pt(16, 64);
+    // Yalnız 2 birim sıvı: sonsuz soğurmada ortama kaçan ışın 0 verirdi.
+    const Color3f L = averageLi(pt, scene, Ray(Vec3f(0.1f, 0.2f, 10.0f), Vec3f(0, 0, -1)), 16);
+    EXPECT_NEAR(L.r, 0.25f, 1e-3f);
+    EXPECT_NEAR(L.g, 0.0625f, 1e-3f);
+    EXPECT_NEAR(L.b, 0.81f, 1e-3f);
+}
+
+// Kir köşede birikir, düz yerde yoktur; aşınma dışbükey kenarda görünür. Beyaz fırında beyaz yüzey 1, kara kir 0 verir.
+TEST(SurfaceDirt, SettlesInCornersAndWearsEdges) {
+    const auto radiance = [](const SurfaceDirt& dirt, const Vec3f& at, const Vec3f& from) {
+        Scene scene;
+        DisneyMaterial m(Color3f(1.0f), 0.0f, 1.0f, 0.0f);
+        PbrMaps maps;
+        maps.dirt = dirt;
+        m.setPbrMaps(maps);
+        scene.addShape(makeBox(Vec3f(-3, -1, -3), Vec3f(3, 0, 3), &m));  // zemin
+        scene.addShape(makeBox(Vec3f(-3, 0, -3), Vec3f(0, 2, 3), &m));   // x = 0'da duvar
+        scene.setEnvironment(whiteFurnace());
+        scene.buildAccelerator();
+        PathTracer pt(64, 64);
+        return averageLi(pt, scene, Ray(from, (at - from).normalized()), 3000).g;
+    };
+    SurfaceDirt corner;
+    corner.color = Color3f(0.0f);
+    corner.roughness = 1.0f;
+    corner.amount = 1.0f;
+    corner.radius = 0.2f;
+    const Vec3f eye(1.5f, 1.5f, 0.0f);
+    EXPECT_LT(radiance(corner, Vec3f(0.01f, 0.0f, 0.0f), eye), 0.45f);
+    EXPECT_GT(radiance(corner, Vec3f(1.2f, 0.0f, 0.0f), eye), 0.85f);
+
+    SurfaceDirt everywhere = corner; // yarıçap 0: komşuluğa bakılmaz, miktar kapsamadır
+    everywhere.radius = 0.0f;
+    everywhere.amount = 0.5f;
+    EXPECT_NEAR(radiance(everywhere, Vec3f(2.5f, 0.0f, 0.0f), Vec3f(2.5f, 2.0f, 0.0f)), 0.5f, 0.12f);
+    everywhere.amount = 1.0f;
+    everywhere.settle = 1.0f; // çöken toz: dik duvar temiz kalır
+    EXPECT_GT(radiance(everywhere, Vec3f(0.0f, 1.9f, 0.0f), eye), 0.5f);
+    EXPECT_LT(radiance(everywhere, Vec3f(1.0f, 0.0f, 0.0f), eye), 0.1f);
+
+    SurfaceDirt wear;
+    wear.wearColor = Color3f(0.0f);
+    wear.wearAmount = 1.0f;
+    wear.wearRoughness = 1.0f;
+    wear.wearMetallic = 0.0f;
+    wear.wearRadius = 0.1f;
+    EXPECT_LT(radiance(wear, Vec3f(-0.005f, 2.0f, 0.0f), Vec3f(-0.005f, 4.0f, 0.0f)), 0.45f); // duvarın üst kenarı
+    EXPECT_GT(radiance(wear, Vec3f(-1.5f, 2.0f, 0.0f), Vec3f(-1.5f, 4.0f, 0.0f)), 0.95f);     // üst yüzün ortası
+}
+
 // Soğurmasız, yalnız saçan ortam (albedo 1) beyaz fırında enerjiyi korur: Li = 1.
 // Renkli σt (kanal başına farklı yoğunluk) spektral MIS yolunu da sınar.
 TEST(Media, ScatteringMediumConservesEnergyInFurnace) {
