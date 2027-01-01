@@ -69,6 +69,13 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | 5 FBX dosyası (Blender 2.79/2.93, 3ds Max 2009; SHA-256 sabitli) | ufbx deposu `data/` | ufbx deposunun lisansı (MIT / kamu malı) |
 | `tests/data/golden/*.usda` (referans sahnelerin OpenUSD kopyası) | `bench/reference/refscenes.py` (`to_usd`) ile depoda üretildi | CC0 |
 
+## Tanıtım sayfasındaki ve README'deki görseller (pakette yok)
+
+| Görsel | İçindeki üçüncü taraf | Lisans |
+| --- | --- | --- |
+| `docs/img/galeri/`, `docs/img/sofra/` | Khronos glTF Sample Assets, Poly Haven, ambientCG, McGuire Archive modelleri ve dokuları; kişi kişi liste `bench/gallery/README.md` | CC BY 4.0, CC BY 3.0, CC0 |
+| `docs/img/foto/` | Objects With Lighting fotoğrafları ve taramaları (Ummenhofer vd., 3DV 2024); `bench/photo/README.md` | CDLA-Permissive-2.0 |
+
 ## Geliştirme araçları (dağıtılmaz)
 
 | Ad | Lisans | Kullanım |

@@ -15,9 +15,12 @@ photon_render sahneler/satranc.photon --out satranc.png --spp 512
 Sofranın altı saniyelik filmi (başı sonuna bağlanır; kamera ve güneş kayar, alev titrer):
 
 ```bash
-python bench/gallery/film.py photon_render varliklar kareler    # 144 kare, RTX 3070'te yaklaşık 1 saat
+python bench/gallery/film.py photon_render varliklar kareler    # 144 kare, RTX 3070'te yaklaşık 40 dakika
 photon_render kareler --video sofra.mp4 --fps 24
 ```
+
+Tanıtım sayfasındaki döngü bu filmin ilk 64 karesidir; ileri ve geri oynar, uçlarda yavaşlar (aradaki kareler komşularının
+karışımı).
 
 Her sahne kendi çözünürlüğünü ve örnek sayısını taşır. Modeller bir klasörde, sahne dosyaları başka klasörde durabilir; başka bilgisayara taşımak için `photon_render sahne.photon --pack sahne.photonpack` her şeyi tek dosyaya toplar.
 

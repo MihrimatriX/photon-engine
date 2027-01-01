@@ -129,6 +129,63 @@ def ball(name, material, at, r, squash=(1, 1, 1)):
             "xf": [squash[0], 0, 0, at[0], 0, squash[1], 0, at[1], 0, 0, squash[2], at[2], 0, 0, 0, 1]}
 
 
+def grape(name, material, r, stretch, xf, seed):
+    """Üzüm tanesi: uzunca, tam yuvarlak olmayan gövde; sap ucunda çukur (+y)."""
+    rng = random.Random(seed)
+    a, b, c = (rng.uniform(0, 6.283) for _ in range(3))
+    seg, rows, p, uv, idx = 56, 34, [], [], []
+    for i in range(rows + 1):
+        t = math.pi * i / rows
+        for j in range(seg + 1):
+            q = 2 * math.pi * j / seg
+            k = r * (1 + 0.016 * math.sin(2 * q + a) * math.sin(t) + 0.012 * math.sin(3 * t + b) + 0.008 * math.sin(3 * q + c) * math.sin(2 * t) ** 2)
+            h = math.sin(t)
+            y = -k * stretch * math.cos(t) - (0.16 * r * math.exp(-(h / 0.24) ** 2) if t > math.pi / 2 else 0)
+            p += [k * h * math.cos(q), y, k * h * math.sin(q)]
+            uv += [j / seg, i / rows]
+    w = seg + 1
+    for i in range(rows):
+        for j in range(seg):
+            e, f, g, h = i * w + j, i * w + j + 1, (i + 1) * w + j, (i + 1) * w + j + 1
+            idx += ([e, g, f] if i else []) + ([f, g, h] if i < rows - 1 else [])
+    node = {"name": name, "type": "mesh", "material": material, "xf": xf,
+            "geometry": {"p": [round(x, 7) for x in p], "n": [0.0] * len(p), "uv": [round(x, 5) for x in uv], "i": [int(x) for x in idx]}}
+    smooth_normals(node)
+    return node
+
+
+def tube(name, material, points, radii, seg=14, steps=14):
+    """Noktalardan geçen (Catmull–Rom), yarıçapı değişen kapalı uçlu dal."""
+    n, path = len(points), []
+    for i in range(n - 1):
+        q = [points[max(i - 1, 0)], points[i], points[i + 1], points[min(i + 2, n - 1)]]
+        for s in range(steps + (i == n - 2)):
+            t = s / steps
+            w = (-t ** 3 + 2 * t ** 2 - t, 3 * t ** 3 - 5 * t ** 2 + 2, -3 * t ** 3 + 4 * t ** 2 + t, t ** 3 - t ** 2)
+            path.append(([sum(w[k] * q[k][j] for k in range(4)) / 2 for j in range(3)], radii[i] + (radii[i + 1] - radii[i]) * t))
+    unit = lambda v: ps.mul(v, 1 / (ps.length(v) or 1))
+    cross = lambda u, v: [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    p, uv, idx, side = [], [], [], None
+    path = [(path[0][0], 1e-6)] + path + [(path[-1][0], 1e-6)]
+    for i, (c, r) in enumerate(path):
+        d = unit(ps.sub(path[min(i + 2, len(path) - 1)][0], path[max(i - 2, 0)][0]))
+        side = unit(cross(cross(d, side or [0.3, 0.9, 0.2]), d))
+        up = cross(d, side)
+        for j in range(seg + 1):
+            q = 2 * math.pi * j / seg
+            p += [c[k] + r * (math.cos(q) * side[k] + math.sin(q) * up[k]) for k in range(3)]
+            uv += [j / seg, i * 0.1]
+    w = seg + 1
+    for i in range(len(path) - 1):
+        for j in range(seg):
+            a, b, c, d = i * w + j, i * w + j + 1, (i + 1) * w + j, (i + 1) * w + j + 1
+            idx += [a, b, c, b, d, c]
+    node = {"name": name, "type": "mesh", "material": material,
+            "geometry": {"p": [round(x, 7) for x in p], "n": [0.0] * len(p), "uv": [round(x, 5) for x in uv], "i": idx}}
+    smooth_normals(node)
+    return node
+
+
 # ── Parmak izi haritası ──────────────────────────────────────────────────
 
 def smudges(acg, out, circumference, height):
@@ -194,10 +251,29 @@ def textures(folder, name, res):
             (("albedo", "diff"), ("normal", "nor_gl"), ("roughness", "rough"), ("roughness", "arm")) if (t / f"{name}_{s}_{res}.jpg").exists()}
 
 
-def scene(assets, out, turn=None, size=(1920, 1200), spp=1024, name="sofra", close=False):
-    """turn: animasyon döngüsündeki yer, 0..1 (None: sabit kare). Kamera masanın önünde süzülür, güneş kayar ve kostikler
-    masada gezer, alev titrer; 1'de 0'daki kareye dönülür."""
+CANDLE, CANDLE_HEIGHT = [-0.155, 0.0, -0.105], 0.150
+
+
+def motion(turn=None, flame_material=0):
+    """Animasyonda değişen her şey: kamera, ışıklar, alev. turn: döngüdeki yer, 0..1 (None: sabit kare). Kamera masanın
+    önünde süzülür, güneş kayar ve kostikler masada gezer, alev titrer; 1'de 0'daki kareye dönülür."""
     wave = (lambda k, phase=0.0: math.sin(2 * math.pi * k * turn + phase)) if turn is not None else (lambda k, phase=0.0: 0.0)
+    # Güneş sol arkadan, 50 dereceden gelir: kostikler kadehin önündeki boş masaya düşer.
+    az = math.radians(-122 + 15 * wave(1, 0.9))
+    sun = [1.55 * math.cos(az), 1.42, 1.55 * math.sin(az)]
+    eye_az, eye_y, eye_r = math.radians(84 - 9 * wave(1)), 0.275 - 0.022 * wave(1, 1.2), 0.76
+    cam = ps.camera((0.02 + eye_r * math.cos(eye_az), eye_y, eye_r * math.sin(eye_az)), (0.022, 0.072, 0.012), mm=60, fstop=5.6,
+                    focus=(0.0, 0.15, 0.04), blades=9)
+    lights = [ps.softbox(sun, (0.0, 0.05, 0.0), 0.045, 0.045, 17500, (1.0, 0.80, 0.58), name="Güneş"),
+              ps.softbox((-1.3, 0.9, 0.5), (0, 0.1, 0), 0.7, 0.9, 3.2, (0.62, 0.78, 1.0), name="Pencere")]
+    ch, fh = CANDLE_HEIGHT, 0.030 * (1 + 0.05 * wave(7, 1) + 0.05 * wave(16) * wave(3, 2))
+    lean = 0.0020 * wave(3) + 0.0012 * wave(8, 2)
+    flame = spline([(0.0, 0.0), (0.0030, 0.0022), (0.0046, 0.0075), (0.0041, 0.0130), (0.0024, 0.0200), (0.0008, 0.0270), (0.0, 0.0300)], 0.0004)
+    return cam, lights, lathe("Alev", flame_material, [(r, ch + 0.0035 + y / 0.030 * fh) for r, y in flame], CANDLE,
+                              warp=lambda x, y, z: (x + lean * ((y - ch) / 0.03) ** 2 + 0.0008, y, z))
+
+
+def scene(assets, out, turn=None, size=(1920, 1200), spp=1024, name="sofra", close=False):
     a, ph, acg = assets, assets / "ph", assets / "acg"
     out.mkdir(parents=True, exist_ok=True)
     inner, outer = bowl_profile()
@@ -226,11 +302,13 @@ def scene(assets, out, turn=None, size=(1920, 1200), spp=1024, name="sofra", clo
         subsurface={"weight": 1.0, "radius": [1.0, 0.62, 0.34], "scale": 0.006, "anisotropy": 0.0})
     mat("fitil", type="disney", baseColor=[0.02, 0.017, 0.015], metallic=0, roughness=0.9, specular=0.3)
     mat("alev", type="lambert", albedo=[0, 0, 0], emission=[92, 41, 9])
-    for k, tone in enumerate(([0.36, 0.40, 0.085], [0.41, 0.39, 0.090], [0.30, 0.37, 0.085])):
-        mat(f"üzüm {k}", type="disney", baseColor=tone, metallic=0, roughness=0.20, specular=0.5,
-            subsurface={"weight": 1.0, "radius": [0.85, 1.0, 0.25], "scale": 0.0048, "anisotropy": 0.5}, mapping="box", texScale=22,
+    for k, tone in enumerate(([0.34, 0.39, 0.075], [0.44, 0.39, 0.085], [0.27, 0.35, 0.075])):
+        mat(f"üzüm {k}", type="disney", baseColor=tone, metallic=0, roughness=0.27, specular=0.5,
+            subsurface={"weight": 1.0, "radius": [0.85, 1.0, 0.25], "scale": 0.0060, "anisotropy": 0.5}, mapping="box", texScale=13,
             maps={"dirtMask": (acg / "SurfaceImperfections014/SurfaceImperfections014_2K-JPG_Opacity.jpg").as_posix()},
-            pbr={"dirt": {"color": [0.62, 0.66, 0.52], "amount": 0.34, "roughness": 0.75, "radius": 0.0}})
+            pbr={"dirt": {"color": [0.60, 0.65, 0.53], "amount": 0.55, "roughness": 0.8, "radius": 0.0}})
+    mat("sap", type="disney", baseColor=[0.20, 0.17, 0.055], metallic=0, roughness=0.6, specular=0.4)
+    mat("göbek", type="disney", baseColor=[0.17, 0.115, 0.045], metallic=0, roughness=0.8, specular=0.3)
     mat("masa", type="disney", baseColor=[0.5, 0.35, 0.22], metallic=0, roughness=0.5, specular=0.5, mapping="uv", texScale=1.0,
         maps=textures(ph, "wood_table_worn", "4k"),
         pbr={"tint": [0.62, 0.55, 0.50], "roughness": {"range": [0.0, 0.75]}, "dirt": {"color": [0.02, 0.015, 0.011], "amount": 0.9, "roughness": 0.7, "radius": 0.012}})
@@ -263,7 +341,7 @@ def scene(assets, out, turn=None, size=(1920, 1200), spp=1024, name="sofra", clo
         nodes.append(ball(f"Kabarcık {k}", index["kabarcık"], ps.add(cup, ((wall - r * 1.02) * math.cos(ang), y, (wall - r * 1.02) * math.sin(ang))), r))
 
     # Mum: erimiş havuzlu üst, yanlardan akan damlalar, fitil ve alev.
-    ct, ch, cr = [-0.155, 0.0, -0.105], 0.150, 0.024
+    ct, ch, cr = CANDLE, CANDLE_HEIGHT, 0.024
     drips = [(rng.uniform(0, 2 * math.pi), rng.uniform(0.012, 0.055), rng.uniform(0.0011, 0.0022)) for _ in range(9)]
     def melt(x, y, z):
         r, ang = math.hypot(x, z), math.atan2(z, x)
@@ -278,14 +356,10 @@ def scene(assets, out, turn=None, size=(1920, 1200), spp=1024, name="sofra", clo
     wax = lathe("Mum", index["mum"], side + lip[1:], ct, warp=melt)
     smooth_normals(wax)
     nodes.append(wax)
-    flick = 1 + 0.05 * wave(7, 1) + 0.05 * wave(16) * wave(3, 2)
-    lean = 0.0020 * wave(3) + 0.0012 * wave(8, 2)
     nodes.append(lathe("Fitil", index["fitil"], [(0.0009, ch - 0.008), (0.0009, ch + 0.0045), (0.0006, ch + 0.0060), (0.0, ch + 0.0062)], ct,
                        warp=lambda x, y, z: (x + 9 * max(0, y - ch + 0.004) ** 2 * 6, y, z)))
-    fh = 0.030 * flick
-    flame = spline([(0.0, 0.0), (0.0030, 0.0022), (0.0046, 0.0075), (0.0041, 0.0130), (0.0024, 0.0200), (0.0008, 0.0270), (0.0, 0.0300)], 0.0004)
-    nodes.append(lathe("Alev", index["alev"], [(r, ch + 0.0035 + y / 0.030 * fh) for r, y in flame], ct,
-                       warp=lambda x, y, z: (x + lean * ((y - ch) / 0.03) ** 2 + 0.0008, y, z)))
+    cam, lights, flame = motion(turn, index["alev"])
+    nodes.append(flame)
 
     # Üzüm salkımı: birbirine değen taneler, aşağıdan yukarı yerleştirilir.
     grapes, tries = [], 0
@@ -301,38 +375,50 @@ def scene(assets, out, turn=None, size=(1920, 1200), spp=1024, name="sofra", clo
                 y = max(y, gy + math.sqrt(((r + gr) * 0.985) ** 2 - d * d))
         if y < 0.041 - 0.35 * abs(u):
             grapes.append((x, y, z, r))
+    core = (-0.108, 0.030, 0.083)
     for k, (x, y, z, r) in enumerate(grapes):
-        # Taneler hafif uzundur ve her biri başka yöne yatar: R · diag(1, s, 1).
-        s, tilt, turn = rng.uniform(1.04, 1.16), rng.uniform(0.2, 1.4), rng.uniform(0, 6.283)
-        c, d, e, f = math.cos(tilt), math.sin(tilt), math.cos(turn), math.sin(turn)
-        rot = [[e, d * f, -c * f], [0, c, d], [f, -d * e, c * e]]
-        m = [rot[i][j] * (s if j == 1 else 1) if j < 3 else (x, y, z)[i] for i in range(3) for j in range(4)] + [0, 0, 0, 1]
-        nodes.append({"name": f"Üzüm {k}", "type": "sphere", "radius": r, "material": index[f"üzüm {k % 3}"], "xf": m})
+        # Tanenin sapı salkımın ekseninden gelir; masaya düşmüş olanlar gelişigüzel yatar.
+        to = ps.sub((core[0] + 0.55 * (x - core[0]), core[1], core[2]), (x, y, z))
+        loose = ps.length(to) > 0.040
+        if loose:
+            heading = rng.uniform(0, 6.283)
+            to = (math.cos(heading), rng.uniform(0.05, 0.5), math.sin(heading))
+        u = ps.mul(to, 1 / ps.length(to))
+        u = ps.add(u, (rng.gauss(0, 0.25), rng.gauss(0, 0.25), rng.gauss(0, 0.25)))
+        u = ps.mul(u, 1 / ps.length(u))
+        v = [u[2], 0.0, -u[0]] if abs(u[1]) < 0.95 else [0.0, -u[2], u[1]]
+        v = ps.mul(v, 1 / ps.length(v))
+        w = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]
+        stretch = rng.uniform(1.06, 1.24)
+        xf = [q for i in range(3) for q in (v[i], u[i], w[i], (x, y, z)[i])] + [0, 0, 0, 1]
+        nodes.append(grape(f"Üzüm {k}", index[f"üzüm {k % 3}"], r * 0.985, stretch, xf, 100 + k))
+        end = ps.add((x, y, z), ps.mul(u, -r * 0.985 * stretch))
+        nodes.append({"name": f"Üzüm {k} göbek", "type": "sphere", "radius": 0.0006, "material": index["göbek"],
+                      "xf": [q for i in range(3) for q in (v[i], u[i] * 0.5, w[i], end[i])] + [0, 0, 0, 1]})
+        top = ps.add((x, y, z), ps.mul(u, r * (stretch - 0.20)))
+        far = ps.add(top, ps.mul(u, rng.uniform(0.005, 0.009)))
+        nodes.append(tube(f"Üzüm {k} sap", index["sap"], [top, ps.add(ps.mul(ps.add(top, far), 0.5), (0, 0.0006, 0)), far], [0.0011, 0.0006, 0.0008], 10, 6))
+    nodes.append(tube("Salkım sapı", index["sap"], [(-0.128, 0.022, 0.092), (-0.108, 0.036, 0.080), (-0.096, 0.050, 0.060), (-0.086, 0.057, 0.036), (-0.080, 0.056, 0.016), (-0.079, 0.0565, 0.011)],
+                      [0.0014, 0.0017, 0.0018, 0.0019, 0.0024, 0.0030]))
+    for k, (base, tip) in enumerate((((-0.100, 0.046, 0.066), (-0.118, 0.056, 0.060)), ((-0.091, 0.0535, 0.048), (-0.074, 0.060, 0.050)), ((-0.088, 0.0560, 0.041), (-0.099, 0.063, 0.030)))):
+        nodes.append(tube(f"Yan sap {k}", index["sap"], [base, ps.add(ps.mul(ps.add(base, tip), 0.5), (0, 0.002, 0)), tip], [0.0011, 0.0007, 0.0012], 10, 8))
 
-    def prop(asset, turn, at, scale=1.0, override=None):
+    def prop(name, asset, turn, at, scale=1.0):
         path = ph / asset / f"{asset}.gltf"
         lo, _ = ps.bounds(path)
-        nodes.append(ps.model(path, asset, ps.matrix(scale, turn, (at[0], at[1] - lo[1] * scale, at[2])), override))
-    prop("marble_bust_01", 10, (0.265, 0.0, -0.250), 0.46)
+        nodes.append(ps.model(path, name, ps.matrix(scale, turn, (at[0], at[1] - lo[1] * scale, at[2]))))
+    prop("Büst", "marble_bust_01", 10, (0.265, 0.0, -0.250), 0.46)
     # Limon yan yatar: Ry(25°) · Rz(82°).
     k, c, d, e, f = 0.85, math.cos(1.43), math.sin(1.43), math.cos(0.44), math.sin(0.44)
     nodes.append(ps.model(ph / "lemon/lemon.gltf", "Limon", [k * e * c, -k * e * d, k * f, -0.022, k * d, k * c, 0, 0.0335 * k,
                                                             -k * f * c, k * f * d, k * e, 0.128, 0, 0, 0, 1]))
-    prop("food_lychee_01", 80, (-0.205, 0.0, 0.065))
-    prop("pocket_watch", -32, (0.232, 0.0, 0.020))
+    prop("Liçi", "food_lychee_01", 80, (-0.205, 0.0, 0.065))
+    prop("Cep saati", "pocket_watch", -32, (0.232, 0.0, 0.020))
 
-    # Güneş sol arkadan, 50 dereceden gelir: kostikler kadehin önündeki boş masaya düşer. 
-    az = math.radians(-122 + 15 * wave(1, 0.9))
-    sun = [1.55 * math.cos(az), 1.42, 1.55 * math.sin(az)]
-    eye_az, eye_y, eye_r = math.radians(84 - 9 * wave(1)), 0.275 - 0.022 * wave(1, 1.2), 0.76
-    cam = ps.camera((0.02 + eye_r * math.cos(eye_az), eye_y, eye_r * math.sin(eye_az)), (0.022, 0.072, 0.012), mm=60, fstop=5.6,
-                    focus=(0.0, 0.15, 0.04), blades=9)
     if close:  # parmak izleri: kâsenin yakın planı
         cam = ps.camera((0.13, 0.245, 0.34), (0.004, 0.158, 0), mm=85, fstop=16, focus=(0.012, 0.16, 0.038), blades=9)
     ps.write(out / f"{name}.photon", nodes=nodes, cam=cam, hdr=a / "hdri/artist_workshop_4k.hdr", rotation=150, env=0.16,
-             lights=[ps.softbox(sun, (0.0, 0.05, 0.0), 0.045, 0.045, 17500, (1.0, 0.80, 0.58), name="Güneş"),
-                     ps.softbox((-1.3, 0.9, 0.5), (0, 0.1, 0), 0.7, 0.9, 3.2, (0.62, 0.78, 1.0), name="Pencere")],
-             materials=M, tonemap=4, exposure=0.0, bounces=24, size=size, spp=spp)
+             lights=lights, materials=M, tonemap=4, exposure=0.0, bounces=24, size=size, spp=spp)
     return out / f"{name}.photon"
 
 
