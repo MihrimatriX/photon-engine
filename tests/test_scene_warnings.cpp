@@ -1,10 +1,12 @@
 // test_scene_warnings.cpp — Sessiz bozulmalar yerine açık davranış: tersi olmayan dönüşümler
 // (F1.41) ve aynı düzlemde üst üste binen yayıcılar ([lighting-2026-12-12]).
 #include <gtest/gtest.h>
+#include "core/image/image.h"
 #include "core/math/transform.h"
 #include "engine/scene.h"
 #include "lights/area_light.h"
 #include "lights/emitter_overlap.h"
+#include "materials/disney.h"
 #include "materials/lambertian.h"
 #include "scene/scene_graph.h"
 #include <cmath>
@@ -102,6 +104,33 @@ TEST(EmitterOverlap, CoplanarDuplicatesAreCountedNeighboursAreNot) {
     // Aynı yerde ama biraz yukarıda (paralel düzlem): örtüşme değil.
     owned = {tri({0, 0, 0}, {1, 0, 0}, {1, 1, 0}), tri({0, 0, 0.05f}, {1, 0, 0.05f}, {1, 1, 0.05f})};
     EXPECT_EQ(countOverlappingEmitters(ptrs()), 0u);
+    // Mum alevi: ucunda yarıçapı onda bir milimetrenin altına inen 192 dilim. Yüzey tektir; uçtaki mikronluk
+    // üçgenlerin yuvarlama payı kadar örtüşmesi uyarı sayılmaz.
+    owned.clear();
+    const float profile[][2] = {{0.0f, 0.0f}, {1e-4f, 2e-6f}, {3e-4f, 2e-5f}, {3e-3f, 2e-3f}, {5e-3f, 8e-3f}, {2.4e-3f, 0.02f}, {8e-4f, 0.027f}, {5e-5f, 0.0299f}, {0.0f, 0.03f}};
+    const auto point = [&](const float (&p)[2], int s) {
+        const float a = 6.2831853f * static_cast<float>(s % 192) / 192.0f;
+        return Vec3f(-0.0792f + p[0] * std::cos(a), 0.153f + p[1], -0.0581f + p[0] * std::sin(a));
+    };
+    for (size_t r = 0; r + 1 < std::size(profile); ++r)
+        for (int s = 0; s < 192; ++s) {
+            owned.push_back(tri(point(profile[r], s), point(profile[r + 1], s), point(profile[r + 1], s + 1)));
+            owned.push_back(tri(point(profile[r], s), point(profile[r + 1], s + 1), point(profile[r], s + 1)));
+        }
+    owned.push_back(tri({-1.3f, 0.9f, 0.5f}, {-1.0f, 0.9f, 0.9f}, {-1.3f, 1.6f, 0.5f})); // uzaktaki pencere
+    EXPECT_EQ(countOverlappingEmitters(ptrs()), 0u);
+    // Emisyon dokusu siyah olan yüzeyin kopyası ışık kaybettirmez; dokusu ışıyanınki sayılır.
+    for (const bool glows : {false, true}) {
+        auto tex = std::make_shared<Image>(4, 4);
+        for (int i = 0; i < 16; ++i) tex->setPixel(i % 4, i / 4, glows ? Color3f(1.0f) : Color3f::black());
+        DisneyMaterial mat(Color3f(0.5f), 0.0f, 0.5f, 0.5f);
+        mat.setEmission(Color3f(1.0f));
+        mat.setEmissionImage(tex);
+        owned.clear();
+        for (int i = 0; i < 2; ++i)
+            owned.push_back(std::make_shared<TriangleLight>(Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Color3f(1.0f), Vec2f(0, 0), Vec2f(1, 0), Vec2f(1, 1), &mat));
+        EXPECT_EQ(countOverlappingEmitters(ptrs()), glows ? 1u : 0u);
+    }
     // Kesişen ama eş düzlemli olmayan üçgenler: örtüşme değil.
     owned = {tri({0, 0, 0}, {1, 0, 0}, {1, 1, 0}), tri({0.5f, 0.2f, -1}, {0.5f, 0.2f, 1}, {0.5f, 0.9f, 0})};
     EXPECT_EQ(countOverlappingEmitters(ptrs()), 0u);

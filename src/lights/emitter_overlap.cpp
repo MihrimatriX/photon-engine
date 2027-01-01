@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <unordered_map>
 
 namespace photon {
@@ -35,9 +36,10 @@ struct PlaneKeyHash {
 };
 
 /// İki üçgenin iç bölgeleri kesişiyor mu? Altı kenar normalinden birinde izdüşümler ayrıksa
-/// (ya da yalnız tolerans kadar değiyorsa: ortak kenar/köşe) kesişmez.
-bool interiorsOverlap(const Tri2& a, const Tri2& b) {
-    const float tol = 1e-3f * std::min(a.size, b.size);
+/// (ya da yalnız tolerans kadar değiyorsa: ortak kenar/köşe) kesişmez. @p noise köşe koordinatlarının
+/// yuvarlama payı: mum alevinin ucundaki mikronluk üçgenler yalnız onun kadar örtüşür.
+bool interiorsOverlap(const Tri2& a, const Tri2& b, float noise) {
+    const float tol = std::max(1e-3f * std::min(a.size, b.size), noise);
     for (const Tri2* t : {&a, &b}) {
         for (int e = 0; e < 3; ++e) {
             const int f = (e + 1) % 3;
@@ -72,7 +74,7 @@ size_t countOverlappingEmitters(const std::vector<const Light*>& lights, size_t 
     for (size_t i = 0; i < lights.size(); ++i) {
         const int owner = static_cast<int>(i);
         if (const auto* t = dynamic_cast<const TriangleLight*>(lights[i])) {
-            if (!(t->area() > 0.0f) || t->radiance().isBlack()) continue;
+            if (!(t->area() > 0.0f) || t->radiance().isBlack() || t->looksDark()) continue;
             tris.push_back({{t->p0(), t->p1(), t->p2()}, owner});
         } else if (const auto* a = dynamic_cast<const AreaLight*>(lights[i])) {
             if (a->radiance().isBlack()) continue;
@@ -89,6 +91,7 @@ size_t countOverlappingEmitters(const std::vector<const Light*>& lights, size_t 
         }
     const float extent = std::max((hi - lo).length(), 1e-20f);
     const float planeStep = 1e-5f * extent; // aynı düzlem sayılacak uzaklık
+    const float noise = 4.0f * std::numeric_limits<float>::epsilon() * std::max({extent, lo.cwiseAbs().maxComponent(), hi.cwiseAbs().maxComponent()});
     const Vec3f origin = (lo + hi) * 0.5f;  // uzaklık sahnenin ortasından: büyük koordinatta da duyarlı
 
     std::unordered_map<PlaneKey, std::vector<Tri2>, PlaneKeyHash> buckets;
@@ -130,7 +133,7 @@ size_t countOverlappingEmitters(const std::vector<const Light*>& lights, size_t 
                 --budget;
                 if (list[i].owner == list[j].owner) continue;
                 if (list[j].minY >= list[i].maxY || list[i].minY >= list[j].maxY) continue;
-                if (interiorsOverlap(list[i], list[j]) && ++pairs >= maxPairs) return pairs;
+                if (interiorsOverlap(list[i], list[j], noise) && ++pairs >= maxPairs) return pairs;
             }
         }
     }

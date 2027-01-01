@@ -240,6 +240,7 @@ TriangleLight::TriangleLight(const Vec3f& p0, const Vec3f& p1, const Vec3f& p2, 
             avg += m_material->emitted(lsi);
         }
         avg *= 0.25f;
+        m_looksDark = avg.isBlack();
         const Color3f floorEmit = fallbackRadiance * 0.05f;
         m_radiance = Color3f(std::max(avg.r, floorEmit.r), std::max(avg.g, floorEmit.g), std::max(avg.b, floorEmit.b));
     }
