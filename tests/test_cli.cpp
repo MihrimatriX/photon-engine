@@ -1,7 +1,8 @@
 // photon_render uçtan uca: gerçek programı çalıştırır (CPU, küçük görüntüler).
 //   - projede kayıtlı çıktı ayarları kullanılır, komut satırındaki kazanır; --out yoksa ad girdiden gelir;
 //   - --pack / --info ve çıkış kodları (0, 1, 2, 3);
-//   - --frames: aralığı bölmek tek seferde almakla aynı dosyaları verir; --resume var olanı atlar.
+//   - --frames: aralığı bölmek tek seferde almakla aynı dosyaları verir; --resume var olanı atlar;
+//   - --video: kare dizisinden ve hazır kare klasöründen MP4.
 #include <gtest/gtest.h>
 #include "core/image/image.h"
 #include "core/image/image_io.h"
@@ -176,4 +177,52 @@ TEST_F(Cli, FramesCanBeSplitAndResumed) {
     }
     EXPECT_FALSE(fs::exists("tam/k.0005.png"));
     EXPECT_NE(bytes("tam/k.0000.png"), bytes("tam/k.0004.png"));
+}
+
+TEST_F(Cli, FramesBecomeAVideo) {
+#ifndef _WIN32
+    if (!runProcess({"ffmpeg", "-version"}, 20).started) GTEST_SKIP() << "ffmpeg yok";
+#endif
+    writeProject("sahne.photon");
+    ProcessResult r = render({"sahne.photon", "--res", "161x120", "--frames", "all", "--out", "k/a.png", "--video", "film"});
+    ASSERT_EQ(r.exitCode, 0) << r.output; // tek sayılı genişlik de olur
+    EXPECT_TRUE(has(r, "5 kare, 4 fps")) << r.output;
+    // Kutular dosyayı boşluksuz kaplar, dizin (moov) görüntüden önce gelir ki video inerken oynasın; dizindeki ilk
+    // parça adresi de gerçekten görüntü verisinin (mdat) içini gösterir.
+    const std::string film = bytes("film.mp4");
+    const auto number = [&](size_t at) {
+        size_t v = 0;
+        for (size_t i = at; i < at + 4; ++i) v = v << 8 | static_cast<unsigned char>(film[i]);
+        return v;
+    };
+    std::string boxes;
+    size_t at = 0, data = 0;
+    for (size_t length = 0; at + 8 <= film.size(); at += length) {
+        boxes += film.substr(at + 4, 4) + " ";
+        if (film.compare(at + 4, 4, "mdat") == 0) data = at;
+        length = number(at);
+        ASSERT_GE(length, 8u) << boxes;
+    }
+    EXPECT_EQ(at, film.size()) << boxes;
+    ASSERT_NE(boxes.find("moov "), std::string::npos) << boxes;
+    ASSERT_NE(boxes.find("mdat "), std::string::npos) << boxes;
+    EXPECT_LT(boxes.find("moov "), boxes.find("mdat ")) << boxes;
+    EXPECT_NE(film.find("avc1"), std::string::npos);
+    const size_t offsets = film.find("stco");
+    ASSERT_NE(offsets, std::string::npos);
+    EXPECT_GE(number(offsets + 12), data + 8);
+    EXPECT_LT(number(offsets + 12), data + number(data));
+    EXPECT_FALSE(fs::exists("film.part.mp4"));
+
+    r = render({"k", "--video", "klasor.mp4", "--fps", "12"});
+    ASSERT_EQ(r.exitCode, 0) << r.output;
+    EXPECT_TRUE(has(r, "5 kare, 12 fps")) << r.output;
+    EXPECT_TRUE(fs::exists("klasor.mp4"));
+
+    // Boyutu farklı bir kare: yarım video bırakmadan hata.
+    ASSERT_TRUE(saveImagePNG(Image(64, 64), "k/b.png"));
+    EXPECT_EQ(render({"k", "--video", "bozuk.mp4"}).exitCode, 1);
+    EXPECT_FALSE(fs::exists("bozuk.mp4"));
+    EXPECT_FALSE(fs::exists("bozuk.part.mp4"));
+    EXPECT_EQ(render({"sahne.photon", "--video", "x.mp4"}).exitCode, 2); // kare dizisi istenmemiş
 }

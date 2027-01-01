@@ -556,6 +556,8 @@ public:
     // ── final_render.cpp ──
     void startFinalRender();
     void startTurntable();
+    /// Bitmiş kare dizisinin (dir/frame_0000.png …) yanına video.mp4 yazar; durum satırına eklenecek metni döndürür.
+    static std::string writeFrameVideo(FinalRenderJob& job, const std::filesystem::path& dir, float fps);
     // Kamera animasyonu (animation.cpp)
     void drawTimeline(const ImVec2& origin, const ImVec2& size);
     void tickAnimation(float dt);

@@ -234,9 +234,8 @@ void Application::drawTimeline(const ImVec2& origin, const ImVec2& size) {
     ImGui::PopStyleColor();
 }
 
-// Kare dizisi: her kare için iz değerlendirilir, Final modlu oturumla render edilir, PNG yazılır.
-// Videoya çevirmek için (çıktı klasöründe):
-//   ffmpeg -framerate 30 -i frame_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 16 animasyon.mp4
+// Kare dizisi: her kare için iz değerlendirilir, Final modlu oturumla render edilir, PNG yazılır;
+// kareler bitince aynı klasöre video.mp4 eklenir.
 void Application::startAnimationRender() {
     if (m_s.activeTrack < 0 || m_s.activeTrack >= static_cast<int>(m_s.cameraTracks.size())) return;
     FinalRenderJob& job = m_s.finalJob;
@@ -315,11 +314,12 @@ void Application::startAnimationRender() {
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             }
+            const std::string video = writeFrameVideo(j, dir, track.fps);
             std::lock_guard<std::mutex> lk(j.mutex);
             j.succeeded = !j.cancel;
             j.status = j.cancel ? "Animasyon durduruldu (" + std::to_string(j.frame.load()) + " kare)"
                                 : "Animasyon tamamlandı: " + std::to_string(frames) + " kare (" +
-                                      std::to_string(static_cast<int>(track.fps)) + " fps)";
+                                      std::to_string(static_cast<int>(track.fps)) + " fps)" + video;
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(j.mutex);
             j.status = std::string("Hata: ") + e.what();

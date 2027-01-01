@@ -294,7 +294,7 @@ struct AppState {
         float fps = 30.0f;
         bool withCamera = false; ///< zaman çizelgesindeki kamera izi de oynar
         bool showGuides = true;  ///< viewport'ta kesikli montaj kılavuz çizgileri (F4.29)
-        bool encodeMp4 = false;  ///< kare dizisi bittikten sonra ffmpeg ile video.mp4 üret (F4.29)
+        bool encodeMp4 = true;   ///< kare dizisi bittikten sonra video.mp4 yaz (F4.29)
         uint64_t lastUid = 0;   ///< son uygulanan montaj (bilgi satırı)
         int lastUnits = 0;
         int lastMoved = 0;

@@ -123,11 +123,12 @@ Arayüz gerekmez: `photon_render` paketi açar ve çözünürlüğü, örnek say
 .\photon_render.exe sahne.photonpack --out sahne.png      # tek görüntü; --res ve --spp verilirse onlar geçerli
 .\photon_render.exe sahne.photonpack --frames 0-119       # kamera animasyonu: sahne.0000.png … sahne.0119.png
 .\photon_render.exe sahne.photonpack --frames all --resume # yarıda kalanı sürdürür
+.\photon_render.exe kareler --video film.mp4 --fps 24     # klasördeki kareleri videoya çevirir
 .\photon_render.exe sahne.photonpack --info               # içindekiler, ayarlar, eksik dosyalar
 .\photon_render.exe araba.fbx --pack araba.photonpack     # arayüzsüz paketleme; çıkış kodu 3: eksik dosya var
 ```
 
-Kareler birbirinden bağımsızdır: aynı paketin aralıklarını birkaç bilgisayara bölebilirsiniz.
+Kareler birbirinden bağımsızdır: aynı paketin aralıklarını birkaç bilgisayara bölebilirsiniz. Tek bilgisayarda `--frames all --video film.mp4` kareler bitince videoyu da yazar. Video Windows'un kendi H.264 kodlayıcısıyla üretilir; Linux'ta `ffmpeg` kurulu olmalıdır.
 
 ## Protokol (kendi aracınızı yazmak için)
 

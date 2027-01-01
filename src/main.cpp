@@ -11,6 +11,8 @@
 //   photon_render sahne.photonpack --info                (özet; render etmez)
 //   photon_render sahne.photonpack --frames 0-119 [--resume]   (kamera animasyonu: sahne.0000.png …;
 //     0-119x2 iki karede bir, 37 tek kare, all bütün iz; birkaç bilgisayar aralığı bölüşebilir)
+//   photon_render sahne.photonpack --frames all --video film.mp4   (kareler bitince MP4)
+//   photon_render kareler/ --video film.mp4 [--fps 24]             (hazır kare klasörü → MP4)
 // Ek seçenekler: --threads N, --denoise, --no-denoise, --bounces N, --stats stats.json,
 //   --noise 0.02 (uyarlamalı örnekleme: göreli hata hedefi), --min-spp N,
 //   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
@@ -37,6 +39,7 @@
 #include "engine/render_session.h"
 #include "core/image/image_io.h"
 #include "core/image/imager.h"
+#include "core/io/video_mp4.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
 #include "core/platform/process.h"
@@ -97,6 +100,8 @@ struct Options {
     bool sequence = false; ///< --frames: kamera animasyonunun kareleri
     FrameRange frames;
     bool resume = false;  ///< --resume: var olan çıktıları atla
+    std::string video;    ///< --video: kare dizisinin (ya da girdi klasöründeki karelerin) MP4'ü
+    float fps = 0.0f;     ///< --fps; <= 0 → animasyonun kare hızı, klasörde 30
     bool passes = false;       ///< çok katmanlı EXR (yalnız .exr çıktı)
     float fNumber = 0.0f;      ///< > 0 → fotoğrafik pozlama: diyafram (f/N)
     float iso = 0.0f;          ///< > 0 → fotoğrafik pozlama: ISO
@@ -126,6 +131,7 @@ void usage() {
                  "              [--res GxY] [--threads N] [--bounces N] [--denoise | --no-denoise] [--stats stats.json]\n"
                  "                (verilmeyen boyut, örnek sayısı ve gürültü giderme projede kayıtlı olandır)\n"
                  "              [--frames 0-119 | 0-119x2 | 37 | all] [--resume]  (kamera animasyonu: dosya.0000.png, …)\n"
+                 "              [--video film.mp4] [--fps N]  (kare dizisi bitince MP4 video)\n"
                  "              [--profile] [--profile-json profil.json]  (dahili bölge profili raporu)\n"
                  "              [--noise 0.02] [--min-spp N] [--clamp X] [--time saniye]\n"
                  "              [--filter box|triangle|gaussian|blackman-harris] [--filter-width piksel]\n"
@@ -142,6 +148,7 @@ void usage() {
                  "photon_render <sahne.photon | model.obj> --pack cikti.photonpack  (tek dosyada her şey; başka bilgisayara)\n"
                  "              (çıkış kodu 3: paket yazıldı ama bulunamayan dosya var)\n"
                  "photon_render <sahne.photonpack | sahne.photon> --info  (içindekiler, çıktı ayarları, kare aralığı)\n"
+                 "photon_render <kare klasörü> --video film.mp4 [--fps 30]  (hazır PNG/JPG karelerden MP4)\n"
                  "photon_render --hydra sahne.usd[a|c|z] [--camera /Kamera] [--out ...] [--spp N] [--res GxY]\n"
                  "              [--bounces N] [--device ...] [--filter ...] [--filter-width ...] [--time saniye]\n"
                  "              [--tonemap ...]  (Hydra: UsdImaging → hdPhoton; gürültü giderme yok)\n"
@@ -437,6 +444,20 @@ bool isNonEmptyFile(const std::string& path) {
     return !ec && size > 0;
 }
 
+int writeVideo(const std::vector<std::string>& frames, const std::string& path, float fps) {
+    VideoOptions options;
+    options.fps = fps;
+    std::string error;
+    if (!encodeVideoMp4(frames, path, options, &error)) {
+        std::cerr << "Video yazılamadı: " << error << std::endl;
+        return 1;
+    }
+    std::error_code ec;
+    std::cout << "Video: " << frames.size() << " kare, " << fps << " fps → "
+              << pathToUtf8(std::filesystem::absolute(pathFromUtf8(path), ec)) << std::endl;
+    return 0;
+}
+
 int run(const std::vector<std::string>& args) {
     if (args.size() >= 4 && args[1] == "--vol-to-vdb") return volToVdb(args[2], args[3], args.size() >= 5 ? args[4] : "density");
     Options o;
@@ -503,6 +524,12 @@ int run(const std::vector<std::string>& args) {
             }
         }
         else if (a == "--resume") o.resume = true;
+        else if (a == "--video") {
+            o.video = next();
+            if (o.video.empty() || o.video[0] == '-') { usage(); return 2; }
+            if (!pathFromUtf8(o.video).has_extension()) o.video += ".mp4";
+        }
+        else if (a == "--fps") o.fps = static_cast<float>(std::atof(next().c_str()));
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (!a.empty() && a[0] != '-') o.input = a;
         else { usage(); return 2; }
@@ -517,6 +544,12 @@ int run(const std::vector<std::string>& args) {
     }
     if (o.input.empty() && !o.cornell) { usage(); return 2; }
     if (o.hydra) return renderHydra(o);
+    if (std::error_code ec; !o.video.empty() && std::filesystem::is_directory(pathFromUtf8(o.input), ec))
+        return writeVideo(listVideoFrames(o.input), o.video, o.fps > 0.0f ? o.fps : 30.0f);
+    if (!o.video.empty() && !o.sequence) {
+        std::cerr << "--video: kare dizisi gerekir (--frames all ya da içinde kareler olan bir klasör)" << std::endl;
+        return 2;
+    }
 
     const auto t0 = std::chrono::steady_clock::now();
     SceneGraph graph;
@@ -580,9 +613,22 @@ int run(const std::vector<std::string>& args) {
         jobs.push_back({0, outPath});
     }
     const size_t wanted = jobs.size();
+    std::vector<std::string> videoFrames;
+    if (!o.video.empty()) {
+        if (ext == ".exr") {
+            std::cerr << "--video: kareler PNG ya da JPG olmalı (EXR ton eşlenmemiştir)" << std::endl;
+            return 2;
+        }
+        for (const Job& j : jobs) videoFrames.push_back(j.path);
+    }
+    const auto finishVideo = [&] { // adımlı aralıkta (0-119x2) süre aynı kalsın diye hız da bölünür
+        if (videoFrames.empty()) return 0;
+        const float fps = o.fps > 0.0f ? o.fps : track->fps / static_cast<float>(o.frames.step);
+        return writeVideo(videoFrames, o.video, std::max(1.0f, fps));
+    };
     if (o.resume) std::erase_if(jobs, [](const Job& j) { return isNonEmptyFile(j.path); });
     if (jobs.size() < wanted) std::cout << wanted - jobs.size() << " görüntü zaten var, atlandı (--resume)" << std::endl;
-    if (jobs.empty()) return 0;
+    if (jobs.empty()) return finishVideo();
 
     EnvironmentCache cache;
     auto scene = buildRenderScene(graph, data.lights, data.environment, cache, false);
@@ -775,7 +821,7 @@ int run(const std::vector<std::string>& args) {
             std::ofstream(pathFromUtf8(o.profileJson)) << Profiler::formatJson();
         }
     }
-    return 0;
+    return finishVideo();
 }
 
 int main(int argc, char** argv) {

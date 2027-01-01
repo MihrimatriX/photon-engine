@@ -746,6 +746,21 @@ uv_checker.h — UV kontrol deseni: 8×8 renkli kare, her karede sütun harfi ve
 Karelerin boyu dokunun ne kadar gerildiğini, harfler aynalanma ve dönmeyi, kalın çerçeve karonun
 (0–1) sınırını gösterir. Viewport'un UV görünümü ve UV penceresi kullanır.
 
+### `src/core/io/video_mp4.cpp`
+
+video_mp4.cpp — bkz. video_mp4.h.
+
+Media Foundation DLL'leri çalışırken yüklenir: doğrudan bağlansa program, bu DLL'lerin bulunmadığı
+Windows N sürümlerinde hiç açılmazdı.
+
+### `src/core/io/video_mp4.h`
+
+video_mp4.h — Kare dizisinden MP4 (H.264) video.
+
+Windows'ta sistemin kendi kodlayıcısı (Media Foundation) kullanılır, ek program gerekmez. Diğer
+sistemlerde, bir de Media Foundation'ı olmayan Windows N sürümlerinde PATH'teki ffmpeg çalıştırılır.
+Video BT.709, sınırlı aralık, 4:2:0'dır ve dizin başta yazılır: tarayıcı dosya inerken oynatır.
+
 ### `src/core/io/zip.cpp`
 
 zip.cpp — ZIP yerel/merkezi başlıkları, Zip64 kayıtları, CRC-32, stb zlib ile DEFLATE.
@@ -1115,6 +1130,10 @@ Render thread'i yalnız bu nesneyi okur. Scene, referans verdiği malzemeleri
 shared_ptr ile tutar; böylece UI bir malzemeyi silse bile render sürerken
 bellek serbest kalmaz.
 
+### `src/engine/shaders/caustics_spv.h`
+
+Otomatik üretildi (scripts/compile_shaders.sh) — elle düzenlemeyin.
+
 ### `src/engine/shaders/pathtracer_rt_spv.h`
 
 Otomatik üretildi (scripts/compile_shaders.sh) — elle düzenlemeyin.
@@ -1387,6 +1406,15 @@ aktarıldığında da Hydra'dan geldiğinde de aynı malzemeyi, ışığı ve ü
 ### `src/hydra/tokens.h`
 
 tokens.h — hdPhoton'un kendi render ayarı anahtarları (Hydra'nın standart anahtarlarına ek).
+
+### `src/integrators/caustics.cpp`
+
+caustics.cpp — Kostik hedeflerinin seçimi (bkz. caustics.h).
+
+### `src/integrators/caustics.h`
+
+caustics.h — Kostik fotonlarının nereye atılacağı: camın, sıvının, aynanın ve parlak metalin kutuları ile foton
+geçişinin yarıçapı. Foton haritasının kendisi engine/shaders/pt_caustics.glsl ve caustics.comp içindedir.
 
 ### `src/integrators/integrator.h`
 
@@ -1919,6 +1947,8 @@ Başka bilgisayarda render (paket her şeyi içinde taşır):
   photon_render sahne.photonpack --info                (özet; render etmez)
   photon_render sahne.photonpack --frames 0-119 [--resume]   (kamera animasyonu: sahne.0000.png …;
     0-119x2 iki karede bir, 37 tek kare, all bütün iz; birkaç bilgisayar aralığı bölüşebilir)
+  photon_render sahne.photonpack --frames all --video film.mp4   (kareler bitince MP4)
+  photon_render kareler/ --video film.mp4 [--fps 24]             (hazır kare klasörü → MP4)
 Ek seçenekler: --threads N, --denoise, --no-denoise, --bounces N, --stats stats.json,
   --noise 0.02 (uyarlamalı örnekleme: göreli hata hedefi), --min-spp N,
   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),

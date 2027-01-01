@@ -460,7 +460,7 @@ void Application::drawRenderDialog() {
             ui::EndProps();
         }
         if (ui::GhostButton(ICON_FILM "  Turntable kareleri üret", ImVec2(-FLT_MIN, 0))) startTurntable();
-        ui::Hint("Kareler PNG olarak bir klasöre yazılır. Video: ffmpeg -framerate 30 -i frame_%04d.png out.mp4");
+        ui::Hint("Kareler PNG olarak bir klasöre yazılır; bitince yanlarına video.mp4 (30 fps) eklenir");
     }
     ImGui::EndDisabled();
     ImGui::EndChild();

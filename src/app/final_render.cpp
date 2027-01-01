@@ -11,6 +11,7 @@
 #include "engine/denoiser.h"
 #include "engine/render_session.h"
 #include "core/image/imager.h"
+#include "core/io/video_mp4.h"
 #include "core/image/image_io.h"
 #include "core/math/constants.h"
 #include "core/platform/path.h"
@@ -242,9 +243,26 @@ void Application::startFinalRender() {
     });
 }
 
-// Turntable: kamera hedef etrafında eşit açılarla döner, her kare ayrı PNG.
-// Kareler ffmpeg ile videoya çevrilebilir:
-//   ffmpeg -framerate 30 -i frame_%04d.png -pix_fmt yuv420p turntable.mp4
+std::string Application::writeFrameVideo(FinalRenderJob& job, const fs::path& dir, float fps) {
+    if (job.cancel) return {};
+    {
+        std::lock_guard<std::mutex> lk(job.mutex);
+        job.status = "Video yazılıyor…";
+    }
+    std::vector<std::string> frames;
+    for (int i = 0; i < job.frames; ++i) { // klasörde önceki, daha uzun bir animasyonun kareleri kalmış olabilir
+        char name[32];
+        std::snprintf(name, sizeof(name), "frame_%04d.png", i);
+        frames.push_back(pathToUtf8(dir / name));
+    }
+    VideoOptions options;
+    options.fps = std::clamp(fps, 1.0f, 240.0f);
+    std::string error;
+    if (encodeVideoMp4(frames, pathToUtf8(dir / "video.mp4"), options, &error, &job.cancel)) return " + video.mp4";
+    return job.cancel ? std::string() : " (video yazılamadı: " + error + ")";
+}
+
+// Turntable: kamera hedef etrafında eşit açılarla döner, her kare ayrı PNG; sonunda video.mp4.
 void Application::startTurntable() {
     FinalRenderJob& job = m_s.finalJob;
     if (job.active) return;
@@ -321,10 +339,11 @@ void Application::startTurntable() {
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             }
+            const std::string video = writeFrameVideo(j, dir, 30.0f);
             std::lock_guard<std::mutex> lk(j.mutex);
             j.succeeded = !j.cancel;
             j.status = j.cancel ? "Turntable durduruldu (" + std::to_string(j.frame.load()) + " kare)"
-                                : "Turntable tamamlandı: " + std::to_string(frames) + " kare";
+                                : "Turntable tamamlandı: " + std::to_string(frames) + " kare" + video;
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(j.mutex);
             j.status = std::string("Hata: ") + e.what();

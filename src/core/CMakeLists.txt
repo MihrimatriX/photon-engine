@@ -29,6 +29,7 @@ target_sources(photon_core PRIVATE
     platform/path.cpp
     platform/process.cpp
     profiling/profiler.cpp
+    io/video_mp4.cpp
     io/zip.cpp
 )
 
@@ -53,7 +54,7 @@ target_include_directories(photon_core SYSTEM
 
 target_link_libraries(photon_core PRIVATE photon_build_flags)
 if(WIN32)
-    target_link_libraries(photon_core PRIVATE windowscodecs ole32) # TIFF: Windows'un görüntü çözücüsü
+    target_link_libraries(photon_core PRIVATE windowscodecs ole32 mfuuid) # TIFF çözücüsü ve MP4 kodlayıcısı Windows'un
 endif()
 
 if(PHOTON_WEBP_FOUND)

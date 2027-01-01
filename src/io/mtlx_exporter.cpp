@@ -264,6 +264,7 @@ MtlxExport buildMtlx(const Material& matIn, const std::string& name, MtlxSurface
         note("Etiketler");
     }
     if (mat->roundEdgeRadius() > 0.0f) note("Yuvarlatılmış kenar");
+    if (mat->surfaceDirt()) note("Kir ve kenar aşınması");
 
     const std::string id = safeMtlxId(name);
     const bool openPbr = model == MtlxSurfaceModel::OpenPBR;
