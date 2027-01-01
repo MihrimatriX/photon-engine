@@ -5,7 +5,7 @@
 #include "core/math/constants.h"
 #include "core/math/mat.h"
 #include "core/math/vec.h"
-#include "ui/orbit_camera.h"
+#include "scene/orbit_camera.h"
 
 #include <imgui.h>
 

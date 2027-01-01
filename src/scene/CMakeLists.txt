@@ -21,6 +21,9 @@ add_library(photon_scene STATIC
     material_template.cpp
     explode.cpp
     camera_animation.cpp
+    orbit_camera.cpp
+    project_camera.cpp
+    render_job.cpp
     transform_animation.cpp
     mesh_binary.cpp
     package.cpp
@@ -41,6 +44,9 @@ target_include_directories(photon_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_compile_features(photon_scene PUBLIC cxx_std_20)
 
 target_link_libraries(photon_scene PRIVATE photon_build_flags)
+
+# Proje ve pakete "yazan sürüm" olarak girer; tek kaynak kök CMakeLists'teki project(VERSION).
+set_source_files_properties(project_io.cpp PROPERTIES COMPILE_DEFINITIONS PHOTON_VERSION="${PROJECT_VERSION}")
 
 # Rhino .3dm (openNURBS): model_import.cpp RhinoLoader'ı çağırır.
 if(TARGET photon_rhino)

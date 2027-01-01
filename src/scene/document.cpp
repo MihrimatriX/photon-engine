@@ -223,12 +223,12 @@ ImagerSettings imagerFromJson(const nlohmann::json& j) {
     ImagerSettings s;
     if (!j.is_object()) return s;
     s.bloomIntensity = j.value("bloom", s.bloomIntensity);
-    s.bloomRadius = j.value("bloomRadius", s.bloomRadius);
+    s.bloomRadius = std::clamp(j.value("bloomRadius", s.bloomRadius), 0.0f, 1.0f); // dosya başkasından gelebilir
     s.bloomThreshold = j.value("bloomThreshold", s.bloomThreshold);
     s.glareIntensity = j.value("glare", s.glareIntensity);
-    s.glareBlades = j.value("glareBlades", s.glareBlades);
+    s.glareBlades = std::clamp(j.value("glareBlades", s.glareBlades), 0, 64);
     s.glareAngleDeg = j.value("glareAngle", s.glareAngleDeg);
-    s.glareLength = j.value("glareLength", s.glareLength);
+    s.glareLength = std::clamp(j.value("glareLength", s.glareLength), 0.0f, 2.0f);
     s.whiteBalanceK = j.value("whiteBalance", s.whiteBalanceK);
     s.tint = j.value("tint", s.tint);
     s.saturation = j.value("saturation", s.saturation);

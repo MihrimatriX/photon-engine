@@ -26,6 +26,7 @@
 #include "core/image/histogram.h"
 #include "core/image/image.h"
 #include "core/math/vec.h"
+#include "scene/project_camera.h"
 
 #include <atomic>
 #include <chrono>
@@ -37,34 +38,6 @@
 #include <vector>
 
 namespace photon {
-
-/// Kamerayı tanımlayan değerler (en-boy oranı hariç; o render boyutundan gelir).
-struct CameraParams {
-    Vec3f eye{0, 0, 5};
-    Vec3f target{0, 0, 0};
-    float fovDeg = 35.0f;
-    bool orthographic = false;
-    float orthoHeight = 2.0f;
-    float apertureRadius = 0.0f;
-    float focusDistance = 5.0f;
-    int apertureBlades = 0;
-    float bladeRotationDeg = 0.0f;
-    float shiftX = 0.0f; ///< lens kaydırma, kare yüksekliği cinsinden
-    float shiftY = 0.0f;
-
-    bool operator==(const CameraParams& o) const {
-        return eye.x == o.eye.x && eye.y == o.eye.y && eye.z == o.eye.z && target.x == o.target.x &&
-               target.y == o.target.y && target.z == o.target.z && fovDeg == o.fovDeg &&
-               orthographic == o.orthographic && orthoHeight == o.orthoHeight &&
-               apertureRadius == o.apertureRadius && focusDistance == o.focusDistance &&
-               apertureBlades == o.apertureBlades && bladeRotationDeg == o.bladeRotationDeg && shiftX == o.shiftX &&
-               shiftY == o.shiftY;
-    }
-    bool operator!=(const CameraParams& o) const { return !(*this == o); }
-};
-
-/// Parametrelerden somut kamera nesnesi (pinhole / ince mercek / ortografik).
-std::unique_ptr<Camera> makeCamera(const CameraParams& p, float aspect);
 
 struct ViewportStats {
     int spp = 0;

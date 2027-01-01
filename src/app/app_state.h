@@ -22,7 +22,7 @@
 #include "scene/undo_stack.h"
 #include "core/math/texture_placement.h"
 #include "geometry/uv_projection.h"
-#include "ui/orbit_camera.h"
+#include "scene/orbit_camera.h"
 #include "engine/render_settings.h"
 
 #include <atomic>

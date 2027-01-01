@@ -113,7 +113,21 @@ PHOTON_BLENDER     = C:\Program Files\Blender Foundation\Blender 4.2\blender.exe
 - tüm geometri, PhotonEngine'in kendi ikili biçiminde (FBX, Max veya Maya kaynağı gerekmez);
 - kamera animasyonları, ışıklar ve render ayarları.
 
-Başka bilgisayara taşımak, arşivlemek ve paylaşmak için kullanın. Paket bir ZIP'tir. Açarken içerik kullanıcı klasöründeki önbelleğe çıkarılır; aynı paket ikinci kez açılınca yeniden çıkarılmaz.
+Başka bilgisayara taşımak, arşivlemek ve paylaşmak için kullanın. Paket bir ZIP'tir (4 GB'ı aşan sahnede Zip64). Açarken içerik kullanıcı klasöründeki önbelleğe çıkarılır; aynı paket ikinci kez açılınca yeniden çıkarılmaz.
+
+### Daha güçlü bilgisayarda render
+
+Arayüz gerekmez: `photon_render` paketi açar ve çözünürlüğü, örnek sayısını, gürültü gidermeyi ve biçimi paketten alır. Uygulamada **Render → Başka bilgisayarda render et…** paketi kaydeder ve komutu gösterir.
+
+```powershell
+.\photon_render.exe sahne.photonpack --out sahne.png      # tek görüntü; --res ve --spp verilirse onlar geçerli
+.\photon_render.exe sahne.photonpack --frames 0-119       # kamera animasyonu: sahne.0000.png … sahne.0119.png
+.\photon_render.exe sahne.photonpack --frames all --resume # yarıda kalanı sürdürür
+.\photon_render.exe sahne.photonpack --info               # içindekiler, ayarlar, eksik dosyalar
+.\photon_render.exe araba.fbx --pack araba.photonpack     # arayüzsüz paketleme; çıkış kodu 3: eksik dosya var
+```
+
+Kareler birbirinden bağımsızdır: aynı paketin aralıklarını birkaç bilgisayara bölebilirsiniz.
 
 ## Protokol (kendi aracınızı yazmak için)
 

@@ -83,9 +83,17 @@ struct PathMap {
     }
 };
 
+/// Paket okunurken doğru: başkasından gelen dosya bu bilgisayarın ya da ağın dosyalarını açtıramasın.
+thread_local bool t_confined = false;
+
 std::string resolvePath(const std::string& p, const fs::path& base) {
     if (p.empty()) return p;
     fs::path fp = pathFromUtf8(p);
+    if (t_confined) {
+        const fs::path rel = fp.lexically_normal();
+        // Klasörün dışını gösteren yol eksik dosya sayılır; adı uyarıda görünür.
+        if (rel.has_root_path() || *rel.begin() == "..") return pathToUtf8(base / "eksik" / rel.filename());
+    }
     if (fp.is_absolute()) return p;
     return pathToUtf8((base / fp).lexically_normal());
 }
@@ -276,6 +284,7 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
     if (auto maps = j.find("maps"); maps != j.end() && maps->is_object())
         for (auto& [key, map] : presetMapSlots(files))
             if (auto it = maps->find(key); it != maps->end() && it->is_string()) *map = resolvePath(it->get<std::string>(), base);
+            else *map = resolvePath(*map, base);
     d->setPbrMaps(files.pbr); // haritalardan önce: kanal seçimi yüklemede uygulanır
     if (!files.albedoMap.empty()) d->setAlbedoMap(files.albedoMap);
     if (!files.normalMap.empty()) d->setNormalMap(files.normalMap);
@@ -887,6 +896,7 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
     json root;
     root["format"] = "photon-project";
     root["version"] = 2;
+    root["writer"] = "PhotonEngine " PHOTON_VERSION; // bilgi için (photon_render --info); biçim sürümü "version"
     root["camera"] = data.camera;
     root["render"] = data.render;
     root["environment"] = environmentJson(data.environment, ctx.paths);
@@ -989,6 +999,7 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
         data = ProjectData{};
         data.camera = root.value("camera", json::object());
         data.render = root.value("render", json::object());
+        if (auto w = root.find("writer"); w != root.end() && w->is_string()) data.writer = w->get<std::string>().substr(0, 100);
         if (root.contains("environment")) data.environment = environmentFromJson(root["environment"], ctx.base);
         for (const auto& l : root.value("lights", json::array())) data.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));
         data.cameraTracks.clear();
@@ -1045,7 +1056,11 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
     return true;
 }
 
-bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data, std::string* error) {
+bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data, std::string* error, bool confined) {
+    struct Confine {
+        explicit Confine(bool on) { t_confined = on; }
+        ~Confine() { t_confined = false; }
+    } confine(confined);
     const fs::path file = pathFromUtf8(path);
     std::error_code ec;
     const auto size = fs::file_size(file, ec);

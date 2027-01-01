@@ -5,13 +5,13 @@
 // her karede kopyadaki patlatma miktarı değişir ve render sahnesi yeniden kurulur. Kullanıcı render
 // sürerken sahneyi düzenlese bile kareler etkilenmez.
 #include "app/application.h"
-#include "app/camera_keys.h"
 #include "core/image/image_io.h"
 #include "core/image/imager.h"
 #include "core/platform/path.h"
 #include "engine/denoiser.h"
 #include "engine/render_session.h"
 #include "scene/explode.h"
+#include "scene/project_camera.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"

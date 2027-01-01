@@ -1,5 +1,5 @@
 // ui_render.cpp — "Render" penceresi: çıktı çözünürlüğü, kalite, biçim, dosya yolu,
-// canlı ilerleme önizlemesi ve turntable kare dizisi.
+// canlı ilerleme önizlemesi, turntable kare dizisi; paketi başka bilgisayarda render etme yardımı.
 #include "app/application.h"
 #include "app/ui_common.h"
 #include "ui/icons.h"
@@ -10,6 +10,7 @@
 #include "engine/render_device.h"
 #include "core/color/transfer.h"
 #include "core/platform/path.h"
+#include "scene/render_job.h"
 
 #include <GLFW/glfw3.h>
 #include <imgui_stdlib.h>
@@ -66,7 +67,68 @@ void uploadPreview(const Image& img, ToneMapOperator tmo, float ev) {
     gPreviewH = h;
 }
 
+/// Komut satırı için ad: boşluk ya da kabuğun özel sayabileceği bir karakter varsa tırnakta.
+std::string quoted(const std::string& name) {
+    const bool plain = std::all_of(name.begin(), name.end(), [](unsigned char c) {
+        return c >= 0x80 || std::isalnum(c) || c == '.' || c == '_' || c == '-';
+    });
+    return plain ? name : "\"" + name + "\"";
+}
+
 } // namespace
+
+/// Paket kaydedildikten sonra açılır: öteki bilgisayarda ne yapılacağı ve kopyalanabilir komut.
+void Application::drawRemoteRenderPopup() {
+    constexpr const char* kTitle = "Başka bilgisayarda render et";
+    static std::string copied; // son kopyalanan komut: düğmesi onay işareti gösterir
+    if (m_remoteRenderOpen) {
+        ImGui::OpenPopup(kTitle);
+        copied.clear();
+    }
+    m_remoteRenderOpen = false;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+
+    const ui::Palette& pal = ui::palette();
+    const std::string package = m_s.projectPath.empty() ? "urun.photonpack" : ui::fileName(m_s.projectPath);
+    const auto command = [&](const char* id, const std::string& text) {
+        ImGui::PushID(id);
+        std::string shown = text;
+        ImGui::SetNextItemWidth(std::max(440.0f * m_s.dpiScale, ImGui::CalcTextSize(text.c_str()).x + 24.0f));
+        ImGui::InputText("##cmd", &shown, ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::SameLine(0, 6);
+        if (ui::IconButton(copied == text ? ICON_CHECK : ICON_COPY, "Komutu kopyala")) {
+            ImGui::SetClipboardText(text.c_str());
+            copied = text;
+        }
+        ImGui::PopID();
+    };
+    ImGui::TextUnformatted((ICON_BOXES "  " + package).c_str());
+    ImGui::TextColored(pal.textDim, "Modeller, dokular, ışık ve bu penceredeki ayarlar paketin içinde.");
+    ImGui::Spacing();
+    ImGui::TextUnformatted("1.  PhotonEngine klasörünü ve bu paketi öteki bilgisayara kopyalayın.");
+    ImGui::TextUnformatted("2.  Paketi photon_render.exe dosyasının üzerine sürükleyip bırakın.");
+    ImGui::TextUnformatted("     Ya da paketi o klasöre koyup klasörde bir terminal açın ve şunu çalıştırın:");
+    const std::string out = defaultOutputName(package, static_cast<OutputFormat>(m_s.output.format));
+    const std::string render = ".\\photon_render.exe " + quoted(package) + " --out " + quoted(out);
+    command("still", render);
+    if (std::any_of(m_s.cameraTracks.begin(), m_s.cameraTracks.end(), [](const CameraTrack& t) { return t.keys.size() >= 2; })) {
+        ImGui::TextUnformatted("Kamera animasyonunun bütün kareleri için:");
+        command("frames", render + " --frames all");
+    }
+    if (!m_saveWarnings.empty()) {
+        ImGui::Spacing();
+        ImGui::TextColored(pal.warning, "Pakete girmeyenler:");
+        for (const auto& w : m_saveWarnings) ImGui::BulletText("%s", w.c_str());
+    }
+    ImGui::Spacing();
+    if (ui::PrimaryButton("Tamam") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (!m_s.projectPath.empty()) {
+        ImGui::SameLine();
+        if (ui::GhostButton(ICON_EXTERNAL_LINK "  Klasörde göster")) openInFileBrowser(m_s.projectPath);
+    }
+    ImGui::EndPopup();
+}
 
 void Application::drawRenderDialog() {
     FinalRenderJob& job = m_s.finalJob;
@@ -497,8 +559,12 @@ void Application::drawRenderDialog() {
     ImGui::Dummy(ImVec2(0, 2));
     const float bw = 178.0f * m_s.dpiScale, bh = ImGui::GetFrameHeight() + 12.0f;
     const float rowY = ImGui::GetCursorPosY(), rowW = ImGui::GetContentRegionAvail().x, startX = ImGui::GetCursorPosX();
+    const bool hasResult = !busy && succeeded && !outPath.empty();
+    constexpr const char* kRemote = ICON_BOXES "  Başka bilgisayarda render et…";
+    const float remoteW = ImGui::CalcTextSize(kRemote).x + 32.0f;
+    const float buttonsW = bw + (busy ? 0.0f : remoteW + 8.0f) + (hasResult ? bw + 8.0f : 0.0f);
     {
-        const float leftW = rowW - 2.0f * (bw + 8.0f) - 12.0f;
+        const float leftW = std::max(40.0f, rowW - buttonsW - 20.0f);
         ImGui::BeginGroup();
         if (busy || succeeded) {
             ImGui::PushStyleColor(ImGuiCol_PlotHistogram, succeeded && !busy ? pal.success : pal.accent);
@@ -517,13 +583,15 @@ void Application::drawRenderDialog() {
         ui::Tooltip(line.c_str());
         ImGui::EndGroup();
     }
-    ImGui::SetCursorPos(ImVec2(startX + rowW - bw * 2.0f - 8.0f, rowY));
+    ImGui::SetCursorPos(ImVec2(startX + rowW - buttonsW, rowY));
     if (!busy) {
-        if (succeeded && !outPath.empty()) {
+        if (hasResult) {
             if (ui::GhostButton(ICON_EXTERNAL_LINK "  Klasörde göster", ImVec2(bw, bh))) openInFileBrowser(outPath);
-        } else {
-            ImGui::Dummy(ImVec2(bw, bh));
+            ImGui::SameLine(0, 8);
         }
+        if (ui::GhostButton(kRemote, ImVec2(remoteW, bh))) m_remoteRenderOpen = savePackageAs();
+        ui::Tooltip("Sahneyi bütün dosyaları ve bu penceredeki ayarlarla tek dosyaya (.photonpack) kaydeder,\n"
+                    "sonra daha güçlü bilgisayarda çalıştırılacak komutu gösterir");
         ImGui::SameLine(0, 8);
         if (batch) {
             char label[64];
@@ -533,8 +601,6 @@ void Application::drawRenderDialog() {
             startFinalRender();
         }
     } else {
-        ImGui::Dummy(ImVec2(bw, bh));
-        ImGui::SameLine(0, 8);
         ImGui::PushStyleColor(ImGuiCol_Button, pal.danger);
         if (ImGui::Button(ICON_CIRCLE_STOP "  Durdur ve kaydet", ImVec2(bw, bh))) {
             if (batchActive()) cancelBatch();
@@ -544,6 +610,7 @@ void Application::drawRenderDialog() {
         ui::Tooltip(batchActive() ? "Şu ankini o ana kadarki örneklerle kaydeder, kalanları render etmez"
                                       : "Şu ana kadarki örneklerle bitirir ve kaydeder");
     }
+    drawRemoteRenderPopup();
     ImGui::End();
 }
 

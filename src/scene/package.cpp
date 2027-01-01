@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <unordered_map>
 #include <utility>
 
@@ -98,6 +99,7 @@ bool savePackage(const std::string& path, const SceneGraph& graph, const Project
     };
     // F7.19: Yerel OCIO yapılandırma dosyasını ve LUT'larını (varsa) paketin ocio/ klasörüne ekle.
     ProjectData packedData = data;
+    if (packedData.render.is_object()) packedData.render.erase("recoveryOrigin"); // bu bilgisayarın yolu
     std::vector<Asset> ocioAssets;
     if (packedData.render.is_object() && packedData.render.contains("ocio") &&
         packedData.render["ocio"].is_object()) {
@@ -185,35 +187,38 @@ bool loadPackage(const std::string& path, SceneGraph& graph, ProjectData& data, 
             if (error) *error = "Paket bir PhotonEngine projesi içermiyor (project.photon yok)";
             return false;
         }
-        // Önbellekte yarım çıkarma kalmasın: önce yan klasöre, bitince yerine.
+        // Önbellekte yarım çıkarma kalmasın: önce yan klasöre, bitince yerine. Ad sürece özeldir: aynı paketi
+        // aynı anda açan iki photon_render (kare aralığını bölüşen) birbirinin dosyalarını ezmez.
+        // ponytail: çıkarma sırasında öldürülen süreç yan klasörünü bırakır; birikirse eskileri burada sil.
         fs::path work = dir;
-        if (useCache) {
-            work += ".part";
-            fs::remove_all(work, ec);
-        }
+        if (useCache) work += ".part-" + std::to_string(std::random_device{}());
         if (!zip.extractAll(work, error)) {
             if (useCache) fs::remove_all(work, ec);
             return false;
         }
         if (useCache) {
             std::ofstream(work / kCompleteMarker) << "ok\n";
-            fs::remove_all(dir, ec);
             fs::rename(work, dir, ec);
-            if (ec) {
-                if (error) *error = "Paket önbelleği yazılamadı: " + ec.message();
-                return false;
+            if (ec && !fs::is_regular_file(dir / kCompleteMarker)) { // yarım kalmış eski klasör
+                fs::remove_all(dir, ec);
+                fs::rename(work, dir, ec);
+                if (ec) {
+                    if (error) *error = "Paket önbelleği yazılamadı: " + ec.message();
+                    return false;
+                }
             }
+            fs::remove_all(work, ec); // başka bir süreç önce bitirdiyse onunki kullanılır
         }
     }
-    if (!loadProject(pathToUtf8(dir / kProjectEntry), graph, data, error)) return false;
+    if (!loadProject(pathToUtf8(dir / kProjectEntry), graph, data, error, true)) return false;
     // Paket içi göreli OCIO yapılandırma yolunu çıkarılan klasöre çöz
     if (data.render.is_object() && data.render.contains("ocio") && data.render["ocio"].is_object()) {
         const std::string cfgStr = data.render["ocio"].value("config", std::string());
         if (!cfgStr.empty() && cfgStr.rfind("ocio://", 0) != 0) {
-            const fs::path cand = dir / pathFromUtf8(cfgStr);
-            if (fs::is_regular_file(cand, ec)) {
-                data.render["ocio"]["config"] = pathToUtf8(cand);
-            }
+            const fs::path rel = pathFromUtf8(cfgStr).lexically_normal(); // klasörün dışındaki dosya açılmaz
+            const bool inside = !rel.has_root_path() && *rel.begin() != "..";
+            if (inside && fs::is_regular_file(dir / rel, ec)) data.render["ocio"]["config"] = pathToUtf8(dir / rel);
+            else data.render["ocio"].erase("config");
         }
     }
     return true;

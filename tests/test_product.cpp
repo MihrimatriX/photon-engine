@@ -3,7 +3,7 @@
 // dokunmaması, zeminin nesnenin altına yerleşmesi ve malzeme hazır ayarlarının (preset)
 // doğru BSDF'ye dönüşmesi.
 #include <gtest/gtest.h>
-#include "ui/orbit_camera.h"
+#include "scene/orbit_camera.h"
 #include "engine/denoiser.h"
 #include "scene/scene_graph.h"
 #include "scene/material_library.h"

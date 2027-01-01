@@ -110,7 +110,7 @@ struct PhotonScene {
 
 extern "C" {
 
-PHOTON_C_API const char* photon_version(void) { return "0.5.1"; }
+PHOTON_C_API const char* photon_version(void) { return PHOTON_VERSION; }
 
 PHOTON_C_API const char* photon_last_error(void) { return gLastError.c_str(); }
 
