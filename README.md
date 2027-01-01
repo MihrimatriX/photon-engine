@@ -289,7 +289,8 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Malzeme kütüphanesi**: 248 hazır malzeme, 10 kategoride (plastik 41, metal 47, cam / mücevher / sıvı 36, boya 38, kumaş ve deri 23, kauçuk ve silikon 15, yarı saydam 16, seramik ve taş 13, ışık 14, dokulu 5). Metaller ölçülmüş yansıtma değerleriyle (F0 + kenar tonu), camlar gerçek kırılma indisi ve soğurmayla. Arama Türkçe ve İngilizce bulur, aksan ve büyük/küçük harfe bakmaz, sözcük sırası serbesttir ("celik", "ÇELİK", "steel", "fırçalanmış paslanmaz", "abs", "gem"). Sağ tıkla favorilere eklenen malzemeler **★ Favoriler** çipinde toplanır ve tercihlerde saklanır.
 - Viewport: orbit/pan/zoom, tıkla-seç, çift tıkla pivot, tutamaçla taşı/döndür/ölçekle, seçim çerçevesi; 26 yönlü **yön küpü** (yüze, kenara ya da köşeye tıklayınca o yönden baktırır, sürükleyince döndürür).
 - UI'ı asla bekletmeyen render thread'i; sürüklerken düşük çözünürlük + anlık OIDN (çözünürlük merdiveni).
-- Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.
+- Geri al / yinele (tam belge anlık görüntüsü). Ctrl+S her şeyi tek dosyaya kaydeder (`.photonpack`: modeller, dokular,
+  HDRI, IES, VDB içinde); dosyaları yolla gösteren `.photon` (JSON) da yazılabilir. Türkçe yolları destekler.
 - Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable (kare dizisi + MP4).
 - **Boyut** (Özellikler → Nesne): modelin gerçek ölçüleri mm / cm / m olarak görünür; bir ölçüyü yazınca
   model oranları korunarak o boyuta gelir, tabanı zeminde kalır. **Birim düzeltme** (mm ↔ m, cm, inç) ve

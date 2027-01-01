@@ -83,7 +83,7 @@ Taşınabilir (zip) kurulumda `PHOTON_APP` değişkenine `photon_app.exe`'nin ta
 
 - İlk açılış DCC'nin başlama süresi kadar sürer; 3ds Max'te bu 20–60 saniyedir.
 - Sonuç önbelleğe alınır (kullanıcı klasörü / `dcc_cache`). Dosya değişmediyse ikinci açılış anında olur.
-- Proje bu dosyayı kaynak olarak hatırlar. DCC'de değiştirip kaydederseniz, proje bir sonraki açılışta yeni hâli alır.
+- DCC'de değiştirip kaydettiyseniz **Özellikler → Kaynak dosya → Yenile** yeni hâli alır, atadığınız malzemeler kalır. Yeniden açılan `.photon` projesi dosyayı baştan okur. `.photonpack` ise modeli içinde taşır ve dosyaya bakmaz; yeni hâli aynı yerdeki **Değiştir…** ile alın.
 
 Araçlar standart kurulum klasörlerinde otomatik bulunur (her biri için en yeni sürüm). Bulunamazsa ortam değişkeniyle gösterin:
 
@@ -107,13 +107,13 @@ PHOTON_BLENDER     = C:\Program Files\Blender Foundation\Blender 4.2\blender.exe
 
 ## Kendi paket biçimimiz: `.photonpack`
 
-**Dosya → Paket olarak kaydet** ile sahne tek bir dosya olur. İçinde şunlar bulunur:
+Yeni sahne **Ctrl+S** ile bu biçimde, tek dosyaya kaydedilir; eski bir `.photon` projesini **Dosya → Paket olarak kaydet** çevirir. İçinde şunlar bulunur:
 
-- tüm dokular, HDRI ve IES profilleri;
+- tüm dokular (etiketler, düğüm grafiğinin görüntüleri ve o an seçili olmayan varyantların dokuları dahil), HDRI, IES ve VDB dosyaları;
 - tüm geometri, PhotonEngine'in kendi ikili biçiminde (FBX, Max veya Maya kaynağı gerekmez);
 - kamera animasyonları, ışıklar ve render ayarları.
 
-Başka bilgisayara taşımak, arşivlemek ve paylaşmak için kullanın. Paket bir ZIP'tir (4 GB'ı aşan sahnede Zip64). Açarken içerik kullanıcı klasöründeki önbelleğe çıkarılır; aynı paket ikinci kez açılınca yeniden çıkarılmaz.
+Başka bilgisayara taşımak, arşivlemek ve paylaşmak için kullanın. Paket bir ZIP'tir (4 GB'ı aşan sahnede Zip64). Açarken içerik kullanıcı klasöründeki önbelleğe çıkarılır; aynı paket ikinci kez açılınca yeniden çıkarılmaz, yeniden kaydedilen paketin değişmeyen dosyaları önbellekte ikinci kez yer tutmaz.
 
 ### Daha güçlü bilgisayarda render
 

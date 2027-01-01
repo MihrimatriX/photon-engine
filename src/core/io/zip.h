@@ -59,6 +59,16 @@ bool parseCentral(const std::vector<uint8_t>& cd, size_t& p, ZipEntry& e, uint16
 
 } // namespace ziprecord
 
+/// Yazılmaya hazır girdi: CRC'si hesaplanmış, küçülüyorsa DEFLATE edilmiş. Yazıcıdan bağımsız hazırlanır ki
+/// sıkıştırma (kaydın en uzun işi) iş parçacıklarına bölünebilsin.
+struct ZipBlob {
+    std::vector<uint8_t> data;
+    uint64_t uncompressed = 0;
+    uint32_t crc = 0;
+    uint16_t method = 0;
+};
+ZipBlob makeZipBlob(const void* data, size_t size, bool compress);
+
 class ZipWriter {
 public:
     ZipWriter() = default;
@@ -69,6 +79,7 @@ public:
     bool open(const std::filesystem::path& path, std::string* error = nullptr);
     /// @p compress: DEFLATE dene (küçülmezse saklanır). Ad isSafeZipEntryName olmalıdır.
     bool add(const std::string& name, const void* data, size_t size, bool compress, std::string* error = nullptr);
+    bool add(const std::string& name, const ZipBlob& blob, std::string* error = nullptr);
     /// Diskteki dosyayı ekler. Saklanan dosya (ve sıkıştırıcının sınırını, 2 GB'ı aşan) akıtılır.
     bool addFile(const std::string& name, const std::filesystem::path& file, bool compress, std::string* error = nullptr);
     /// Merkezi dizini yazar ve dosyayı kapatır.

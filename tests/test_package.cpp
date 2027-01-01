@@ -7,12 +7,17 @@
 //   - ikili mesh: kodla/çöz birebir; bozuk boyut ve sınır dışı indeks reddedilir;
 //   - paket kendi kendine yeter: dokular, IES, HDRI, FBX'ten gelen geometri, kamera izi pakete
 //     girer; özgün doku ve IES dosyaları silinse de paket aynı sahneyi açar; paylaşılan mesh bir kez;
+//   - dosya tutan her yer (bütün malzeme yuvaları, etiket, düğüm grafiği, hacim, kullanılmayan varyasyon) pakettedir;
+//   - yeniden kaydedilip açılan paketin değişmeyen dokuları önbellekte ikinci kez yer tutmaz;
 //   - başka klasöre taşınan, özgün dosyaları olmayan paket birebir aynı görüntüyü verir.
 #include <gtest/gtest.h>
 #include "core/image/image.h"
 #include "core/image/image_io.h"
 #include "core/io/zip.h"
+#include "core/platform/path.h"
 #include "materials/disney.h"
+#include "scene/material_graph.h"
+#include "scene/material_library.h"
 #include "scene/mesh_binary.h"
 #include "scene/model_import.h"
 #include "scene/package.h"
@@ -26,6 +31,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <set>
 
 using namespace photon;
 namespace fs = std::filesystem;
@@ -113,12 +119,44 @@ std::vector<float> renderPixels(const SceneGraph& graph, const ProjectData& data
     return px;
 }
 
+void setUserDir(const fs::path& p) {
+#ifdef _WIN32
+    _wputenv_s(L"PHOTON_USER_DIR", p.wstring().c_str());
+#else
+    if (p.empty()) unsetenv("PHOTON_USER_DIR");
+    else setenv("PHOTON_USER_DIR", p.c_str(), 1);
+#endif
+}
+
+/// Sıkışmayan rastgele doku (@p size² PNG).
+void writeNoise(const fs::path& p, int size, uint32_t seed) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    Image img(size, size);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) img.setPixel(x, y, Color3f(u(rng), u(rng), u(rng)));
+    ASSERT_TRUE(saveImagePNG(img, p.string()));
+}
+
 bool inside(const std::string& path, const fs::path& dir) {
     const auto rel = fs::weakly_canonical(fs::path(path)).lexically_relative(fs::weakly_canonical(dir));
     return !rel.empty() && *rel.begin() != "..";
 }
 
 } // namespace
+
+TEST(Zip, Crc32MatchesTheStandard) {
+    const std::string check = "123456789"; // CRC-32/ISO-HDLC denetim değeri
+    EXPECT_EQ(crc32(check.data(), check.size()), 0xCBF43926u);
+    EXPECT_EQ(crc32(nullptr, 0), 0u);
+    std::vector<uint8_t> data(1000);
+    std::mt19937 rng(3);
+    for (auto& b : data) b = static_cast<uint8_t>(rng());
+    uint32_t bytewise = 0;
+    for (const uint8_t& b : data) bytewise = crc32(&b, 1, bytewise);
+    for (const size_t cut : {size_t(0), size_t(1), size_t(7), size_t(8), size_t(13), size_t(999), size_t(1000)})
+        EXPECT_EQ(crc32(data.data() + cut, data.size() - cut, crc32(data.data(), cut)), bytewise) << cut;
+}
 
 TEST(Zip, StoreAndDeflateRoundTrip) {
     const fs::path dir = freshDir("photon_zip_rt");
@@ -582,6 +620,159 @@ TEST(Package, IsSelfContained) {
     EXPECT_TRUE(fs::is_regular_file(d2.environment.hdrPath));
     ASSERT_EQ(d2.cameraTracks.size(), 1u);
     EXPECT_EQ(d2.cameraTracks[0].keys.size(), 2u);
+}
+
+// Projenin dosya tutan her yerine ayrı bir dosya konur: hepsi pakette olmalı, özgünleri silinince hiçbiri kaybolmamalı.
+TEST(Package, HoldsEveryKindOfFile) {
+    const fs::path src = freshDir("photon_pack_every_src"), out = freshDir("photon_pack_every_out");
+    std::set<std::string> files;
+    const auto texture = [&](const std::string& name) {
+        writeNoise(src / (name + ".png"), 8, static_cast<uint32_t>(files.size()));
+        files.insert(name + ".png");
+        return (src / (name + ".png")).string();
+    };
+    const auto copy = [&](const fs::path& from, const std::string& name) {
+        fs::copy_file(from, src / name);
+        files.insert(name);
+        return (src / name).string();
+    };
+    const fs::path assets = PHOTON_ASSETS_DIR;
+
+    SceneGraph graph;
+    const auto addPart = [&](const char* name, std::shared_ptr<Material> m) {
+        auto n = std::make_unique<SceneNode>(name, SceneNodeType::Mesh);
+        n->mesh = makePrimitiveMesh(PrimitiveKind::Cube);
+        n->material = std::move(m);
+        SceneNode* raw = n.get();
+        graph.root()->addChild(std::move(n));
+        return raw;
+    };
+    MaterialPreset preset;
+    for (auto& [key, map] : presetMapSlots(preset)) *map = texture("yuva_" + key);
+    auto slots = MaterialLibrary::createMaterial(preset);
+    Label label;
+    ASSERT_TRUE(label.loadImage(texture("etiket")));
+    slots->labels().push_back(label);
+    const SceneNode* part = addPart("Yuvalar", slots);
+
+    auto g = emptyMaterialGraph();
+    const int image = g->add("image");
+    g->find(image)->file = texture("dugum");
+    ASSERT_TRUE(g->connect(image, "color", g->output(), "albedo"));
+    auto nodes = std::make_shared<DisneyMaterial>(Color3f(1.0f), 0.0f, 0.5f, 0.5f);
+    nodes->setGraph(g);
+    ensureGraphMaps(*nodes);
+    addPart("Dugumler", nodes);
+
+    auto volume = std::make_unique<SceneNode>("Duman", SceneNodeType::Volume); // içeriği okunmaz, yalnız taşınır
+    writeAll(src / "duman.vdb", {1, 2, 3, 4});
+    files.insert("duman.vdb");
+    volume->volumePath = (src / "duman.vdb").string();
+    graph.root()->addChild(std::move(volume));
+
+    ProjectData data;
+    data.environment.hdrPath = copy(assets / "environments" / "studio_small_09_1k.hdr", "ortam.hdr");
+    LightDesc spot;
+    spot.type = LightDesc::Type::Spot;
+    spot.iesPath = copy(assets / "ies" / "dar_spot.ies", "spot.ies");
+    data.lights.push_back(spot);
+    // O an seçili olmayan varyasyonun dosyaları da.
+    Look look;
+    look.name = "Gece";
+    look.parts = Look::Materials | Look::Environment;
+    auto other = std::make_shared<DisneyMaterial>(Color3f(1.0f), 0.0f, 0.5f, 0.5f);
+    other->setAlbedoMap(texture("varyasyon"));
+    look.materials.emplace_back(part->uid, other);
+    look.environment.hdrPath = copy(assets / "environments" / "studio_small_09_1k.hdr", "gece.hdr");
+    LightDesc night = spot;
+    night.iesPath = copy(assets / "ies" / "dar_spot.ies", "gece.ies");
+    look.lights.push_back(night);
+    data.looks.push_back(look);
+
+    const fs::path pack = out / "hepsi.photonpack";
+    std::string err;
+    std::vector<std::string> warnings;
+    ASSERT_TRUE(savePackage(pack.string(), graph, data, &err, &warnings)) << err;
+    EXPECT_TRUE(warnings.empty()) << warnings.front();
+    fs::remove_all(src);
+
+    ZipReader zip;
+    ASSERT_TRUE(zip.open(pack, &err)) << err;
+    std::set<std::string> packed;
+    for (const ZipEntry& e : zip.entries())
+        if (e.name.rfind("assets/", 0) == 0) packed.insert(e.name.substr(e.name.find('_') + 1)); // "assets/12_ad.png"
+    EXPECT_EQ(packed, files);
+    // Proje metni bu bilgisayarın hiçbir klasörünü göstermez.
+    std::vector<uint8_t> text;
+    ASSERT_TRUE(zip.read(*zip.find("project.photon"), text, &err)) << err;
+    EXPECT_EQ(std::string(text.begin(), text.end()).find("photon_pack_every"), std::string::npos);
+
+    SceneGraph g2;
+    ProjectData d2;
+    const fs::path extract = out / "acik";
+    ASSERT_TRUE(loadPackage(pack.string(), g2, d2, &err, extract.string())) << err;
+    const auto held = [&](const std::string& p) { return fs::is_regular_file(pathFromUtf8(p)) && inside(p, extract); };
+    const auto& parts = g2.root()->children;
+    ASSERT_EQ(parts.size(), 3u);
+    const MaterialPreset back = MaterialLibrary::presetFromMaterial(*parts[0]->material, "");
+    for (const auto& [key, map] : presetMapSlots(back)) EXPECT_TRUE(held(map)) << key << ": " << map;
+    ASSERT_EQ(parts[0]->material->labels().size(), 1u);
+    EXPECT_TRUE(parts[0]->material->labels()[0].pixels);
+    const auto* graphed = dynamic_cast<const DisneyMaterial*>(parts[1]->material.get());
+    ASSERT_TRUE(graphed && graphed->graph());
+    EXPECT_TRUE(held(graphed->graph()->find(image)->file));
+    EXPECT_TRUE(held(graphed->albedoMap()));
+    EXPECT_TRUE(held(parts[2]->volumePath));
+    EXPECT_TRUE(held(d2.environment.hdrPath));
+    ASSERT_EQ(d2.looks.size(), 1u);
+    EXPECT_TRUE(held(d2.looks[0].environment.hdrPath));
+    ASSERT_EQ(d2.looks[0].lights.size(), 1u);
+    EXPECT_TRUE(held(d2.looks[0].lights[0].iesPath));
+    ASSERT_EQ(d2.looks[0].materials.size(), 1u);
+    EXPECT_TRUE(held(dynamic_cast<const DisneyMaterial&>(*d2.looks[0].materials[0].second).albedoMap()));
+}
+
+// Varsayılan kayıt pakettir: her kaydet-aç turunda gigabaytlık dokular önbellekte çoğalmasın.
+TEST(Package, SavingAgainDoesNotDuplicateTheCache) {
+    const fs::path dir = freshDir("photon_pack_shared");
+    setUserDir(dir / "kullanici");
+    writeNoise(dir / "ayni.png", 256, 1);
+    writeNoise(dir / "degisen.png", 256, 2);
+    SceneGraph graph;
+    auto mat = std::make_shared<DisneyMaterial>(Color3f(1.0f), 0.0f, 0.5f, 0.5f);
+    mat->setAlbedoMap((dir / "ayni.png").string());
+    mat->setRoughnessMap((dir / "degisen.png").string());
+    auto n = std::make_unique<SceneNode>("Kutu", SceneNodeType::Mesh);
+    n->mesh = makePrimitiveMesh(PrimitiveKind::Cube);
+    n->material = mat;
+    graph.root()->addChild(std::move(n));
+    const std::string pack = (dir / "sahne.photonpack").string();
+    std::string err;
+    ASSERT_TRUE(savePackage(pack, graph, ProjectData{}, &err)) << err;
+
+    const auto open = [&](SceneGraph& g) {
+        ProjectData d;
+        EXPECT_TRUE(loadPackage(pack, g, d, &err)) << err;
+        return std::dynamic_pointer_cast<DisneyMaterial>(g.root()->children.at(0)->material);
+    };
+    SceneGraph first, second;
+    const auto a = open(first);
+    ASSERT_TRUE(a);
+    const std::vector<uint8_t> before = readAll(a->roughnessMap());
+    // Açılan sahnede bir doku değişir ve aynı dosyanın üzerine kaydedilir.
+    writeNoise(dir / "yeni.png", 300, 3);
+    const std::string oldAlbedo = a->albedoMap(), oldRoughness = a->roughnessMap();
+    a->setRoughnessMap((dir / "yeni.png").string());
+    ASSERT_TRUE(savePackage(pack, first, ProjectData{}, &err)) << err;
+    const auto b = open(second);
+    ASSERT_TRUE(b);
+    EXPECT_NE(b->albedoMap(), oldAlbedo) << "yeni sürüm kendi klasöründe";
+    EXPECT_TRUE(fs::equivalent(b->albedoMap(), oldAlbedo)) << "değişmeyen doku diskte bir kez";
+    EXPECT_FALSE(fs::equivalent(b->roughnessMap(), oldRoughness));
+    EXPECT_EQ(readAll(b->albedoMap()), readAll(dir / "ayni.png"));
+    EXPECT_EQ(readAll(b->roughnessMap()), readAll(dir / "yeni.png"));
+    EXPECT_EQ(readAll(oldRoughness), before) << "açık kalan eski sürüm bozulmaz";
+    setUserDir({});
 }
 
 // Başkasından gelen paket bu bilgisayarın ya da ağın dosyalarını açtıramaz.

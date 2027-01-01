@@ -36,14 +36,17 @@ constexpr size_t kEndBytes = 22, kEnd64Bytes = 56, kLocator64Bytes = 20;
 constexpr size_t kCopyBytes = size_t{1} << 20; ///< akıtmada tampon
 constexpr uint64_t kMaxDeflateRatio = 1032;    ///< DEFLATE'in kuramsal üst sınırı (1032:1)
 
-const std::array<uint32_t, 256>& crcTable() {
-    static const std::array<uint32_t, 256> table = [] {
-        std::array<uint32_t, 256> t{};
+/// 8 baytı birden işleyen tablolar (slicing-by-8): gigabaytlık dokuların CRC'si kaydı beklettirmesin.
+const std::array<std::array<uint32_t, 256>, 8>& crcTable() {
+    static const std::array<std::array<uint32_t, 256>, 8> table = [] {
+        std::array<std::array<uint32_t, 256>, 8> t{};
         for (uint32_t i = 0; i < 256; ++i) {
             uint32_t c = i;
             for (int k = 0; k < 8; ++k) c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            t[i] = c;
+            t[0][i] = c;
         }
+        for (size_t s = 1; s < 8; ++s)
+            for (size_t i = 0; i < 256; ++i) t[s][i] = (t[s - 1][i] >> 8) ^ t[0][t[s - 1][i] & 0xFFu];
         return t;
     }();
     return table;
@@ -107,7 +110,13 @@ uint32_t crc32(const void* data, size_t size, uint32_t crc) {
     const auto& t = crcTable();
     const auto* p = static_cast<const uint8_t*>(data);
     crc = ~crc;
-    for (size_t i = 0; i < size; ++i) crc = t[(crc ^ p[i]) & 0xFFu] ^ (crc >> 8);
+    for (; size >= 8; size -= 8, p += 8) {
+        crc ^= static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8 | static_cast<uint32_t>(p[2]) << 16 |
+               static_cast<uint32_t>(p[3]) << 24;
+        crc = t[7][crc & 0xFFu] ^ t[6][(crc >> 8) & 0xFFu] ^ t[5][(crc >> 16) & 0xFFu] ^ t[4][crc >> 24] ^
+              t[3][p[4]] ^ t[2][p[5]] ^ t[1][p[6]] ^ t[0][p[7]];
+    }
+    for (size_t i = 0; i < size; ++i) crc = t[0][(crc ^ p[i]) & 0xFFu] ^ (crc >> 8);
     return ~crc;
 }
 
@@ -282,31 +291,42 @@ bool ZipWriter::write(const void* data, size_t size, std::string* error) {
     return true;
 }
 
+ZipBlob makeZipBlob(const void* data, size_t size, bool compress) {
+    ZipBlob b;
+    b.crc = crc32(data, size);
+    b.uncompressed = size;
+    const uint8_t* bytes = static_cast<const uint8_t*>(data);
+    if (compress && size > 64 && size < static_cast<size_t>(INT_MAX)) {
+        int outLen = 0;
+        const std::unique_ptr<unsigned char, decltype(&std::free)> deflated(
+            stbi_zlib_compress(const_cast<unsigned char*>(bytes), static_cast<int>(size), &outLen, 8), &std::free);
+        // zlib akışı: 2 bayt başlık + ham DEFLATE + 4 bayt Adler-32. ZIP ham DEFLATE ister.
+        if (deflated && outLen > 6 && static_cast<size_t>(outLen - 6) < size) {
+            b.data.assign(deflated.get() + 2, deflated.get() + outLen - 4);
+            b.method = 8;
+            return b;
+        }
+    }
+    b.data.assign(bytes, bytes + size);
+    return b;
+}
+
 bool ZipWriter::add(const std::string& name, const void* data, size_t size, bool compress, std::string* error) {
+    return add(name, makeZipBlob(data, size, compress), error);
+}
+
+bool ZipWriter::add(const std::string& name, const ZipBlob& blob, std::string* error) {
     if (!m_file) return fail(error, "Paket açık değil");
     if (!isSafeZipEntryName(name)) return fail(error, "Geçersiz paket içi ad: " + name);
     ZipEntry e;
     e.name = name;
-    e.crc = crc32(data, size);
-    e.uncompressed = size;
-    const uint8_t* payload = static_cast<const uint8_t*>(data);
-    size_t payloadSize = size;
-    std::unique_ptr<unsigned char, decltype(&std::free)> deflated(nullptr, &std::free);
-    if (compress && size > 64 && size < static_cast<size_t>(INT_MAX)) {
-        int outLen = 0;
-        deflated.reset(stbi_zlib_compress(const_cast<unsigned char*>(static_cast<const unsigned char*>(data)),
-                                          static_cast<int>(size), &outLen, 8));
-        // zlib akışı: 2 bayt başlık + ham DEFLATE + 4 bayt Adler-32. ZIP ham DEFLATE ister.
-        if (deflated && outLen > 6 && static_cast<size_t>(outLen - 6) < size) {
-            payload = deflated.get() + 2;
-            payloadSize = static_cast<size_t>(outLen - 6);
-            e.method = 8;
-        }
-    }
-    e.compressed = payloadSize;
+    e.crc = blob.crc;
+    e.method = blob.method;
+    e.uncompressed = blob.uncompressed;
+    e.compressed = blob.data.size();
     e.localOffset = m_offset;
     const std::vector<uint8_t> h = ziprecord::localHeader(e);
-    if (!write(h.data(), h.size(), error) || !write(payload, payloadSize, error)) return false;
+    if (!write(h.data(), h.size(), error) || !write(blob.data.data(), blob.data.size(), error)) return false;
     m_entries.push_back(std::move(e));
     return true;
 }

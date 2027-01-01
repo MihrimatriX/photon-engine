@@ -470,6 +470,7 @@ public:
     void prepareRealtime(const AABB& sceneBounds);
     /// Kaydetme işlevleri: dosya penceresi iptal edildiyse ya da yazılamadıysa false.
     bool saveProjectAs();
+    bool saveProjectTo(const std::string& path); ///< kaydedilemezse belge eski dosyasına bağlı kalır
     bool savePackageAs();
     bool saveProject();
     void openProjectDialog();

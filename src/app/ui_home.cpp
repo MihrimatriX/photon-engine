@@ -82,7 +82,7 @@ void Application::drawHome() {
             std::function<void()> run;
         };
         const Tile tiles[3] = {{ICON_UPLOAD, "Model içe aktar", "FBX, OBJ, glTF, STEP…", [this] { confirmDiscard([this] { newScene(); openModelDialog(); }); }},
-                               {ICON_FOLDER_OPEN, "Proje aç", ".photon, .photonpack", [this] { openProjectDialog(); }},
+                               {ICON_FOLDER_OPEN, "Proje aç", ".photonpack, .photon", [this] { openProjectDialog(); }},
                                {ICON_FILE_PLUS, "Boş sahne", "Sıfırdan başlayın", [this] { confirmDiscard([this] { newScene(); }); }}};
         const float tw = (w - 2.0f * gap) / 3.0f, th = 76.0f * s;
         for (int i = 0; i < 3; ++i) {

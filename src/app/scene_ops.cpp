@@ -1405,11 +1405,22 @@ bool Application::saveProject() {
 }
 
 bool Application::saveProjectAs() {
-    std::string path = m_s.projectPath.empty() ? "urun.photon" : m_s.projectPath;
-    FileDialogFilter f[] = {{"Photon projesi", "*.photon"}, {"Photon paketi (dokular ve modeller içinde)", "*.photonpack"}};
-    if (!showFileDialog(path, FileDialogMode::Save, "Projeyi kaydet", f, 2)) return false;
-    m_s.projectPath = path;
-    return saveProject();
+    // Yeni sahne tek dosyaya kaydedilir, içinde her şey vardır. Dosyaları yolla gösteren .photon, yalnız belge zaten
+    // öyleyse ya da kullanıcı seçerse: taşınınca dokularını kaybeder.
+    const bool linked = !m_s.projectPath.empty() && !isPackageFile(m_s.projectPath);
+    std::string path = m_s.projectPath.empty() ? "urun.photonpack" : m_s.projectPath;
+    FileDialogFilter f[] = {{"Photon sahnesi (dokular ve modeller içinde)", "*.photonpack"},
+                            {"Photon projesi (dokular ve modeller dışarıda)", "*.photon"}};
+    if (linked) std::swap(f[0], f[1]); // pencerenin varsayılan uzantısı ilk türdür
+    if (!showFileDialog(path, FileDialogMode::Save, "Sahneyi kaydet", f, 2)) return false;
+    return saveProjectTo(path);
+}
+
+bool Application::saveProjectTo(const std::string& path) {
+    const std::string before = std::exchange(m_s.projectPath, path);
+    if (saveProject()) return true;
+    m_s.projectPath = before;
+    return false;
 }
 
 bool Application::savePackageAs() {
@@ -1418,16 +1429,13 @@ bool Application::savePackageAs() {
     FileDialogFilter f[] = {{"Photon paketi (dokular ve modeller içinde)", "*.photonpack"}};
     if (!showFileDialog(path, FileDialogMode::Save, "Paket olarak kaydet", f, 1)) return false;
     if (!isPackageFile(path)) path += ".photonpack";
-    const std::string before = std::exchange(m_s.projectPath, path);
-    if (saveProject()) return true;
-    m_s.projectPath = before;
-    return false;
+    return saveProjectTo(path);
 }
 
 void Application::openProjectDialog() {
     confirmDiscard([this] {
         std::string path = m_s.projectPath;
-        FileDialogFilter f[] = {{"Photon projesi ve paketi", "*.photon;*.photonpack"}, {"Tüm dosyalar", "*.*"}};
+        FileDialogFilter f[] = {{"Photon sahnesi", "*.photonpack;*.photon"}, {"Tüm dosyalar", "*.*"}};
         if (showFileDialog(path, FileDialogMode::Open, "Proje aç", f, 2)) openProject(path);
     });
 }

@@ -66,11 +66,13 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
 
 3) PROJE KAYDETMEK / AÇMAK
 --------------------------
-  - Ctrl+S: sahne, malzemeler, ışıklar, ortam ve kayıtlı kameralar .photon dosyasına yazılır.
-  - .photon dosyasını çift tıklamak için "Birlikte aç > photon_app.exe" seçin.
-  - Örnek: photon_app.exe ornekler\vitrin.photon
-  - Tek dosyada her şey: Dosya > Paket olarak kaydet (.photonpack). Modeller, dokular, HDRI, IES, ışıklar,
-    kameralar ve render ayarları dosyanın içindedir; başka bilgisayarda da aynı sahne açılır.
+  - Ctrl+S: her şey tek dosyaya (.photonpack) yazılır. Modeller, dokular, HDRI, IES, VDB, malzemeler, ışıklar,
+    kameralar ve render ayarları içindedir; özgün dosyaları silseniz de, başka bilgisayarda da aynı sahne açılır.
+  - Çift tıklayıp açmak için "Birlikte aç > photon_app.exe" seçin. Örnek: photon_app.exe ornekler\vitrin.photon
+  - Farklı kaydet > "Photon projesi" (.photon): küçük metin dosyası. Dokular ve modeller dışarıda kalır, onları
+    taşırsanız ya da silerseniz kaybolur. Karşılığında model dosyası her açılışta yeniden okunur.
+    .photonpack açıldıktan sonra modelin yeni hâlini almak için: Özellikler > Kaynak dosya > Değiştir…
+  - .photon projesini tek dosyaya çevirmek: Dosya > Paket olarak kaydet.
   - Otomatik kayıt: kaydedilmemiş değişiklikler iki dakikada bir kullanıcı klasörüne yazılır.
     Uygulama beklenmedik şekilde kapanırsa bir sonraki açılışta kurtarmak isteyip istemediğiniz
     sorulur. Kaydedilmemiş sahneyi kapatırken, yeni sahnede ve proje açarken de onay istenir.

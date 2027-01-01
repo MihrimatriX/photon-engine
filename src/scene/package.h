@@ -18,8 +18,9 @@
 // (render_job.h). Paketi yazan sürüm projedeki "writer" alanındadır.
 //
 // Açma: paket kullanıcı veri klasöründeki önbelleğe (packages/<karma>) çıkarılır ve oradan
-// yüklenir; aynı paket ikinci kez açılınca yeniden çıkarılmaz. Okuma güvenilmeyen dosyaya
-// karşı denetlidir (zip.h: güvensiz yol, CRC, boyut sınırları).
+// yüklenir; aynı paket ikinci kez açılınca yeniden çıkarılmaz. Kaydedilen paket yeni sayılır, ama değişmeyen
+// dokular önbellekte ikinci kez yer tutmaz (packages/ortak, sabit bağ). Okuma güvenilmeyen dosyaya karşı
+// denetlidir (zip.h: güvensiz yol, CRC, boyut sınırları).
 #pragma once
 
 #include "scene/project_io.h"

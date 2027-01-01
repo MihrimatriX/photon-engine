@@ -6,11 +6,14 @@
 #include "scene/mesh_binary.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
@@ -51,6 +54,64 @@ uint64_t fnv1a(const std::string& s, uint64_t h = 1469598103934665603ull) {
         h *= 1099511628211ull;
     }
     return h;
+}
+
+/// Girdileri bütün çekirdeklerde sıkıştırır. Render havuzundan bağımsız: kaydederken görünüm render ediyor olabilir.
+std::vector<ZipBlob> compressAll(std::vector<std::pair<std::string, std::vector<uint8_t>>>& items) {
+    std::vector<ZipBlob> out(items.size());
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t i; (i = next.fetch_add(1)) < items.size();) {
+            out[i] = makeZipBlob(items[i].second.data(), items[i].second.size(), true);
+            std::vector<uint8_t>().swap(items[i].second); // sıkışan verinin aslı bellekte durmasın
+        }
+    };
+    const size_t n = std::min<size_t>(items.size(), std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
+    std::vector<std::thread> threads;
+    for (size_t t = 1; t < n; ++t) threads.emplace_back(work);
+    work();
+    for (auto& t : threads) t.join();
+    return out;
+}
+
+bool sameContent(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (fs::file_size(a, ec) != fs::file_size(b, ec) || ec) return false;
+    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    std::vector<char> ba(1 << 20), bb(1 << 20);
+    while (fa && fb) {
+        fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
+        fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
+        if (fa.gcount() != fb.gcount() || std::memcmp(ba.data(), bb.data(), static_cast<size_t>(fa.gcount())) != 0) return false;
+    }
+    return fa.eof() && fb.eof();
+}
+
+/// Kaydedilip yeniden açılan paket baştan çıkarılır, ama dosyalarının çoğu değişmemiştir: aynı içerik önbellekte bir
+/// kez yer tutar. Bağ kurulamazsa (exFAT, bağ sayısı sınırı) dosyanın kendi kopyası kalır. Hiçbir şey silinmez:
+/// açık bir sahne ya da paketten .photon olarak kaydedilmiş bir proje bu dosyaları gösteriyor olabilir.
+void shareUnchangedFiles(const fs::path& dir, const std::vector<ZipEntry>& entries) {
+    constexpr uint64_t kWorthSharing = 64 * 1024;
+    const fs::path store = userDataDir() / "packages" / "ortak";
+    std::error_code ec;
+    fs::create_directories(store, ec);
+    for (const ZipEntry& e : entries) {
+        if (e.uncompressed < kWorthSharing || e.name == kProjectEntry) continue;
+        char key[40];
+        std::snprintf(key, sizeof(key), "%08x-%llx", e.crc, static_cast<unsigned long long>(e.uncompressed));
+        const fs::path file = dir / pathFromUtf8(e.name), shared = store / key;
+        if (!fs::exists(shared, ec)) {
+            fs::create_hard_link(file, shared, ec);
+            continue;
+        }
+        if (!sameContent(file, shared)) continue;
+        fs::path link = file;
+        link += ".bag";
+        fs::create_hard_link(shared, link, ec);
+        if (ec) continue;
+        fs::rename(link, file, ec);
+        if (ec) fs::remove(link, ec);
+    }
 }
 
 } // namespace
@@ -141,7 +202,8 @@ bool savePackage(const std::string& path, const SceneGraph& graph, const Project
     ZipWriter zip;
     if (!zip.open(tmp, error)) return false;
     bool ok = zip.add(kProjectEntry, text.data(), text.size(), true, error);
-    for (const auto& [name, bytes] : meshes) ok = ok && zip.add(name, bytes.data(), bytes.size(), true, error);
+    const std::vector<ZipBlob> packed = ok ? compressAll(meshes) : std::vector<ZipBlob>();
+    for (size_t i = 0; ok && i < packed.size(); ++i) ok = zip.add(meshes[i].first, packed[i], error);
     for (const Asset& a : assets) ok = ok && zip.addFile(a.name, a.file, worthCompressing(a.file), error);
     for (const Asset& a : ocioAssets) ok = ok && zip.addFile(a.name, a.file, true, error);
     ok = zip.close(ok ? error : nullptr) && ok;
@@ -195,6 +257,7 @@ bool loadPackage(const std::string& path, SceneGraph& graph, ProjectData& data, 
             if (useCache) fs::remove_all(work, ec);
             return false;
         }
+        if (useCache) shareUnchangedFiles(work, zip.entries());
         std::ofstream(work / kPackageMarker) << "ok\n";
         if (useCache) {
             fs::rename(work, dir, ec);

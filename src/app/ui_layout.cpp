@@ -121,10 +121,11 @@ void Application::drawMenuBar() {
         if (ImGui::MenuItem(ICON_FILE_PLUS "  Yeni sahne", "Ctrl+N")) confirmDiscard([this] { newScene(); });
         if (ImGui::MenuItem(ICON_FOLDER_OPEN "  Proje aç…", "Ctrl+Shift+O")) openProjectDialog();
         if (ImGui::MenuItem(ICON_SAVE "  Kaydet", "Ctrl+S")) saveProject();
+        ui::Tooltip("Yeni sahne tek dosyaya (.photonpack) kaydedilir: dokular, HDRI, IES ve modeller içinde");
         if (ImGui::MenuItem("      Farklı kaydet…", "Ctrl+Shift+S")) saveProjectAs();
         if (ImGui::MenuItem(ICON_BOXES "  Paket olarak kaydet…")) savePackageAs();
-        ui::Tooltip("Tek dosya (.photonpack): dokular, HDRI, IES, geometri ve kamera animasyonları içinde. "
-                    "Başka bilgisayara taşımak ve paylaşmak için");
+        ui::Tooltip("Dosyaları yolla gösteren .photon projesini tek dosyaya (.photonpack) çevirir; "
+                    "başka bilgisayara yalnız o dosyayı taşımak yeter");
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_BOX "  Model içe aktar…", "Ctrl+O")) openModelDialog();
         if (ImGui::MenuItem(ICON_GLOBE "  HDRI ortam aç…")) openHdrDialog();
