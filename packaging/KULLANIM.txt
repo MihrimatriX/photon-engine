@@ -11,6 +11,8 @@ Ayarlar ve küçük resim önbelleği: %APPDATA%\PhotonEngine
 ----------------------------------------
   - photon_app.exe'yi açın. Başlangıç ekranından bir örnek sahne, son çalışmanız ya da kendi modelinizle
     başlayın; viewport sürekli render eder.
+  - İlk denemek için "Sofra"yı açın: kadeh, şarap, mum ve meyveler. Örnekler adsız açılır, kaydederken yeni
+    dosya sorulur; aslı değişmez. (Dosyaları: assets\scenes)
   - Sol panelden bir malzemeyi viewport'taki bir parçanın üzerine sürükleyip bırakın.
   - Sol panelin "Ortam" sekmesinden bir HDRI'a tıklayın: aydınlatma değişir.
   - Ctrl+P → çözünürlük ve süre/örnek seçin → "Render". Bitince dosyaya kaydedilir

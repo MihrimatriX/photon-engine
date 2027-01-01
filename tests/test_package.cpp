@@ -732,6 +732,29 @@ TEST(Package, HoldsEveryKindOfFile) {
     EXPECT_TRUE(held(dynamic_cast<const DisneyMaterial&>(*d2.looks[0].materials[0].second).albedoMap()));
 }
 
+// Programla gelen örnekler (bench/gallery/ornekler.py) eksik dosya ve uyarı olmadan açılır ve derlenir.
+TEST(Package, ShippedSamplesOpenCleanly) {
+    int count = 0;
+    for (const auto& e : fs::directory_iterator(fs::path(PHOTON_ASSETS_DIR) / "scenes")) {
+        const std::string name = pathToUtf8(e.path().filename());
+        SCOPED_TRACE(name);
+        ASSERT_TRUE(isPackageFile(name));
+        EXPECT_LT(e.file_size(), 50u << 20) << "GitHub 50 MB'tan büyük dosyayı istemez";
+        EXPECT_TRUE(fs::is_regular_file(fs::path(PHOTON_ASSETS_DIR) / "branding" / ("demo_" + pathToUtf8(e.path().stem()) + ".jpg")));
+        SceneGraph graph;
+        ProjectData data;
+        std::string err;
+        const fs::path out = freshDir("photon_pack_samples");
+        ASSERT_TRUE(loadPackage(pathToUtf8(e.path()), graph, data, &err, pathToUtf8(out))) << err;
+        EXPECT_TRUE(err.empty()) << err;
+        EnvironmentCache cache;
+        const auto scene = buildRenderScene(graph, data.lights, data.environment, cache, false);
+        for (const auto& w : scene->warnings()) ADD_FAILURE() << w;
+        ++count;
+    }
+    EXPECT_GE(count, 5);
+}
+
 // Varsayılan kayıt pakettir: her kaydet-aç turunda gigabaytlık dokular önbellekte çoğalmasın.
 TEST(Package, SavingAgainDoesNotDuplicateTheCache) {
     const fs::path dir = freshDir("photon_pack_shared");

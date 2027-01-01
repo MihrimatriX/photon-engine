@@ -236,6 +236,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "photon_render --pack çıkış kodu $LASTEXITCODE" }
           ./photon_render.exe "$env:RUNNER_TEMP\duman.photonpack" --res 160x90 --spp 2 --out "$env:RUNNER_TEMP\duman_paket.png"
           if ($LASTEXITCODE -ne 0) { throw "photon_render (paket) çıkış kodu $LASTEXITCODE" }
+          # Örnek sahneler pakette mi, açılıyor mu?
+          ./photon_render.exe assets/scenes/cay.photonpack --res 160x90 --spp 2 --out "$env:RUNNER_TEMP\duman_ornek.png"
+          if ($LASTEXITCODE -ne 0) { throw "photon_render (örnek sahne) çıkış kodu $LASTEXITCODE" }
           # OpenUSD: usd_ms.dll ve eklenti tanımları (usd\, plugin\usd\) pakette mi?
           ./photon_render.exe "$env:GITHUB_WORKSPACE/tests/data/golden/cornell_specular.usda" --res 96x96 --spp 4 --out "$env:RUNNER_TEMP\duman_usd.png"
           if ($LASTEXITCODE -ne 0) { throw "photon_render (USD) çıkış kodu $LASTEXITCODE" }

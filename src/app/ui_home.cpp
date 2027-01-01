@@ -10,6 +10,7 @@
 #include "ui/widgets.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -36,18 +37,17 @@ void Application::drawHome() {
     if (!m_s.showHome) return;
     if (!m_demoArtLoaded) {
         m_demoArtLoaded = true;
-        static const char* const kFiles[] = {"demo_cosmetics.jpg", "demo_spheres.jpg", "demo_cornell.jpg"};
-        for (size_t i = 0; i < m_demoArt.size(); ++i) {
+        for (DemoScene& d : demoScenes()) {
             std::vector<uint8_t> px;
             int w = 0, h = 0;
-            if (loadRGBA8(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "branding" / kFiles[i]), px, w, h)) m_demoArt[i] = makeTexture(px, w, h);
+            if (loadRGBA8(pathToUtf8(pathFromUtf8(m_s.assetsRoot) / "branding" / d.picture), px, w, h)) d.art = makeTexture(px, w, h);
         }
     }
     const ui::Palette& pal = ui::palette();
     const float s = m_s.dpiScale;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     bool close = ui::Scrim("##homescrim", appearing);
-    const ImVec2 size(std::min(940.0f * s, vp->Size.x - 32.0f), std::min(560.0f * s, vp->Size.y - 64.0f));
+    const ImVec2 size(std::min(940.0f * s, vp->Size.x - 32.0f), std::min(620.0f * s, vp->Size.y - 64.0f));
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + (vp->Size.y - size.y) * 0.5f));
     ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
@@ -104,25 +104,24 @@ void Application::drawHome() {
         // Örnek sahneler: motorun kendi render'larıyla.
         dl->AddText(ui::fonts().semibold, em, ImVec2(x0, y), ui::col(pal.text), "Örnek sahneler");
         y += 24.0f * s;
-        const float ih = tw * 9.0f / 16.0f;
-        static const char* const kNames[3] = {"Kozmetik vitrini", "Malzeme küreleri", "Cornell kutusu"};
-        const std::function<void()> demos[3] = {[this] { confirmDiscard([this] { loadShowcaseScene(); }); }, [this] { confirmDiscard([this] { loadSampleScene(); }); },
-                                                [this] { confirmDiscard([this] { loadCornellScene(); }); }};
-        for (int i = 0; i < 3; ++i) {
-            const ImVec2 a(x0 + (tw + gap) * static_cast<float>(i), y), b(a.x + tw, a.y + ih);
+        constexpr int kColumns = 4;
+        const float dw = (w - static_cast<float>(kColumns - 1) * gap) / static_cast<float>(kColumns), ih = dw * 9.0f / 16.0f, row = ih + 28.0f * s;
+        const std::vector<DemoScene>& demos = demoScenes();
+        for (int i = 0; i < static_cast<int>(demos.size()); ++i) {
+            const DemoScene& demo = demos[static_cast<size_t>(i)];
+            const ImVec2 a(x0 + (dw + gap) * static_cast<float>(i % kColumns), y + row * static_cast<float>(i / kColumns)), b(a.x + dw, a.y + ih);
             ImGui::SetCursorScreenPos(a);
             ImGui::PushID(100 + i);
-            if (ImGui::InvisibleButton("demo", ImVec2(tw, ih + 22.0f * s))) act = demos[i];
+            if (ImGui::InvisibleButton("demo", ImVec2(dw, ih + 22.0f * s))) act = [this, open = demo.open] { confirmDiscard(open); };
             const bool hot = ImGui::IsItemHovered();
             ImGui::PopID();
             if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            const TexturePtr& t = m_demoArt[static_cast<size_t>(i)];
-            if (t) dl->AddImageRounded(t->im(), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
+            if (const TexturePtr& t = demo.art) dl->AddImageRounded(t->im(), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
             else dl->AddRectFilled(a, b, ui::col(pal.bg2), 8.0f);
             dl->AddRect(a, b, hot ? ui::col(pal.accent) : ui::col(pal.border), 8.0f, 0, hot ? 2.0f : 1.0f);
-            centered(dl, ui::fonts().regular, em * 0.95f, a.x, b.x, b.y + 5.0f * s, ui::col(hot ? pal.text : pal.textDim), kNames[i]);
+            centered(dl, ui::fonts().regular, em * 0.95f, a.x, b.x, b.y + 5.0f * s, ui::col(hot ? pal.text : pal.textDim), demo.name);
         }
-        y += ih + 38.0f * s;
+        y += row * std::ceil(static_cast<float>(demos.size()) / static_cast<float>(kColumns)) + 8.0f * s;
 
         // Son kullanılanlar.
         const float footer = o.y + size.y - 44.0f * s;

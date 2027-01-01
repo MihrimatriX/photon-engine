@@ -8,10 +8,29 @@
 
 #include <filesystem>
 #include <functional>
+#include <utility>
 
 namespace photon {
 
 namespace fs = std::filesystem;
+
+std::vector<Application::DemoScene>& Application::demoScenes() {
+    if (!m_demos.empty()) return m_demos;
+    const fs::path assets = pathFromUtf8(m_s.assetsRoot);
+    // Tek dosyalık paketler (bench/gallery/ornekler.py üretir); dosyası olmayan listeye girmez.
+    static constexpr std::pair<const char*, const char*> kPacked[] = {
+        {"Sofra", "sofra"}, {"Oyuncak araba", "araba"}, {"Mikroskop", "mikroskop"}, {"Çilekli pasta", "pasta"}, {"Çay takımı", "cay"}};
+    for (const auto& [name, id] : kPacked) {
+        const fs::path file = assets / "scenes" / (std::string(id) + ".photonpack");
+        std::error_code ec;
+        if (fs::is_regular_file(file, ec))
+            m_demos.push_back({name, std::string("demo_") + id + ".jpg", [this, path = pathToUtf8(file)] { openProject(path); }, {}});
+    }
+    m_demos.push_back({"Kozmetik vitrini", "demo_cosmetics.jpg", [this] { loadShowcaseScene(); }, {}});
+    m_demos.push_back({"Malzeme küreleri", "demo_spheres.jpg", [this] { loadSampleScene(); }, {}});
+    m_demos.push_back({"Cornell kutusu", "demo_cornell.jpg", [this] { loadCornellScene(); }, {}});
+    return m_demos;
+}
 
 void Application::loadShowcaseScene() {
     newScene();

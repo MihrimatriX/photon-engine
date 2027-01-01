@@ -225,7 +225,7 @@ Application::~Application() {
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
         m_splashArt.reset();
-        for (TexturePtr& t : m_demoArt) t.reset();
+        m_demos.clear();
         m_fileDrag.detach();
         m_frame.detach();
         glfwDestroyWindow(m_window);

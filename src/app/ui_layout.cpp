@@ -166,9 +166,8 @@ void Application::drawMenuBar() {
         if (ImGui::MenuItem(ICON_IMAGE_DOWN "  Viewport görüntüsünü kaydet…", "Ctrl+E")) exportViewport();
         ImGui::Separator();
         if (ImGui::BeginMenu(ICON_SPARKLES "  Örnek sahneler")) {
-            if (ImGui::MenuItem("Kozmetik vitrini")) confirmDiscard([this] { loadShowcaseScene(); });
-            if (ImGui::MenuItem("Malzeme küreleri")) confirmDiscard([this] { loadSampleScene(); });
-            if (ImGui::MenuItem("Cornell kutusu")) confirmDiscard([this] { loadCornellScene(); });
+            for (const DemoScene& d : demoScenes())
+                if (ImGui::MenuItem(d.name)) confirmDiscard(d.open);
             ImGui::EndMenu();
         }
         ImGui::Separator();

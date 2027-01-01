@@ -217,8 +217,16 @@ private:
     void splashStep(float progress, const char* text);
     /// @p focus: görselin yatayda kadrajda kalacak yeri (0..1), alan görselden darsa.
     void drawSplashArt(ImDrawList* dl, const ImVec2& a, const ImVec2& b, float alpha, float focus = 0.5f, float rounding = 0.0f) const;
-    std::array<TexturePtr, 3> m_demoArt; ///< başlangıç ekranındaki örnek sahnelerin resimleri
+    struct DemoScene {
+        const char* name;
+        std::string picture; ///< assets/branding altında
+        std::function<void()> open;
+        TexturePtr art;      ///< başlangıç ekranı ilk çizilirken yüklenir
+    };
+    std::vector<DemoScene> m_demos;
     bool m_demoArtLoaded = false;
+    /// Programla gelen örnekler (showcase.cpp): başlangıç ekranı, Dosya menüsü ve kütüphane aynı listeyi gösterir.
+    std::vector<DemoScene>& demoScenes();
     void drawHome();
     void drawAbout(const ImVec2& center);
     void endSplash();

@@ -1535,8 +1535,11 @@ bool Application::openProject(const std::string& path, bool recovery) {
         const auto origin = d.render.find("recoveryOrigin");
         m_s.projectPath = origin != d.render.end() && origin->is_string() ? origin->get<std::string>() : std::string();
     } else {
-        m_s.projectPath = path;
-        addRecent(path);
+        // Programla gelen örnek adsız açılır: Ctrl+S onun üzerine yazmasın, yeni dosya sorsun.
+        std::error_code ec;
+        const bool sample = fs::equivalent(fs::absolute(pathFromUtf8(path), ec).parent_path(), pathFromUtf8(m_s.assetsRoot) / "scenes", ec);
+        m_s.projectPath = sample ? std::string() : path;
+        if (!sample) addRecent(path);
     }
     m_s.undo.clear();
     clearSelection();

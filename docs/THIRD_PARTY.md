@@ -43,6 +43,9 @@ vcpkg paketleri `vcpkg.json` (builtin-baseline `eb2d3a3279fd019cb7733072d86900d0
 | Instrument Sans (yalnız tanıtım sayfası, pakete girmez) | Instrument/instrument-sans | SIL Open Font License 1.1 (`docs/font/OFL.txt`) |
 | HDRI'lar: studio_small_09, brown_photostudio_02, photo_studio_01, kloppenheim_06, sunflowers_puresky (1k) | Poly Haven | CC0 |
 | Dokular: wood_table_001, leather_red_03, fabric_pattern_07, metal_plate, rubber_tiles (1k; renk, normal GL, pürüzlülük) | Poly Haven | CC0 |
+| Örnek sahneler (`assets/scenes`), modeller: marble_bust_01, lemon, pocket_watch, food_lychee_01, vintage_microscope, strawberry_chocolate_cake, tea_set_01; dokular: wood_table_worn, plastered_wall_05; HDRI'lar: artist_workshop, poly_haven_studio, studio_small_09, brown_photostudio_02 (doku ve HDRI'lar küçültüldü) | Poly Haven; yapanlar `bench/gallery/README.md`'de | CC0 |
+| Örnek sahneler, parmak izi ve leke haritaları: Fingerprints009, Smear002, SurfaceImperfections014 | ambientCG | CC0 |
+| Örnek sahneler, Toy Car | Khronos glTF Sample Assets; Guido Odendahl, Eric Chadwick | CC0 |
 | Örnek modeller (`assets/models`) | `scripts/gen_sample_models.py` ile depoda üretildi | CC0 |
 | IES profilleri (`assets/ies`) | `scripts/gen_ies_profiles.py` ile depoda üretildi (prosedürel) | CC0 |
 

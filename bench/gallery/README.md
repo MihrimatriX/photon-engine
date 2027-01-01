@@ -24,6 +24,14 @@ karışımı).
 
 Her sahne kendi çözünürlüğünü ve örnek sayısını taşır. Modeller bir klasörde, sahne dosyaları başka klasörde durabilir; başka bilgisayara taşımak için `photon_render sahne.photon --pack sahne.photonpack` her şeyi tek dosyaya toplar.
 
+Uygulamayla gelen örnek sahneler (`assets/scenes/`) de bu sahnelerdir. Paketlenir, dokuları ve HDRI'ı küçültülür, başlangıç
+ekranındaki resimleri render edilir; geometri ve malzemeler aynı kalır. Yalnız CC0 modeller konur:
+
+```bash
+pip install pillow numpy
+python bench/gallery/ornekler.py photon_render varliklar        # sofra, araba, mikroskop, pasta, cay
+```
+
 ## Sofra sahnesi neyi sınar
 
 | Konu | Sahnede |

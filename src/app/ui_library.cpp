@@ -377,9 +377,8 @@ void Application::drawLibraryModels() {
         ImGui::PopID();
     }
     ImGui::SeparatorText("Örnek sahneler");
-    if (ImGui::Selectable(ICON_SPARKLES "  Kozmetik vitrini")) confirmDiscard([this] { loadShowcaseScene(); });
-    if (ImGui::Selectable(ICON_CIRCLE "  Malzeme küreleri")) confirmDiscard([this] { loadSampleScene(); });
-    if (ImGui::Selectable(ICON_BOXES "  Cornell kutusu")) confirmDiscard([this] { loadCornellScene(); });
+    for (const DemoScene& d : demoScenes())
+        if (ImGui::Selectable((std::string(ICON_SPARKLES "  ") + d.name).c_str())) confirmDiscard(d.open);
     ImGui::EndChild();
 }
 
