@@ -1,6 +1,6 @@
 # smoke_recovery.ps1 — Çökme kurtarmasının gerçek uygulamayla uçtan uca denemesi.
 # Pencere ve GPU ister, CI'da çalışmaz (GPU'suz makinede arayüz açılmaz). Kullanıcı verisine
-# dokunmaz: APPDATA geçici bir klasöre yönlendirilir.
+# dokunmaz: PHOTON_USER_DIR geçici bir klasörü gösterir (APPDATA yetmez, depodaki photon-data ondan önce gelir).
 #   pwsh -File scripts\smoke_recovery.ps1 [-App build\fetch-release\src\app\photon_app.exe]
 param([string]$App = 'build\fetch-release\src\app\photon_app.exe')
 $ErrorActionPreference = 'Stop'
@@ -8,8 +8,8 @@ $ErrorActionPreference = 'Stop'
 $App = (Resolve-Path -LiteralPath $App).Path
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) "photon_recovery_$PID"
 New-Item -ItemType Directory -Force -Path $sandbox | Out-Null
-$env:APPDATA = $sandbox
-$recovery = Join-Path $sandbox 'PhotonEngine\autosave\recovery.photon'
+$env:PHOTON_USER_DIR = $sandbox
+$recovery = Join-Path $sandbox 'autosave\recovery.photon'
 $saved = Join-Path $sandbox 'kurtarilan.photon'
 
 function Fail([string]$msg) {
