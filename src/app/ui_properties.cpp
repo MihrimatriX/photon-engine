@@ -737,6 +737,16 @@ void Application::drawEnvironmentProps() {
                     e.rotationDeg = rot;
                     changed = interactive = true;
                 }
+                if (!e.hdrPath.empty()) {
+                    ui::Prop("Yatay çevir", "HDRI'nin aynadaki hâli. Kapalıyken yazılar ve tabelalar düz okunur; eski "
+                                            "sürümlerde kaydedilen projeler görünümleri değişmesin diye açık gelir.");
+                    bool flip = e.mirrored;
+                    if (ui::Toggle("envflip", &flip)) {
+                        undoPoint(*this, ImGui::GetID("envflip"));
+                        e.mirrored = flip;
+                        changed = true;
+                    }
+                }
             }
             if (e.kind == EnvironmentDesc::Kind::Image && e.hdrPath.empty()) {
                 ui::Prop("Gökyüzü");

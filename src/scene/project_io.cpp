@@ -802,6 +802,7 @@ json environmentJson(const EnvironmentDesc& e, const PathMap& paths) {
     j["zenith"] = col3(e.zenith);
     j["horizon"] = col3(e.horizon);
     j["rotation"] = e.rotationDeg;
+    j["mirrored"] = e.mirrored;
     j["intensity"] = e.intensity;
     if (e.mixGain != 1.0f) j["mixGain"] = e.mixGain;
     const char* mode = e.background.mode == Background::Mode::Color ? "color"
@@ -827,6 +828,7 @@ EnvironmentDesc environmentFromJson(const json& j, const fs::path& base) {
     e.zenith = readCol3(j, "zenith", e.zenith);
     e.horizon = readCol3(j, "horizon", e.horizon);
     e.rotationDeg = j.value("rotation", 0.0f);
+    e.mirrored = j.value("mirrored", true); // alan yoksa eski proje: bugünkü görünümü korunur
     e.intensity = j.value("intensity", 1.0f);
     e.mixGain = std::max(0.0f, j.value("mixGain", 1.0f));
     if (auto b = j.find("background"); b != j.end() && b->is_object()) {

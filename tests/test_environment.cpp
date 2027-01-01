@@ -12,11 +12,16 @@
 #include "materials/disney.h"
 #include "materials/lambertian.h"
 #include "lights/environment_light.h"
+#include "core/platform/path.h"
 #include "core/sampling/sampling.h"
+#include "scene/document.h"
+#include "scene/project_io.h"
 #include "geometry/surface_interaction.h"
 #include "samplers/independent_sampler.h"
+#include <nlohmann/json.hpp>
 #include <cstdio>
 #include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -226,4 +231,42 @@ TEST(EnvironmentLight, MisCompensationRendersStudioHdriCleaner) {
     // Ölçüm (48², 16 spp; 1024 spp referans): stüdyo 0.059→0.052, brown_photostudio 0.037→0.025,
     // sunflowers_puresky (HDRI içinde güneş) 0.345→0.051 — parlak küçük kaynaklarda kazanç en büyük.
     EXPECT_LT(eComp, eFull);
+}
+
+// Arka plan fotoğraftaki gibi görünür: bakış yönünün sağında görüntünün sağı olmalı (yazılar düz okunur).
+// Alanı olmayan eski proje dosyaları aynalı açılır ki kayıtlı işlerin ışığı değişmesin.
+TEST(Environment, HdriIsNotMirroredAndOldProjectsKeepTheirLook) {
+    namespace fs = std::filesystem;
+    const Color3f red(4, 0, 0), green(0, 4, 0), blue(0, 0, 4);
+    Image img(64, 32);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x) img.setPixel(x, y, x < 24 ? red : x < 40 ? green : blue);
+    const fs::path exr = fs::temp_directory_path() / "photon_env_orientation.exr";
+    ASSERT_TRUE(saveImageEXR(img, pathToUtf8(exr)));
+
+    EnvironmentDesc desc;
+    desc.hdrPath = pathToUtf8(exr);
+    EnvironmentCache cache;
+    const Vec3f forward(1, 0, 0), right = forward.cross(Vec3f(0, 1, 0));
+    auto at = [&](const EnvironmentDesc& d, const Vec3f& dir) { return buildEnvironment(d, cache)->evalSky(dir.normalized()); };
+    EXPECT_GT(at(desc, forward).g, 3.0f);
+    EXPECT_GT(at(desc, forward + right * 2.0f).b, 3.0f);
+    EXPECT_GT(at(desc, forward - right * 2.0f).r, 3.0f);
+    desc.mirrored = true;
+    EXPECT_GT(at(desc, forward + right * 2.0f).r, 3.0f);
+
+    // Kaydet / aç: alan korunur; alan yoksa (eski dosya) aynalı.
+    ProjectData data;
+    data.environment.hdrPath = pathToUtf8(exr);
+    auto reload = [&](bool dropKey) {
+        nlohmann::json j = nlohmann::json::parse(projectJsonText(SceneGraph{}, data, std::string()));
+        if (dropKey) j["environment"].erase("mirrored");
+        SceneGraph g;
+        ProjectData out;
+        std::string err;
+        EXPECT_TRUE(loadProjectJson(j.dump(), std::string(), g, out, &err)) << err;
+        return out.environment.mirrored;
+    };
+    EXPECT_FALSE(reload(false));
+    EXPECT_TRUE(reload(true));
 }

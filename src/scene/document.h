@@ -70,6 +70,10 @@ struct EnvironmentDesc {
     Color3f zenith{0.75f, 0.8f, 0.95f};
     Color3f horizon{0.55f, 0.55f, 0.58f};
     float rotationDeg = 0.0f;
+    /// HDRI yatayda çevrilmiş mi? false: fotoğraftaki gibi (yazılar düz okunur; Blender, USD ve diğer
+    /// programlarla aynı yön). 0.6'dan önceki projeler ters yönde render edildi; görünümleri değişmesin
+    /// diye alanı olmayan proje dosyası true okunur.
+    bool mirrored = false;
     float intensity = 1.0f;
     float mixGain = 1.0f;                  ///< ışık karışımı (light_mix.h): yoğunluk çarpanı
     Background background;
@@ -126,8 +130,9 @@ std::shared_ptr<const Image> makeProceduralSky(const Color3f& zenith, const Colo
 /// HDR dosyalarını bir kez yükleyip paylaşan önbellek (UI ve küçük resimler ortak kullanır).
 class EnvironmentCache {
 public:
-    /// Dosyayı yükler (ya da önbellekten verir). Başarısızsa nullptr.
-    std::shared_ptr<const Image> get(const std::string& path);
+    /// Dosyayı yükler (ya da önbellekten verir). Başarısızsa nullptr. @p flipX: yatayda çevrilmiş hâli;
+    /// motorun yön eşlemesi (directionToEquirect) fotoğrafın aynası olduğundan ışık için bu kullanılır.
+    std::shared_ptr<const Image> get(const std::string& path, bool flipX = false);
     /// Fiziksel gök (aynı parametrelerle yeniden hesaplanmaz; son birkaç sonuç tutulur).
     std::shared_ptr<const SkyResult> sky(const SkyParams& params);
     void clear();

@@ -674,6 +674,7 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
                 m_s.environment.hdrPath = extras->environment->hdrPath;
                 m_s.environment.intensity = extras->environment->intensity;
                 m_s.environment.rotationDeg = extras->environment->rotationDeg;
+                m_s.environment.mirrored = extras->environment->mirrored;
                 dccEnvironment = true;
             }
         }
@@ -856,6 +857,7 @@ void Application::applyEnvironmentNow(const EnvAsset& env) {
     } else {
         m_s.environment.kind = EnvironmentDesc::Kind::Image;
         m_s.environment.hdrPath = env.path;
+        m_s.environment.mirrored = false;
         m_s.environment.zenith = env.zenith;
         m_s.environment.horizon = env.horizon;
     }
@@ -872,6 +874,7 @@ void Application::applyStudio(const StudioPreset& studio) {
             if (e.id == studio.environment || ui::fileName(e.path) == studio.environment) {
                 m_s.environment.kind = EnvironmentDesc::Kind::Image;
                 m_s.environment.hdrPath = e.path;
+                m_s.environment.mirrored = false;
                 m_s.environment.zenith = e.zenith;
                 m_s.environment.horizon = e.horizon;
             }

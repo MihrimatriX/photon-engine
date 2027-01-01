@@ -239,6 +239,7 @@ std::string computeLookThumbnailKey(const Look& look) {
     if (look.has(Look::Camera) && !look.camera.empty()) mixStr(look.camera.dump());
     if (look.has(Look::Environment)) {
         mixStr(look.environment.hdrPath);
+        mixByte(look.environment.mirrored ? 1 : 0);
         mixU64(static_cast<uint64_t>(std::lround(look.environment.intensity * look.environment.mixGain * 1000.0f)));
         mixU64(look.lights.size());
     }

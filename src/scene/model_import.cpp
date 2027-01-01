@@ -267,6 +267,7 @@ void collectExtras(const ImportedModel& model, ImportExtras& out) {
         EnvironmentDesc env;
         env.kind = EnvironmentDesc::Kind::Image;
         env.hdrPath = e.hdrPath;
+        env.mirrored = true; // içe aktarıcı görüntüyü motorun eşlemesine zaten çevirdi
         env.intensity = e.intensity;
         // Ortam dönüşü kökün ebeveyni uzayında; grubun yerel uzayına taşınır (bkz. transformImportExtras).
         const Vec3f z = toLocal.transformVector(Vec3f(0, 0, 1));
