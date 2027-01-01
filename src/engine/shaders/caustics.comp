@@ -1,7 +1,9 @@
 // caustics.comp — Kostik fotonları: her çağrı bir foton. Kostik cismin kutusunun yüzeyinde bir nokta ve o noktadan
 // görünen bir ışık yönü seçilir (ışık seçimi yol izleyicinin ışık örneklemesidir: alan, nokta, yönlü, ortam, güneş);
-// foton oradan içeri girip cisimlerden geçer ve ilk mat yüzeye yazılır. Kutular üst üste binebilir: fotonu, ilk
-// değdiği noktayı içeren ilk kutu sayar.
+// foton oradan içeri girip cisimlerden geçer ve ilk mat yüzeye yazılır. Işık kutunun içindeyse (fanustaki ampul,
+// vitrindeki spot) aynı nokta ışının kutudan çıktığı yerdir, foton ışıktan başlar: kutu dışbükey olduğundan her
+// ışının tek girişi ya da tek çıkışı vardır. Kutular üst üste binebilir: fotonu, ilk değdiği noktayı içeren ilk
+// kutu sayar.
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #ifdef PHOTON_USE_RAY_QUERY
@@ -58,12 +60,15 @@ void main() {
     if (!ls.valid) return;
     // Kosinüs foton ağırlığına değil kabul olasılığına girer: yazılan fotonların ağırlıkları yakın kalır.
     float cosT = dot(ls.wi, n);
+    vec3 lightP = q + ls.wi * ls.dist;
+    bool inside = cosT < 0.0 && inTarget(target, lightP);
+    if (inside) cosT = -cosT;
     if (cosT <= 0.0 || sample1D(rng) >= cosT) return;
     vec3 flux = ls.Li * (2.0 * half_ / (ls.pdf * pTarget * float(total)));
-    flux *= traceShadowTransmittance(q, ls.wi, ls.dist, rayTime, ls.lightIdx, rng);
+    if (!inside) flux *= traceShadowTransmittance(q, ls.wi, ls.dist, rayTime, ls.lightIdx, rng);
     if (!isFiniteVec3(flux) || maxComp(flux) <= 0.0) return;
 
-    vec3 ro = q, rd = -ls.wi;
+    vec3 ro = inside ? lightP : q, rd = -ls.wi;
     uint visMask = VIS_TRANSMISSION;
     uvec2 mediumStack = uvec2(0u);
     float lambda = 0.0;
@@ -74,6 +79,10 @@ void main() {
     for (uint iter = 0u; iter < 64u && hops < u.counts.w; ++iter) {
         HitInfo hi = traceSurface(ro, rd, rayTime, visMask, false, rng);
         if ((u.extra.z & FEAT_MEDIA) != 0u) {
+            if (inside && iter == 0u && hi.hit) { // camın ya da sıvının içine gömülü ışık
+                SurfHit wall = resolveHit(hi, ro, rd, rayTime);
+                if (!wall.frontFace && matIsVolumeBoundary(wall.matIdx)) mediumEnter(mediumStack, wall.matIdx);
+            }
             uint events;
             if (!traverseMedium(mediumStack, ro, rd, hi, rayTime, 1.0, rng, flux, events) || events > 0u) return;
         }

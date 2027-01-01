@@ -1265,6 +1265,23 @@ protected:
         }
     }
 
+    /// Fotonlu render, kaba kuvvetle izlenenle aynı olmalı (üç GPU kipinde de).
+    void runCaustics(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& cam, double maxMean, double maxMse) {
+        gpu->setScene(scene);
+        rs.caustics = false;
+        rs.gpuMode = GpuMode::Auto;
+        rs.samplesPerPixel = 4096;
+        const Image ref = renderOn(*gpu, cam, rs, nullptr);
+        rs.caustics = true;
+        rs.samplesPerPixel = 256;
+        std::vector<std::pair<const char*, GpuMode>> modes = {{"megakernel", GpuMode::Megakernel}, {"wavefront", GpuMode::Wavefront}};
+        if (gpu->info().hardwareRayTracing) modes.push_back({"rayquery", GpuMode::RayQuery});
+        for (const auto& [name, mode] : modes) {
+            SCOPED_TRACE(name);
+            rs.gpuMode = mode;
+            verifyParity(renderOn(*gpu, cam, rs, nullptr), ref, maxMean, maxMse);
+        }
+    }
     static std::shared_ptr<TriangleMesh> floorQuad(const Material* m) {
         return makeQuad(Vec3f(-4, 0, -4), Vec3f(-4, 0, 4), Vec3f(4, 0, 4), Vec3f(4, 0, -4), m);
     }
@@ -1419,17 +1436,49 @@ TEST_F(VulkanProduct, CausticPhotonsMatchPathTracing) {
     auto scene = build();
     scene->buildAccelerator();
     const PerspectiveCamera cam(Vec3f(0.0f, 2.2f, 3.0f), Vec3f(0.0f, 0.2f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 36.0f, 1.0f);
-    gpu->setScene(scene);
-    rs.samplesPerPixel = 4096;
-    const Image ref = renderOn(*gpu, cam, rs, nullptr);
-    rs.caustics = true;
-    rs.samplesPerPixel = 256;
-    std::vector<std::pair<const char*, GpuMode>> modes = {{"megakernel", GpuMode::Megakernel}, {"wavefront", GpuMode::Wavefront}};
-    if (gpu->info().hardwareRayTracing) modes.push_back({"rayquery", GpuMode::RayQuery});
-    for (const auto& [name, mode] : modes) {
-        SCOPED_TRACE(name);
-        rs.gpuMode = mode;
-        verifyParity(renderOn(*gpu, cam, rs, nullptr), ref, 0.01, 0.002);
+    runCaustics(scene, cam, 0.01, 0.002);
+}
+
+// Işık kostik cismin kutusunun içinde: camın içine gömülü lamba (renkli cam, soğurma ilk parçada da sayılır) ve
+// kalın camlı vitrinin içindeki panel. Fotonlar kutunun dışından başlasa bu ışık hiç bulunmazdı.
+TEST_F(VulkanProduct, CausticsOfALightInsideTheCaster) {
+    const auto floorMat = std::make_shared<Lambertian>(Color3f(0.7f));
+    const auto glass = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+    {
+        SCOPED_TRACE("embedded lamp");
+        const auto amber = std::make_shared<Dielectric>(1.5f, Color3f(1.0f), 0.0f);
+        amber->setAbsorption(Color3f(0.9f, 0.5f, 0.2f), 0.4f);
+        auto scene = std::make_shared<Scene>();
+        scene->retainMaterial(floorMat);
+        scene->retainMaterial(amber);
+        scene->addShape(floorQuad(floorMat.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.8f, 0.0f), 0.6f, amber.get()));
+        scene->addLight(std::make_shared<SphereLight>(Vec3f(0.1f, 0.8f, 0.0f), 0.25f, Color3f(8.0f)));
+        scene->buildAccelerator();
+        runCaustics(scene, PerspectiveCamera(Vec3f(0.0f, 2.2f, 3.0f), Vec3f(0.0f, 0.3f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 40.0f, 1.0f), 0.01, 0.002);
+    }
+    {
+        SCOPED_TRACE("glass case");
+        auto scene = std::make_shared<Scene>();
+        scene->retainMaterial(floorMat);
+        scene->retainMaterial(glass);
+        scene->addShape(floorQuad(floorMat.get()));
+        scene->addShape(std::make_shared<Sphere>(Vec3f(0.0f, 0.45f, 0.0f), 0.2f, floorMat.get()));
+        std::vector<Vec3f> p;
+        std::vector<uint32_t> faces;
+        for (const float half : {0.7f, 0.62f}) { // dış ve iç yüz; iç yüzün normali boşluğa bakar
+            const auto base = static_cast<uint32_t>(p.size());
+            for (int i = 0; i < 8; ++i) p.push_back({i & 1 ? half : -half, 0.8f + (i & 2 ? half : -half), i & 4 ? half : -half});
+            const uint32_t box[] = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+            for (size_t i = 0; i < 36; i += 3) {
+                const bool inner = base > 0;
+                faces.insert(faces.end(), {base + box[i], base + box[i + (inner ? 2 : 1)], base + box[i + (inner ? 1 : 2)]});
+            }
+        }
+        scene->addShape(std::make_shared<TriangleMesh>(p, std::vector<Vec3f>{}, std::vector<Vec2f>{}, faces, glass.get()));
+        scene->addLight(std::make_shared<AreaLight>(Vec3f(-0.4f, 1.3f, -0.4f), Vec3f(0.8f, 0.0f, 0.0f), Vec3f(0.0f, 0.0f, 0.8f), Color3f(6.0f)));
+        scene->buildAccelerator();
+        runCaustics(scene, PerspectiveCamera(Vec3f(0.5f, 2.4f, 3.4f), Vec3f(0.0f, 0.4f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f), 40.0f, 1.0f), 0.01, 0.003);
     }
 }
 
