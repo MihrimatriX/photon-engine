@@ -21,7 +21,6 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* kProjectEntry = "project.photon";
-constexpr const char* kCompleteMarker = ".photonpack-complete";
 
 std::string lowerExt(const fs::path& p) {
     std::string e = pathToUtf8(p.extension());
@@ -103,7 +102,7 @@ bool savePackage(const std::string& path, const SceneGraph& graph, const Project
     std::vector<Asset> ocioAssets;
     if (packedData.render.is_object() && packedData.render.contains("ocio") &&
         packedData.render["ocio"].is_object()) {
-        const std::string cfgStr = packedData.render["ocio"].value("config", std::string());
+        const std::string cfgStr = ocioViewFromJson(packedData.render["ocio"]).config;
         if (!cfgStr.empty() && cfgStr.rfind("ocio://", 0) != 0) {
             std::error_code oec;
             const fs::path cfgPath = fs::absolute(pathFromUtf8(cfgStr), oec).lexically_normal();
@@ -179,7 +178,7 @@ bool loadPackage(const std::string& path, SceneGraph& graph, ProjectData& data, 
     std::error_code ec;
     const bool useCache = extractDir.empty();
     const fs::path dir = pathFromUtf8(useCache ? packageCacheDir(path) : extractDir);
-    const bool cached = useCache && fs::is_regular_file(dir / kCompleteMarker, ec);
+    const bool cached = useCache && fs::is_regular_file(dir / kPackageMarker, ec);
     if (!cached) {
         ZipReader zip;
         if (!zip.open(pathFromUtf8(path), error)) return false;
@@ -196,10 +195,10 @@ bool loadPackage(const std::string& path, SceneGraph& graph, ProjectData& data, 
             if (useCache) fs::remove_all(work, ec);
             return false;
         }
+        std::ofstream(work / kPackageMarker) << "ok\n";
         if (useCache) {
-            std::ofstream(work / kCompleteMarker) << "ok\n";
             fs::rename(work, dir, ec);
-            if (ec && !fs::is_regular_file(dir / kCompleteMarker)) { // yarım kalmış eski klasör
+            if (ec && !fs::is_regular_file(dir / kPackageMarker)) { // yarım kalmış eski klasör
                 fs::remove_all(dir, ec);
                 fs::rename(work, dir, ec);
                 if (ec) {
@@ -213,7 +212,7 @@ bool loadPackage(const std::string& path, SceneGraph& graph, ProjectData& data, 
     if (!loadProject(pathToUtf8(dir / kProjectEntry), graph, data, error, true)) return false;
     // Paket içi göreli OCIO yapılandırma yolunu çıkarılan klasöre çöz
     if (data.render.is_object() && data.render.contains("ocio") && data.render["ocio"].is_object()) {
-        const std::string cfgStr = data.render["ocio"].value("config", std::string());
+        const std::string cfgStr = ocioViewFromJson(data.render["ocio"]).config;
         if (!cfgStr.empty() && cfgStr.rfind("ocio://", 0) != 0) {
             const fs::path rel = pathFromUtf8(cfgStr).lexically_normal(); // klasörün dışındaki dosya açılmaz
             const bool inside = !rel.has_root_path() && *rel.begin() != "..";

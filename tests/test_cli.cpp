@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include "core/image/image.h"
 #include "core/image/image_io.h"
+#include "core/image/tone_mapping.h"
 #include "core/platform/path.h"
 #include "core/platform/process.h"
 #include "materials/disney.h"
@@ -143,6 +144,35 @@ TEST_F(Cli, CommandLineWinsOverTheProject) {
     EXPECT_TRUE(has(r, "Yazan     : PhotonEngine ")) << r.output;
 }
 
+TEST_F(Cli, PackKeepsEveryRenderFlag) {
+    writeProject("sahne.photon");
+    ProcessResult r = render({"sahne.photon", "--caustics", "--tonemap", "agx", "--clamp", "10", "--seed", "5", "--filter", "gaussian",
+                              "--filter-width", "2", "--sampler", "sobol", "--fnumber", "4", "--shutter-speed", "1/60", "--motion-blur",
+                              "--shutter", "90", "--guiding", "--passes", "--pack", "p"});
+    ASSERT_EQ(r.exitCode, 0) << r.output;
+    SceneGraph g;
+    ProjectData d;
+    std::string err;
+    ASSERT_TRUE(loadPackage("p.photonpack", g, d, &err, "acik")) << err;
+    ToneMapOperator agx{};
+    ASSERT_TRUE(toneMapFromId("agx", agx));
+    EXPECT_EQ(d.render.value("toneMap", -1), static_cast<int>(agx));
+    EXPECT_TRUE(d.render.value("caustics", false));
+    EXPECT_TRUE(d.render.value("motionBlur", false));
+    EXPECT_TRUE(d.render.value("pathGuiding", false));
+    EXPECT_TRUE(d.render["output"].value("passes", false));
+    EXPECT_FLOAT_EQ(d.render.value("clampIndirect", 0.0f), 10.0f);
+    EXPECT_FLOAT_EQ(d.render.value("shutterAngle", 0.0f), 90.0f);
+    EXPECT_FLOAT_EQ(d.render.value("filterWidth", 0.0f), 2.0f);
+    EXPECT_EQ(d.render.value("seed", 0), 5);
+    EXPECT_EQ(d.render.value("pixelFilter", ""), "gaussian");
+    EXPECT_EQ(d.render.value("sampler", ""), "sobol");
+    EXPECT_FLOAT_EQ(d.render["photoExposure"].value("fNumber", 0.0f), 4.0f);
+    EXPECT_NEAR(d.render["photoExposure"].value("shutter", 0.0f), 1.0f / 60.0f, 1e-5f);
+    EXPECT_EQ(render({"sahne.photon", "--tonemap", "yok", "--pack", "q"}).exitCode, 2);
+    EXPECT_FALSE(fs::exists("q.photonpack"));
+}
+
 TEST_F(Cli, MissingFilesAndBadInputSetTheExitCode) {
     writeProject("sahne.photon");
     fs::remove("doku.png");
@@ -225,4 +255,31 @@ TEST_F(Cli, FramesBecomeAVideo) {
     EXPECT_FALSE(fs::exists("bozuk.mp4"));
     EXPECT_FALSE(fs::exists("bozuk.part.mp4"));
     EXPECT_EQ(render({"sahne.photon", "--video", "x.mp4"}).exitCode, 2); // kare dizisi istenmemiş
+
+    // Yazılamayan video yolu render'dan önce anlaşılır; olmayan klasör oluşturulur.
+    std::ofstream("dosya") << "klasör değil";
+    r = render({"sahne.photon", "--frames", "all", "--out", "bos/a.png", "--video", "dosya/film.mp4"});
+    EXPECT_EQ(r.exitCode, 1) << r.output;
+    EXPECT_FALSE(fs::exists("bos/a.0000.png"));
+
+    // Saydam kareler siyahın üstüne biner: önceden elle bindirilmiş karelerle aynı görüntü verisi çıkar.
+    fs::create_directories("saydam");
+    fs::create_directories("opak");
+    Image color(64, 64), alpha(64, 64), flat(64, 64);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const float a = x < 32 ? 1.0f : 0.0f;
+            alpha.setPixel(x, y, Color3f(a));
+            color.setPixel(x, y, Color3f(0.8f, 0.4f, 0.2f) * a);
+            flat.setPixel(x, y, Color3f(0.8f, 0.4f, 0.2f) * a);
+        }
+    ASSERT_TRUE(saveImagePNGAlpha(color, alpha, "saydam/a.png", ToneMapOperator::Linear, 0.0f));
+    ASSERT_TRUE(saveImagePNG(flat, "opak/a.png", ToneMapOperator::Linear, 0.0f));
+    ASSERT_EQ(render({"saydam", "--video", "yeni/s.mp4"}).exitCode, 0);
+    ASSERT_EQ(render({"opak", "--video", "yeni/o.mp4"}).exitCode, 0);
+    const auto pictures = [&](const char* name) {
+        const std::string all = bytes(name);
+        return all.substr(all.find("mdat"));
+    };
+    EXPECT_EQ(pictures("yeni/s.mp4"), pictures("yeni/o.mp4"));
 }

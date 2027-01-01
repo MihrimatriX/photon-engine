@@ -478,7 +478,8 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   cisimden çıkıp ilk değdikleri mat yüzeye yazılır; yol izleyici yakındakileri toplar, yarıçap örnekle küçülür.
   Çift sayım olmaz: "yüzey → kostik cisimler (≥ 1) → ışık" diye biten yol yalnız fotonlarındır, yol izleyici o
   zincirde ışığa isabeti ve cisim üstündeki ışık örneğini saymaz. İnce duvarlı cam fotonu yalnız düz geçirir, ışığı
-  yansıtınca zincir başa döner. CPU'da karşılığı yok: ayar yok sayılır, yol izleme aynı ortalamaya gürültüyle gider.
+  yansıtınca zincir başa döner. Işık kutunun içindeyse (fanustaki ampul, vitrindeki panel) kutu yüzeyindeki nokta
+  giriş değil çıkış sayılır ve foton ışıktan başlar: dışbükey kutuda ışının tek çıkışı vardır, ağırlık aynıdır. CPU'da karşılığı yok: ayar yok sayılır, yol izleme aynı ortalamaya gürültüyle gider.
 - **Örnekleyici** (`samplers/`): Owen karıştırmalı Sobol (Burley 2020), Sobol'ün ilk iki boyutu her
   boyut çiftinde yeniden kullanılır (dolgu). İki örnekleme deseni (`RenderSettings::samplingPattern`):
   - `Sobol` (`sobol_sampler.*`): tohum = karma(piksel, boyut). Pikseller bağımsızdır, hata beyaz gürültüdür.
@@ -640,8 +641,12 @@ sabitleri (`color3f` girişler) de aynı dönüşümden geçer; çevrilen dokula
 `|ocio:<ad>` ekler.
 
 **Sınırlar:** çalışma uzayı doğrusal Rec.709 (ACEScg render uzayı yok); sRGB dışı ekranlar için PNG'ye
-cICP/ICC etiketi yazılmaz; UsdLux ışık renkleri çevrilmez; OCIO yapılandırma dosyası projeye
-paketlenmez (yol olduğu gibi saklanır).
+cICP/ICC etiketi yazılmaz; UsdLux ışık renkleri çevrilmez; `.photon` projesi OCIO yapılandırmasının yalnız yolunu
+saklar (`.photonpack` dosyayı ve LUT'larını taşır).
+
+**Başkasından gelen paket** yalnız kendi klasöründeki dosyaları açar: dışarıyı gösteren doku, HDRI ve IES yolu eksik
+dosya sayılır, kaynak modele bağ açılmaz (bir Maya ya da 3ds Max dosyası o programı başlatırdı), OCIO yapılandırması
+LUT'ları paketin dışından okuyamaz (`packageRootOf`, `ConfinedFiles`).
 
 ## 8. Uygulama dosyaları (src/app)
 

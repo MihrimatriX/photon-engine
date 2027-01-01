@@ -45,4 +45,9 @@ std::filesystem::path findPortableDataDir(const std::filesystem::path& start);
 /// ya da ~/.photon-engine.
 std::filesystem::path userDataDir();
 
+/// Açılmış bir .photonpack'in klasöründeki işaret dosyası (en son yazılır: yoksa çıkarma yarım kalmıştır).
+inline constexpr const char* kPackageMarker = ".photonpack-complete";
+/// @p file açılmış bir paketin içindeyse o paketin klasörü, değilse boş yol.
+std::filesystem::path packageRootOf(const std::filesystem::path& file);
+
 } // namespace photon

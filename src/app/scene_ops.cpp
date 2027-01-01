@@ -1436,7 +1436,12 @@ bool Application::openProject(const std::string& path, bool recovery) {
     ProjectData d;
     std::string err;
     SceneGraph loaded;
-    const bool ok = isPackageFile(path) ? loadPackage(path, loaded, d, &err) : loadProject(path, loaded, d, &err);
+    bool ok = false;
+    try { // bozuk dosya açık belgeyi kapatmasın
+        ok = isPackageFile(path) ? loadPackage(path, loaded, d, &err) : loadProject(path, loaded, d, &err);
+    } catch (const std::exception& e) {
+        err = std::string("Proje açılamadı: ") + e.what();
+    }
     if (!ok) {
         setStatus(err.empty() ? "Proje açılamadı" : err, true);
         return false;

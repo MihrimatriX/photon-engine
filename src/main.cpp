@@ -379,12 +379,62 @@ int writePackage(const Options& o, const SceneGraph& graph, ProjectData& data, s
     if (o.width) out["width"] = *o.width, out["height"] = *o.height;
     if (o.spp) out["spp"] = *o.spp, out["turntableSpp"] = *o.spp;
     if (o.denoise) out["denoise"] = *o.denoise;
+    if (o.passes) out["passes"] = true;
     if (o.timeLimit) out["maxSeconds"] = *o.timeLimit;
     if (out.empty()) data.render.erase("output");
     if (o.bounces > 0) data.render["maxBounces"] = o.bounces;
     if (o.noise) {
         data.render["adaptive"] = *o.noise > 0.0f;
         if (*o.noise > 0.0f) data.render["noiseThreshold"] = *o.noise;
+    }
+
+    nlohmann::json& render = data.render;
+    if (o.caustics) render["caustics"] = true;
+    if (o.motionBlur) render["motionBlur"] = true;
+    if (o.guiding) render["pathGuiding"] = true;
+    if (o.clamp >= 0.0f) render["clampIndirect"] = o.clamp;
+    if (o.shutterAngle >= 0.0f) render["shutterAngle"] = o.shutterAngle;
+    if (o.seed >= 0) render["seed"] = o.seed;
+    if (o.filterWidth > 0.0f) render["filterWidth"] = o.filterWidth;
+    if (!o.gpuMode.empty()) render["gpuMode"] = o.gpuMode;
+    if (o.ocioSet) render["ocio"] = ocioViewToJson(o.ocio), render["toneMap"] = static_cast<int>(ToneMapOperator::Ocio);
+    if (!o.tonemap.empty()) {
+        ToneMapOperator op{};
+        if (!toneMapFromId(o.tonemap, op)) {
+            std::cerr << "Bilinmeyen ton eşleme: " << o.tonemap << std::endl;
+            return 2;
+        }
+        render["toneMap"] = static_cast<int>(op);
+    }
+    if (!o.filter.empty()) {
+        PixelFilterType type{};
+        if (!parsePixelFilter(o.filter.c_str(), type)) {
+            std::cerr << "Bilinmeyen filtre: " << o.filter << std::endl;
+            return 2;
+        }
+        render["pixelFilter"] = o.filter;
+    }
+    if (!o.sampler.empty()) {
+        SamplingPattern pattern{};
+        if (!parseSamplingPattern(o.sampler.c_str(), pattern)) {
+            std::cerr << "Bilinmeyen örnekleme deseni: " << o.sampler << " (sobol | blue-noise)" << std::endl;
+            return 2;
+        }
+        render["sampler"] = o.sampler;
+    }
+    if (o.fNumber > 0.0f || o.iso > 0.0f || !o.shutterSpeed.empty()) {
+        nlohmann::json& photo = render["photoExposure"];
+        if (!photo.is_object()) photo = nlohmann::json::object();
+        photo["enabled"] = true;
+        if (o.fNumber > 0.0f) photo["fNumber"] = o.fNumber;
+        if (o.iso > 0.0f) photo["iso"] = o.iso;
+        if (float seconds = 0.0f; !o.shutterSpeed.empty()) {
+            if (!parseShutterSeconds(o.shutterSpeed, seconds)) {
+                std::cerr << "Geçersiz enstantane: " << o.shutterSpeed << " (ör. 1/125 ya da 0.5)" << std::endl;
+                return 2;
+            }
+            photo["shutter"] = seconds;
+        }
     }
 
     const std::string path = isPackageFile(o.pack) ? o.pack : o.pack + ".photonpack";
@@ -445,6 +495,10 @@ bool isNonEmptyFile(const std::string& path) {
 }
 
 int writeVideo(const std::vector<std::string>& frames, const std::string& path, float fps) {
+    if (!canWrite(path)) {
+        std::cerr << "Video buraya yazılamıyor: " << path << std::endl;
+        return 1;
+    }
     VideoOptions options;
     options.fps = fps;
     std::string error;
@@ -618,6 +672,10 @@ int run(const std::vector<std::string>& args) {
         if (ext == ".exr") {
             std::cerr << "--video: kareler PNG ya da JPG olmalı (EXR ton eşlenmemiştir)" << std::endl;
             return 2;
+        }
+        if (!canWrite(o.video)) { // saatler süren render'dan önce
+            std::cerr << "Video buraya yazılamıyor: " << o.video << std::endl;
+            return 1;
         }
         for (const Job& j : jobs) videoFrames.push_back(j.path);
     }

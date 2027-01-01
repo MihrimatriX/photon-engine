@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <random>
 #include <string>
 #include <vector>
@@ -80,6 +81,43 @@ TEST(ColorManagement, FastPathTracksExactTransform) {
     }
     EXPECT_LT(sum / (3.0 * n), 0.15);
     EXPECT_LT(worst, 1.5);
+}
+
+// Paketle gelen yapılandırma LUT'u kendi klasöründen okur, dışarıdakini (ağ paylaşımını) açmaz.
+TEST(ColorManagement, PackagedConfigReadsOnlyItsOwnLuts) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "photon_ocio_paket";
+    fs::remove_all(root);
+    fs::create_directories(root / "paket" / "ocio" / "luts");
+    const auto write = [](const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; };
+    const std::string lut = "Version 1\nFrom 0.0 1.0\nLength 2\nComponents 1\n{\n0.0\n0.5\n}\n"; // yarıya indirir
+    write(root / "paket" / "ocio" / "luts" / "ic.spi1d", lut);
+    write(root / "dis.spi1d", lut);
+    const auto config = [&](const char* name, const std::string& src) {
+        const fs::path p = root / "paket" / "ocio" / name;
+        write(p, "ocio_profile_version: 2\nsearch_path: luts\nroles:\n  default: lin_rec709\n  scene_linear: lin_rec709\n"
+                 "displays:\n  sRGB:\n    - !<View> {name: Film, colorspace: film}\n"
+                 "colorspaces:\n  - !<ColorSpace>\n    name: lin_rec709\n"
+                 "  - !<ColorSpace>\n    name: film\n    from_scene_reference: !<FileTransform> {src: \"" + src + "\", interpolation: linear}\n");
+        return p.generic_string();
+    };
+    const auto half = [] { return toneMap(Color3f(0.5f), ToneMapOperator::Ocio).g; };
+    const std::string inside = config("ic.ocio", "ic.spi1d");
+    const std::string outside = config("dis.ocio", (root / "dis.spi1d").generic_string());
+    const std::string above = config("ust.ocio", "../../../dis.spi1d");
+    std::string err;
+    EXPECT_TRUE(setOcioView({outside, "", "", ""}, &err)) << err; // kullanıcının kendi yapılandırması: serbest
+    EXPECT_NEAR(half(), 0.25f, 0.01f);
+    write(root / "paket" / ".photonpack-complete", "ok"); // artık açılmış bir paket
+    setOcioView({});
+    EXPECT_TRUE(setOcioView({inside, "", "", ""}, &err)) << err;
+    EXPECT_NEAR(half(), 0.25f, 0.01f);
+    EXPECT_FALSE(setOcioView({above, "", "", ""}, &err));
+    EXPECT_NE(err.find("paketin dışındaki"), std::string::npos) << err;
+    write(root / "dis2.spi1d", lut);
+    EXPECT_FALSE(setOcioView({config("dis2.ocio", (root / "dis2.spi1d").generic_string()), "", "", ""}, &err));
+    EXPECT_NE(err.find("paketin dışındaki"), std::string::npos) << err;
+    setOcioView({});
 }
 
 TEST(ColorManagement, OcioViewSelectsDisplayAndFallsBack) {

@@ -184,6 +184,13 @@ void toNv12(const uint8_t* rgba, int sourceWidth, int w, int h, uint8_t* out) {
         }
 }
 
+/// Videoda saydamlık yoktur: PNG'nin düz alfası siyahın üstüne bindirilir (yoksa yarı saydam kenar tam renk olur).
+void flattenAlpha(std::vector<uint8_t>& rgba) {
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4)
+        if (const unsigned a = rgba[i + 3]; a != 255)
+            for (size_t c = 0; c < 3; ++c) rgba[i + c] = static_cast<uint8_t>((rgba[i + c] * a + 127u) / 255u);
+}
+
 /// Media Foundation yoksa ya da bu boyutu kodlayamıyorsa @p unsupported true olur (ffmpeg denenir).
 bool encodeWithMediaFoundation(const std::vector<std::string>& frames, const fs::path& out, const VideoOptions& options,
                                std::string* error, const std::atomic<bool>* cancel, bool& unsupported) {
@@ -254,6 +261,7 @@ bool encodeWithMediaFoundation(const std::vector<std::string>& frames, const fs:
         hr = mf.createBuffer(bytes, &buffer);
         if (SUCCEEDED(hr)) hr = buffer->Lock(&data, nullptr, nullptr);
         if (SUCCEEDED(hr)) {
+            flattenAlpha(rgba);
             toNv12(rgba.data(), sourceWidth, w, h, data);
             buffer->Unlock();
             hr = buffer->SetCurrentLength(bytes);
@@ -286,7 +294,7 @@ bool encodeWithFfmpeg(const std::vector<std::string>& frames, const fs::path& ou
     const int crf = std::clamp(static_cast<int>(std::lround(38.0f - 0.275f * static_cast<float>(options.quality))), 8, 40); // 80 → 16
     const ProcessResult r = runProcess({"ffmpeg", "-y", "-nostdin", "-loglevel", "error", "-r", std::to_string(options.fps), "-f", "concat",
                                         "-safe", "0", "-i", pathToUtf8(list), "-vf",
-                                        "crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264",
+                                        "format=gbrap,premultiply=inplace=1,crop=trunc(iw/2)*2:trunc(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264",
                                         "-crf", std::to_string(crf), "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc",
                                         "bt709", "-colorspace", "bt709", "-movflags", "+faststart", pathToUtf8(out)},
                                        3600);

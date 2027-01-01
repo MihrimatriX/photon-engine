@@ -17,6 +17,7 @@
 #include "scene/camera_animation.h"
 #include "scene/mesh_binary.h"
 #include "scene/model_import.h"
+#include "scene/project_camera.h"
 #include "scene/material_graph.h"
 #include "scene/material_library.h"
 #include "materials/disney.h"
@@ -45,6 +46,25 @@ namespace fs = std::filesystem;
 
 // ponytail: 512 MB üstü proje reddedilir (yerinde geometri gömülen dev projeler için sınır).
 constexpr uintmax_t kMaxProjectBytes = 512ull * 1024ull * 1024ull;
+
+// İç içe geçme sınırı: yükleme özyinelemelidir, sınırsız derinlik yığını taşırıp programı kapatırdı.
+constexpr int kMaxJsonDepth = 1024;
+
+bool tooDeep(const std::string& text) {
+    int depth = 0;
+    bool quoted = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quoted) {
+            if (c == '\\') ++i;
+            else if (c == '"') quoted = false;
+        } else if (c == '"') quoted = true;
+        else if (c == '{' || c == '[') {
+            if (++depth > kMaxJsonDepth) return true;
+        } else if (c == '}' || c == ']') --depth;
+    }
+    return false;
+}
 
 json vec3(const Vec3f& v) { return json::array({v.x, v.y, v.z}); }
 json col3(const Color3f& c) { return json::array({c.r, c.g, c.b}); }
@@ -604,6 +624,12 @@ void rebuildSourceChildren(const json& children, SceneNode& parent,
 }
 
 std::unique_ptr<SceneNode> sourceGroupFromJson(const json& j, LoadCtx& ctx) {
+    // savePackage kaynak model yazmaz, geometri paketin içindedir. Bağlı model bir Maya ya da 3ds Max dosyası
+    // olabilir; onu açmak o programı, dosyadaki betiklerle birlikte, başkasının isteğiyle çalıştırmak olurdu.
+    if (t_confined) {
+        ctx.warnings.push_back("Paketteki kaynak model bağlantısı açılmadı: " + j.value("name", std::string("adsız")));
+        return nullptr;
+    }
     const std::string src = resolvePath(j.value("source", std::string()), ctx.base);
     std::string err;
     ModelImportOptions options;
@@ -979,12 +1005,12 @@ bool saveProject(const std::string& path, const SceneGraph& graph, const Project
 
 bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneGraph& graph,
                      ProjectData& data, std::string* error) {
-    json root = json::parse(text, nullptr, false);
+    json root = tooDeep(text) ? json(json::value_t::discarded) : json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object()) {
         if (error) *error = "Geçersiz proje dosyası (JSON okunamadı)";
         return false;
     }
-    if (root.value("version", 0) < 2) {
+    if (const auto v = root.find("version"); v == root.end() || !v->is_number() || v->get<double>() < 2.0) {
         if (error) *error = "Eski proje biçimi (sürüm 1) desteklenmiyor";
         return false;
     }
@@ -1031,6 +1057,14 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
                 if (node(e, uid) && e[1].is_boolean()) lk.visibility.emplace_back(uid, e[1].get<bool>());
             }
             lk.camera = lj.value("camera", json::object());
+            try {
+                OrbitCamera probe;
+                readCamera(lk.camera, probe);
+            } catch (const json::exception&) { // varyasyon uygulanırken değil burada yakalanır
+                lk.camera = json::object();
+                lk.parts = static_cast<uint8_t>(lk.parts & ~Look::Camera);
+                ctx.warnings.push_back("Varyasyonun kamerası okunamadı: " + lk.name);
+            }
             if (auto ej = lj.find("environment"); ej != lj.end() && ej->is_object())
                 lk.environment = environmentFromJson(*ej, ctx.base);
             for (const auto& l : lj.value("lights", json::array())) lk.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));

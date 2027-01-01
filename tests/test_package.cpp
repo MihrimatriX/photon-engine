@@ -611,6 +611,58 @@ TEST(Package, CannotReachOutsideFiles) {
     EXPECT_FALSE(d.render["ocio"].contains("config"));
 }
 
+// Kaynak modele bağ: geometri pakette olduğundan savePackage hiç yazmaz. Yazılmış olsa da açılmaz (bir .ma ya da
+// .max dosyası Maya'yı, 3ds Max'i çalıştırırdı).
+TEST(Package, IgnoresLinkedSourceModels) {
+    const fs::path out = freshDir("photon_pack_source");
+    const std::string obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    const std::string project = R"({"format":"photon-project","version":2,"nodes":[{"name":"Bağlı","source":"assets/a.obj","children":[]}]})";
+    const fs::path pack = out / "bagli.photonpack";
+    ZipWriter zip;
+    std::string err;
+    ASSERT_TRUE(zip.open(pack, &err)) << err;
+    ASSERT_TRUE(zip.add("project.photon", project.data(), project.size(), true));
+    ASSERT_TRUE(zip.add("assets/a.obj", obj.data(), obj.size(), true));
+    ASSERT_TRUE(zip.close(&err)) << err;
+    SceneGraph g;
+    ProjectData d;
+    const fs::path extract = out / "acilan";
+    ASSERT_TRUE(loadPackage(pack.string(), g, d, &err, extract.string())) << err;
+    EXPECT_NE(err.find("Bağlı"), std::string::npos) << err;
+    EXPECT_TRUE(g.root()->children.empty());
+    // Aynı proje paketten değil diskten açılırsa bağ çalışır.
+    SceneGraph local;
+    ASSERT_TRUE(loadProject((extract / "project.photon").string(), local, d, &err)) << err;
+    EXPECT_EQ(local.root()->children.size(), 1u);
+}
+
+// Yanlış türde alanlar ve aşırı iç içe geçme istisnayla ya da yığın taşmasıyla programı kapatmaz.
+TEST(Package, BrokenProjectsAreRefused) {
+    SceneGraph g;
+    ProjectData d;
+    std::string err;
+    for (const char* text : {R"({"version":"2"})", R"({"version":null})", R"({"version":2,"lights":5})", R"({"version":2,"nodes":[{"name":3}]})"}) {
+        err.clear();
+        EXPECT_FALSE(loadProjectJson(text, "", g, d, &err)) << text;
+        EXPECT_FALSE(err.empty()) << text;
+    }
+    const auto nested = [](int levels) {
+        std::string s = R"({"version":2,"nodes":[)", tail = "]}";
+        for (int i = 0; i < levels; ++i) s += R"({"type":"group","children":[)", tail = "]}" + tail;
+        return s + tail;
+    };
+    EXPECT_TRUE(loadProjectJson(nested(500), "", g, d, &err)) << err;
+    EXPECT_FALSE(loadProjectJson(nested(100000), "", g, d, &err));
+
+    // Bozuk varyasyon kamerası: proje açılır, varyasyon kamerasız kalır.
+    err.clear();
+    ASSERT_TRUE(loadProjectJson(R"({"version":2,"looks":[{"name":"Mavi","parts":5,"camera":{"radius":"x"}}]})", "", g, d, &err)) << err;
+    EXPECT_NE(err.find("Mavi"), std::string::npos) << err;
+    ASSERT_EQ(d.looks.size(), 1u);
+    EXPECT_FALSE(d.looks[0].has(Look::Camera));
+    EXPECT_TRUE(d.looks[0].has(Look::Materials));
+}
+
 TEST(Package, RendersIdenticallyAfterMoving) {
     const fs::path src = freshDir("photon_pack_move_src");
     const fs::path other = freshDir("photon_pack_move_dst");
