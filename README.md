@@ -399,9 +399,11 @@ pwsh -File scripts\package.ps1                             # vcpkg'li derleme �
 pwsh -File scripts\package.ps1 -Build build\fetch-release  # vcpkg'siz derleme (CI bunu kullanır)
 ```
 
-Sürüm çıkarmak: kök `CMakeLists.txt`'te `project(VERSION)`'ı artırın, `docs/releases/v<sürüm>.md`
-notlarını yazın ve `v<sürüm>` etiketini push'layın. İş akışı paketi derler, test eder ve GitHub
-Release'e zip + SHA-256 özetiyle ekler (etiket ile CMake sürümü aynı olmalı).
+Sürüm kendiliğinden çıkar: `main`'e birleşen iş pakete giren bir dosyayı değiştirdiyse iş akışı paketi derler,
+test eder, sürüm numarasını commit'lerden hesaplar (`feat:` orta, gerisi yama basamağı), etiketler ve GitHub
+Release'e zip + SHA-256 özetiyle koyar. Ne yayımlanacağını önceden görmek için: `python scripts/release.py plan`.
+Notlar `docs/releases/v<sürüm>.md`'den gelir, dosya yoksa commit başlıklarından yazılır. Numarayı elle seçmek için
+kök `CMakeLists.txt`'te `project(VERSION)`'ı artırmak yeter.
 
 Kurulum gerektirmeyen paket: iki exe, DLL'ler, VC++ çalışma zamanı (uygulama yanına),
 `assets\`, `ornekler\vitrin.photon`, `KULLANIM.txt` (kullanıcı kılavuzu, `packaging\`) ve

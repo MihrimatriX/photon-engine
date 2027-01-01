@@ -56,8 +56,9 @@ def commits(since):
     """(konu, gövde) listesi, yeniden eskiye; birleştirme commit'leri ve sürüm commit'leri hariç."""
     spec = f"{since}..HEAD" if since else "HEAD"
     raw = git("log", "--no-merges", "--format=%s%x1f%b%x1e", spec)
-    pairs = [c.strip("\n").split("\x1f") for c in raw.split("\x1e") if c.strip()]
-    return [(s, b) for s, b in pairs if not s.startswith("chore(sürüm)")]
+    # partition: git() sondaki ayırıcıyı da kırpar (strip, \x1f'i boşluk sayar), gövdesiz commit'te ayırıcı kalmayabilir.
+    pairs = [c.strip("\n").partition("\x1f") for c in raw.split("\x1e") if c.strip()]
+    return [(s, b) for s, _, b in pairs if not s.startswith("chore(sürüm)")]
 
 
 def next_version(current, log):

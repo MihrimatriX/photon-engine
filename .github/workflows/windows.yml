@@ -40,16 +40,21 @@ jobs:
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
     steps:
+      # main'de işler sırayla çalışır: bekleyen iş, beklerken çıkan sürümü de içeren güncel main'i alır.
+      # Kendi commit'inde kalsa o sürümü görmez, aynı numarayı yeniden hesaplardı.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.ref == 'refs/heads/main' && 'main' || '' }}
       - id: plan
         env:
           REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$REF_TYPE" = tag ]; then
             # Elle atılan etiket: sürüm etiketin kendisi.
             printf 'release=true\nversion=%s\n' "${TAG#v}" >> "$GITHUB_OUTPUT"
@@ -64,6 +69,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.sha || '' }}
 
       # Programın ve paketin adındaki sürüm: yayımlanacak olan (etikette CMakeLists.txt'teki kalır,
       # uyuşmazlığı yayın adımı yakalar).
@@ -301,6 +308,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.sha || '' }}
       - uses: actions/download-artifact@v4
         with:
           name: PhotonEngine-win64
@@ -313,12 +321,19 @@ jobs:
 
       # Sürüm commit'i (numara + notlar) test edilen commit'in üstüne yazılır ve etiketlenir. main bu
       # arada ilerlediyse birleştirilir; dal ile etiket birlikte gider, biri reddedilirse ikisi de gitmez.
-      # İş yeniden çalıştırılırsa etiket zaten vardır, bu adım atlanır.
+      # İş yeniden çalıştırılırsa etiket zaten vardır, bu adım atlanır; etiket başka bir commit'ten çıktıysa iş
+      # durur, yayımlanmış paketin üstüne yazılmaz.
       - name: Sürümü etiketle
         if: github.ref_type != 'tag'
         run: |
           set -euo pipefail
-          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then echo "$TAG zaten var"; exit 0; fi
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            head="$(git rev-parse HEAD)"
+            if [ "$(git rev-parse "$TAG^{commit}")" = "$head" ] || [ "$(git rev-parse "$TAG^")" = "$head" ]; then
+              echo "$TAG zaten var"; exit 0
+            fi
+            echo "::error::$TAG başka bir commit'ten yayımlanmış"; exit 1
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           python3 scripts/release.py apply "$VERSION"
