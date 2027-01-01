@@ -224,6 +224,11 @@ jobs:
           Push-Location $dir.FullName
           ./photon_render.exe ornekler/vitrin.photon --res 320x180 --spp 4 --out "$env:RUNNER_TEMP\duman.png"
           if ($LASTEXITCODE -ne 0) { throw "photon_render çıkış kodu $LASTEXITCODE" }
+          # Başka bilgisayarda render: sahne pakete girer, paket kendi başına render edilir.
+          ./photon_render.exe ornekler/vitrin.photon --pack "$env:RUNNER_TEMP\duman.photonpack"
+          if ($LASTEXITCODE -ne 0) { throw "photon_render --pack çıkış kodu $LASTEXITCODE" }
+          ./photon_render.exe "$env:RUNNER_TEMP\duman.photonpack" --res 160x90 --spp 2 --out "$env:RUNNER_TEMP\duman_paket.png"
+          if ($LASTEXITCODE -ne 0) { throw "photon_render (paket) çıkış kodu $LASTEXITCODE" }
           # OpenUSD: usd_ms.dll ve eklenti tanımları (usd\, plugin\usd\) pakette mi?
           ./photon_render.exe "$env:GITHUB_WORKSPACE/tests/data/golden/cornell_specular.usda" --res 96x96 --spp 4 --out "$env:RUNNER_TEMP\duman_usd.png"
           if ($LASTEXITCODE -ne 0) { throw "photon_render (USD) çıkış kodu $LASTEXITCODE" }

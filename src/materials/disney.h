@@ -280,7 +280,9 @@ private:
         bool toNormal = false;
         bool plain() const { return channel == MapChannel::Auto && !invert && !toNormal; }
     };
-    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe = {});
+    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe);
+    // Varsayılan argüman olamaz: iç yapının üye başlatıcıları sınıf bitmeden okunamaz (clang, gcc).
+    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding) { return loadMap(path, encoding, MapRecipe{}); }
     /// @p natural kanalı motorun o yuvada zaten okuduğu kanaldır: seçim onunla aynıysa dosya olduğu gibi paylaşılır.
     static std::shared_ptr<Image> loadScalar(const std::string& path, MapChannel channel, bool invert, MapChannel natural);
 

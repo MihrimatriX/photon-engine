@@ -180,11 +180,11 @@ TEST_F(Cli, FramesCanBeSplitAndResumed) {
 }
 
 TEST_F(Cli, FramesBecomeAVideo) {
-#ifndef _WIN32
-    if (!runProcess({"ffmpeg", "-version"}, 20).started) GTEST_SKIP() << "ffmpeg yok";
-#endif
     writeProject("sahne.photon");
     ProcessResult r = render({"sahne.photon", "--res", "161x120", "--frames", "all", "--out", "k/a.png", "--video", "film"});
+    // Kodlayıcısız makine: Linux'ta ffmpeg kurulu değil, Windows Server'da Media Foundation özelliği kapalı.
+    if (r.exitCode != 0 && has(r, "ffmpeg bulunamadı") && (has(r, "bu sistemde yok") || has(r, "0xC00D5212") || !has(r, "Windows")))
+        GTEST_SKIP() << r.output;
     ASSERT_EQ(r.exitCode, 0) << r.output; // tek sayılı genişlik de olur
     EXPECT_TRUE(has(r, "5 kare, 4 fps")) << r.output;
     // Kutular dosyayı boşluksuz kaplar, dizin (moov) görüntüden önce gelir ki video inerken oynasın; dizindeki ilk
