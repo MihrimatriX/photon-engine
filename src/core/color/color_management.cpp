@@ -158,7 +158,8 @@ std::string workingSpaceIn(const OCIO::ConstConfigRcPtr& cfg) {
 
 /// Paketle gelen yapılandırmanın dosya erişimi: LUT'lar yalnız paketin klasöründen okunur. Yapılandırma başka bir
 /// diski ya da ağ paylaşımını gösterebilir (Windows paylaşıma bağlanırken kullanıcının kimliğini gönderir).
-/// Dışarıyı gösteren yolda boş dönmek yetmez, OCIO mutlak yolu o zaman diskte arar; istisna işlemi keser.
+/// Dışarıyı gösteren yolda boş dönmek yetmez, OCIO mutlak yolu o zaman diskte arar; istisna işlemi keser. OCIO
+/// istisnayı yutup "dosya bulunamadı" diyebilir; asıl neden denied()'dadır.
 class ConfinedFiles final : public OCIO::ConfigIOProxy {
 public:
     ConfinedFiles(std::filesystem::path root, OCIO::ConfigIOProxyRcPtr archive) : m_root(std::move(root)), m_archive(std::move(archive)) {}
@@ -177,18 +178,29 @@ public:
         if (!std::filesystem::is_regular_file(file, ec)) return {};
         return pathToUtf8(file) + "|" + std::to_string(std::filesystem::file_size(file, ec));
     }
+    /// Açılması reddedilen ilk dosyanın açıklaması; yoksa boş.
+    std::string denied() const {
+        const std::lock_guard lock(m_mutex);
+        return m_denied;
+    }
 
 private:
     std::filesystem::path checked(const char* path) const {
         const std::filesystem::path p = pathFromUtf8(path).lexically_normal();
         const std::filesystem::path file = p.has_root_path() ? p : (m_root / p).lexically_normal();
         const std::filesystem::path rel = file.lexically_relative(m_root);
-        if (rel.empty() || *rel.begin() == "..")
-            throw OCIO::Exception((std::string("paketin dışındaki dosya açılmadı: ") + path).c_str());
+        if (rel.empty() || *rel.begin() == "..") {
+            const std::string why = std::string("paketin dışındaki dosya açılmadı: ") + path;
+            const std::lock_guard lock(m_mutex);
+            if (m_denied.empty()) m_denied = why;
+            throw OCIO::Exception(why.c_str());
+        }
         return file;
     }
     std::filesystem::path m_root;
     OCIO::ConfigIOProxyRcPtr m_archive; ///< .ocioz kendi arşivinden okur
+    mutable std::mutex m_mutex;
+    mutable std::string m_denied;
 };
 
 OCIO::ConstConfigRcPtr openConfig(const std::string& config, std::string& source, std::string& error) {
@@ -247,7 +259,9 @@ std::shared_ptr<const ViewState> buildView(const OCIO::ConstConfigRcPtr& cfg, co
         fillLut(st->lut, st->cpu);
         return st;
     } catch (const OCIO::Exception& e) {
-        error = std::string("OCIO görünümü kurulamadı: ") + e.what();
+        const auto confined = std::dynamic_pointer_cast<const ConfinedFiles>(cfg->getConfigIOProxy());
+        const std::string denied = confined ? confined->denied() : std::string();
+        error = "OCIO görünümü kurulamadı: " + (denied.empty() ? std::string(e.what()) : denied);
         return nullptr;
     }
 }
