@@ -9,9 +9,11 @@
 // Uygulamayla gelen malzeme kürelerini yeniden üretir (malzeme ya da motor değiştiğinde).
 #include "app/application.h"
 #include "core/platform/path.h"
+#include "core/platform/process.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <iostream>
 #include <string>
 #ifdef _WIN32
@@ -19,31 +21,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <shellapi.h>
 #endif
 
 namespace {
-
-std::vector<std::string> utf8Args(int argc, char** argv) {
-    std::vector<std::string> out;
-#ifdef _WIN32
-    // argv Windows'ta ANSI kod sayfasında gelir; Türkçe dosya adları için UTF-16'dan çevir.
-    int n = 0;
-    LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
-    for (int i = 0; w && i < n; ++i) {
-        const int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
-        std::string s(static_cast<size_t>(std::max(0, len - 1)), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, w[i], -1, s.data(), len, nullptr, nullptr);
-        out.push_back(s);
-    }
-    if (w) LocalFree(w);
-    (void)argc;
-    (void)argv;
-#else
-    for (int i = 0; i < argc; ++i) out.emplace_back(argv[i]);
-#endif
-    return out;
-}
 
 void showError(const std::string& msg) {
     std::cerr << "Fatal: " << msg << std::endl;
@@ -59,7 +39,7 @@ void showError(const std::string& msg) {
 
 int main(int argc, char** argv) {
     photon::LaunchOptions opts;
-    const auto args = utf8Args(argc, argv);
+    const auto args = photon::utf8Args(argc, argv);
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& a = args[i];
         auto next = [&]() -> std::string { return i + 1 < args.size() ? args[++i] : std::string(); };

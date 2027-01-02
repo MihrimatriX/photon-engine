@@ -1,9 +1,10 @@
-# src/integrators/CMakeLists.txt — photon_integrators: ışık taşıma çözücüleri (şimdilik PathTracer).
+# src/integrators/CMakeLists.txt — photon_integrators: ışık taşıma çözücüleri (PathTracer ve kaustik hedefleri).
 # Malzeme, ışık, kamera ve örnekleyici kütüphanelerini birleştiren katmandır.
 add_library(photon_integrators STATIC
     path_tracer.cpp
     path_guiding.cpp
     mnee.cpp
+    caustics.cpp
 )
 
 target_link_libraries(photon_integrators PUBLIC

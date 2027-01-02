@@ -5,13 +5,13 @@
 // her karede kopyadaki patlatma miktarı değişir ve render sahnesi yeniden kurulur. Kullanıcı render
 // sürerken sahneyi düzenlese bile kareler etkilenmez.
 #include "app/application.h"
-#include "app/camera_keys.h"
 #include "core/image/image_io.h"
 #include "core/image/imager.h"
 #include "core/platform/path.h"
 #include "engine/denoiser.h"
 #include "engine/render_session.h"
 #include "scene/explode.h"
+#include "scene/project_camera.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -22,12 +22,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
 
 namespace photon {
 
@@ -39,31 +33,6 @@ int countParts(const SceneNode& n) {
     int c = (n.type == SceneNodeType::Mesh && n.mesh) || n.type == SceneNodeType::Sphere ? 1 : 0;
     for (const auto& ch : n.children) c += countParts(*ch);
     return c;
-}
-
-/// Kare dizisini harici ffmpeg ile MP4 videoya çevirir (kabuk kullanmadan, güvenli argümanlarla, F4.29).
-bool encodeFramesWithFfmpeg(const fs::path& dir, float fps, std::string& outVideoPath) {
-    const std::string fpsStr = std::to_string(std::max(1, static_cast<int>(std::lround(fps))));
-    const std::string inputPattern = pathToUtf8(dir / "frame_%04d.png");
-    const std::string outputFile = pathToUtf8(dir / "video.mp4");
-    outVideoPath = outputFile;
-    const char* argv[] = {"ffmpeg",       "-y",          "-framerate", fpsStr.c_str(), "-i",      inputPattern.c_str(),
-                          "-c:v",         "libx264",     "-pix_fmt",   "yuv420p",      outputFile.c_str(),
-                          nullptr};
-#ifdef _WIN32
-    const intptr_t rc = _spawnvp(_P_WAIT, "ffmpeg", argv);
-    return rc == 0;
-#else
-    const pid_t pid = fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-        execvp("ffmpeg", const_cast<char* const*>(argv));
-        _exit(127);
-    }
-    int status = 0;
-    if (waitpid(pid, &status, 0) < 0) return false;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-#endif
 }
 
 } // namespace
@@ -225,7 +194,7 @@ void Application::drawExplodeSection(SceneNode& node) {
             ui::Prop("Kamera izi", "Zaman çizelgesindeki kamera animasyonu da aynı anda oynar");
             ui::Toggle("##cam", &a.withCamera);
         }
-        ui::Prop("MP4 video", "Kare dizisi tamamlanınca sistemdeki ffmpeg ile otomatik video.mp4 üretir");
+        ui::Prop("MP4 video", "Kareler bitince aynı klasöre video.mp4 yazılır");
         ui::Toggle("##mp4", &a.encodeMp4);
         ui::EndProps();
     }
@@ -234,7 +203,7 @@ void Application::drawExplodeSection(SceneNode& node) {
     if (ui::PrimaryButton(ICON_CLAPPERBOARD "  Animasyonu render et", ImVec2(-FLT_MIN, 0)))
         startExplodeAnimationRender(target->uid);
     ImGui::EndDisabled();
-    ui::Tooltip("Kare dizisi (PNG) ve isteğe bağlı otomatik ffmpeg MP4 video çıktısı.");
+    ui::Tooltip("Kare dizisi (PNG) ve istenirse MP4 video");
     ImGui::TextColored(pal.textFaint, "%d kare  ·  %d × %d", frames, m_s.output.width, m_s.output.height);
     ImGui::PopID();
 }
@@ -349,15 +318,7 @@ void Application::startExplodeAnimationRender(uint64_t rootUid) {
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             }
-            std::string videoMsg;
-            if (!j.cancel && anim.encodeMp4) {
-                std::string mp4Path;
-                if (encodeFramesWithFfmpeg(dir, anim.fps, mp4Path)) {
-                    videoMsg = " + video.mp4";
-                } else {
-                    videoMsg = " (ffmpeg bulunamadı veya MP4 kodlanamadı)";
-                }
-            }
+            const std::string videoMsg = anim.encodeMp4 ? writeFrameVideo(j, dir, anim.fps) : std::string();
             std::lock_guard<std::mutex> lk(j.mutex);
             j.succeeded = !j.cancel;
             j.status = j.cancel ? "Patlatma animasyonu durduruldu (" + std::to_string(j.frame.load()) + " kare)"

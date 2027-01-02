@@ -79,6 +79,9 @@ try {
     $rq = '-DPHOTON_USE_RAY_QUERY'
     Build-Header 'pathtracer_spv.h' @(@{ Src = 'pathtracer.comp'; Env = 'vulkan1.1'; Defs = @(); Var = 'kPathTracerComputeSpv' })
     Build-Header 'pathtracer_rt_spv.h' @(@{ Src = 'pathtracer.comp'; Env = 'vulkan1.2'; Defs = @($rq); Var = 'kPathTracerRayQuerySpv' })
+    Build-Header 'caustics_spv.h' @(
+        @{ Src = 'caustics.comp'; Env = 'vulkan1.1'; Defs = @(); Var = 'kCausticsSpv' },
+        @{ Src = 'caustics.comp'; Env = 'vulkan1.2'; Defs = @($rq); Var = 'kCausticsRtSpv' })
     $wf = 'wf_pathtracer.comp'
     Build-Header 'pathtracer_wf_spv.h' @(
         @{ Src = $wf; Env = 'vulkan1.1'; Defs = @('-DWF_STAGE=0'); Var = 'kWfGenSpv' },

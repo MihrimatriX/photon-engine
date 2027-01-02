@@ -126,6 +126,7 @@ std::shared_ptr<Scene> SceneState::build(const HydraSettings& settings, Environm
         env.hdrPath = dome->hdrPath;
         env.intensity = dome->intensity;
         env.rotationDeg = dome->rotationDeg;
+        env.mirrored = dome->mirrored;
         env.background.mode = settings.domeVisibleToCamera ? Background::Mode::Environment : Background::Mode::Color;
         env.background.color = Color3f(0.0f);
     } else {

@@ -39,14 +39,6 @@ Uygulama tek bir sınıf, ama kodu sorumluluklarına göre birkaç dosyaya böl�
   ui_*.cpp          paneller: menü, kütüphane, viewport, sahne, özellikler, render
 Hepsi aynı AppState'i paylaşır; paneller yalnız UI thread'inde çalışır.
 
-### `src/app/camera_keys.h`
-
-camera_keys.h — Kamera animasyonu anahtarı ↔ yörünge kamerası dönüşümü.
-
-Uygulama kamerayı yörünge (hedef, yarıçap, θ, φ) olarak tutar; anahtar kareler göz ve hedef
-noktası olarak saklanır (DCC kameraları da böyle gelir). Dönüşüm kayıpsızdır; yuvarlanma (roll)
-yoktur, yukarı her zaman +Y.
-
 ### `src/app/explode.cpp`
 
 explode.cpp — Patlatılmış görünüm: Özellikler → Nesne bölümü ve patlatma animasyonu render'ı.
@@ -402,7 +394,7 @@ Bölge açıkken örnekler yalnız dikdörtgenin içinde birikir; dışarıda h�
 ### `src/app/ui_render.cpp`
 
 ui_render.cpp — "Render" penceresi: çıktı çözünürlüğü, kalite, biçim, dosya yolu,
-canlı ilerleme önizlemesi ve turntable kare dizisi.
+canlı ilerleme önizlemesi, turntable kare dizisi; paketi başka bilgisayarda render etme yardımı.
 
 ### `src/app/ui_scene.cpp`
 
@@ -754,23 +746,44 @@ uv_checker.h — UV kontrol deseni: 8×8 renkli kare, her karede sütun harfi ve
 Karelerin boyu dokunun ne kadar gerildiğini, harfler aynalanma ve dönmeyi, kalın çerçeve karonun
 (0–1) sınırını gösterir. Viewport'un UV görünümü ve UV penceresi kullanır.
 
+### `src/core/io/video_mp4.cpp`
+
+video_mp4.cpp — bkz. video_mp4.h.
+
+Media Foundation DLL'leri çalışırken yüklenir: doğrudan bağlansa program, bu DLL'lerin bulunmadığı
+Windows N sürümlerinde hiç açılmazdı.
+
+### `src/core/io/video_mp4.h`
+
+video_mp4.h — Kare dizisinden MP4 (H.264) video.
+
+Windows'ta sistemin kendi kodlayıcısı (Media Foundation) kullanılır, ek program gerekmez. Diğer
+sistemlerde, bir de Media Foundation'ı olmayan Windows N sürümlerinde PATH'teki ffmpeg çalıştırılır.
+Video BT.709, sınırlı aralık, 4:2:0'dır ve dizin başta yazılır: tarayıcı dosya inerken oynatır.
+
 ### `src/core/io/zip.cpp`
 
-zip.cpp — ZIP yerel/merkezi başlıkları, CRC-32, stb zlib ile DEFLATE.
+zip.cpp — ZIP yerel/merkezi başlıkları, Zip64 kayıtları, CRC-32, stb zlib ile DEFLATE.
 
 ### `src/core/io/zip.h`
 
 zip.h — Küçük ZIP okuyucu/yazıcı (.photonpack paketleri için).
 
 Biçim: PKWARE APPNOTE'un temel alt kümesi. Yöntem 0 (saklama) ve 8 (DEFLATE), UTF-8 adlar
-(bayrak bit 11), Zip64 yok: arşiv < 4 GB, < 65535 girdi. Sıkıştırma ve açma stb'nin zlib
+(bayrak bit 11). 4 GB'ı ya da 65534 girdiyi aşan arşiv Zip64 kayıtlarıyla yazılır; kayıtlar yalnız
+gerektiğinde eklenir, küçük arşiv bayt bayt eskisiyle aynıdır. Sıkıştırma ve açma stb'nin zlib
 kodlarıyla yapılır (stb_image_write / stb_image; projede zaten derleniyor).
+
+Saklanan (sıkıştırılmamış) dosyalar parça parça kopyalanır: 10 GB'lık bir .vdb paketlenirken ve
+çıkarılırken belleğe alınmaz.
 
 Okuyucu güvenilmeyen dosyaya karşı yazılmıştır (paketler başkasından gelebilir):
   - girdi adları denetlenir: mutlak yol, sürücü harfi, ters bölü, ".." bileşeni, denetim
     karakteri reddedilir ("zip slip": paket dışındaki bir dosyanın üzerine yazılması);
   - CRC-32 ve açılmış boyut doğrulanır; şifreli girdi ve bilinmeyen yöntem reddedilir;
-  - boyut sınırları (girdi başına ve toplam) bellek tüketme saldırısını sınırlar.
+  - Zip64 kayıtları dosyanın içinde, birbirleriyle ve 32 bitlik alanlarla tutarlı olmalıdır;
+  - girdilerin verisi dosyaya sığmalı ve üst üste binmemelidir, açılmış boyut DEFLATE'in en büyük
+    oranını aşamaz; boyut ve sayı sınırları (girdi başına ve toplam) bellek ve disk tüketmeyi sınırlar.
 
 ### `src/core/math/aabb.h`
 
@@ -897,11 +910,12 @@ yolları ("Masaüstü/şişe.obj") bozar; u8string üzerinden geçmek bunu engel
 
 ### `src/core/platform/process.cpp`
 
-process.cpp — runProcess: POSIX (fork/execvp, poll) ve Windows (CreateProcessW, okuma thread'i).
+process.cpp — utf8Args; runProcess: POSIX (fork/execvp, poll) ve Windows (CreateProcessW, okuma thread'i).
 
 ### `src/core/platform/process.h`
 
-process.h — Harici programı çalıştırma (DCC dönüştürücüleri: blender, mayapy, 3dsmaxbatch).
+process.h — Harici programı çalıştırma (DCC dönüştürücüleri: blender, mayapy, 3dsmaxbatch) ve
+programın kendi argümanları.
 
 Kabuk kullanılmaz: argümanlar ayrı ayrı verilir (POSIX: fork + execvp; Windows: CreateProcessW
 ve CommandLineToArgvW kurallarıyla tırnaklanmış komut satırı). Dosya adlarındaki boşluk, tırnak,
@@ -1115,6 +1129,10 @@ Düzenlenebilir sahne ağacı (SceneGraph) her değişiklikte bu yapıya derleni
 Render thread'i yalnız bu nesneyi okur. Scene, referans verdiği malzemeleri
 shared_ptr ile tutar; böylece UI bir malzemeyi silse bile render sürerken
 bellek serbest kalmaz.
+
+### `src/engine/shaders/caustics_spv.h`
+
+Otomatik üretildi (scripts/compile_shaders.sh) — elle düzenlemeyin.
 
 ### `src/engine/shaders/pathtracer_rt_spv.h`
 
@@ -1388,6 +1406,15 @@ aktarıldığında da Hydra'dan geldiğinde de aynı malzemeyi, ışığı ve ü
 ### `src/hydra/tokens.h`
 
 tokens.h — hdPhoton'un kendi render ayarı anahtarları (Hydra'nın standart anahtarlarına ek).
+
+### `src/integrators/caustics.cpp`
+
+caustics.cpp — Kostik hedeflerinin seçimi (bkz. caustics.h).
+
+### `src/integrators/caustics.h`
+
+caustics.h — Kostik fotonlarının nereye atılacağı: camın, sıvının, aynanın ve parlak metalin kutuları ile foton
+geçişinin yarıçapı. Foton haritasının kendisi engine/shaders/pt_caustics.glsl ve caustics.comp içindedir.
 
 ### `src/integrators/integrator.h`
 
@@ -1909,11 +1936,20 @@ armatürün açısal dağılımını verir. Koni 180° ise yalnız IES dağılı
 
 main.cpp — photon_render: arayüzsüz (komut satırı) renderer ve ölçüm aracı.
 
-  photon_render sahne.photon  [--out render.png] [--spp 256] [--res 1920x1080]
+  photon_render sahne.photon  [--out sahne.png] [--spp 256] [--res 1920x1080]
   photon_render sahne.photonpack [...]          (kendi kendine yeten paket)
   photon_render model.obj     [...]               (stüdyo ışığı + otomatik kadraj)
   photon_render --cornell     [...]
-Ek seçenekler: --threads N, --no-denoise, --bounces N, --stats stats.json,
+Çözünürlük, örnek sayısı, gürültü giderme, gürültü eşiği, süre sınırı ve biçim: komut satırı, yoksa
+projede kayıtlı olan (uygulamanın Render penceresi), yoksa 1280x720 @ 64 PNG (scene/render_job.h).
+Başka bilgisayarda render (paket her şeyi içinde taşır):
+  photon_render sahne.photon --pack sahne.photonpack   (model dosyası da olur; çıkış 3: eksik dosya var)
+  photon_render sahne.photonpack --info                (özet; render etmez)
+  photon_render sahne.photonpack --frames 0-119 [--resume]   (kamera animasyonu: sahne.0000.png …;
+    0-119x2 iki karede bir, 37 tek kare, all bütün iz; birkaç bilgisayar aralığı bölüşebilir)
+  photon_render sahne.photonpack --frames all --video film.mp4   (kareler bitince MP4)
+  photon_render kareler/ --video film.mp4 [--fps 24]             (hazır kare klasörü → MP4)
+Ek seçenekler: --threads N, --denoise, --no-denoise, --bounces N, --stats stats.json,
   --noise 0.02 (uyarlamalı örnekleme: göreli hata hedefi), --min-spp N,
   --clamp 10 (dolaylı parlama sınırı), --time SN (süre sınırı; ilerlemeli render),
   --filter box|triangle|gaussian|blackman-harris, --filter-width PİKSEL,
@@ -1928,6 +1964,7 @@ Ek seçenekler: --threads N, --no-denoise, --bounces N, --stats stats.json,
     (Mitsuba .vol yoğun ızgarası → OpenVDB; referans sahneleri iki motorda aynı veriyle kurulur)
 stats.json: süre, örnek sayısı, Mray/s (milyon birincil ışın / saniye).
 Render, uygulamanın son render'ıyla aynı yoldan geçer: RenderDevice + RenderSession (Final).
+Çıkış kodu: 0 tamam, 1 hata, 2 yanlış kullanım, 3 paket yazıldı ama eksik dosya var.
 
 ### `src/materials/dielectric.cpp`
 
@@ -2422,6 +2459,18 @@ model_import.cpp — OBJ (tinyobjloader), glTF (cgltf), FBX (ufbx), Alembic, Ope
 model_import.h — Model dosyasını (OBJ, glTF, FBX, Alembic, OpenUSD, STEP/IGES, Rhino) sahne ağacına bir grup
 düğümü olarak yükleme.
 
+### `src/scene/orbit_camera.cpp`
+
+orbit_camera.cpp — Orbit kameranın fare etkileşimi ve kadrajlama matematiği.
+
+### `src/scene/orbit_camera.h`
+
+orbit_camera.h — Bir hedef nokta etrafında dönen etkileşimli kamera.
+
+Konum küresel koordinatlarla tutulur: hedef + yarıçap · (sinθ cosφ, cosθ, sinθ sinφ).
+θ (theta) dikey açı (0 = tam tepe), φ (phi) yatay açıdır. Fare sürüklemesi bu
+açıları değiştirir; tekerlek yarıçapı üstel olarak küçültür/büyütür.
+
 ### `src/scene/package.cpp`
 
 package.cpp — .photonpack yazma ve açma.
@@ -2441,6 +2490,11 @@ Paket tek bir ZIP dosyasında her şeyi taşır (KeyShot .ksp, Marmoset .tbscene
 Paketteki geometri kaynak modelden (FBX, OBJ, Alembic) bağımsızdır: paket o dosyalar ve
 içe aktarıcının sürümü olmadan da aynı sahneyi açar. Kamera animasyonları, ışıklar, ortam ve
 render ayarları proje JSON'undadır.
+
+Büyük sahneler: 4 GB'ı aşan paket Zip64'tür (zip.h); dokular ve hacimler belleğe alınmadan kopyalanır.
+
+Başka bilgisayarda render: photon_render paketi doğrudan açar, çıktı ayarlarını içinden alır
+(render_job.h). Paketi yazan sürüm projedeki "writer" alanındadır.
 
 Açma: paket kullanıcı veri klasöründeki önbelleğe (packages/<karma>) çıkarılır ve oradan
 yüklenir; aynı paket ikinci kez açılınca yeniden çıkarılmaz. Okuma güvenilmeyen dosyaya
@@ -2476,6 +2530,20 @@ düzlem, simit). Hepsi 1 birimlik kutuya sığar: x ve z'de [-0.5, 0.5], y'de
 [0, yükseklik] — tabanı y = 0'da durur, böylece zemine "konulmuş" olarak gelir.
 Üçgenler dışarıdan bakınca saat yönünün tersine (CCW) örülür: geometrik normal
 dışa bakar; cam gibi kırılan malzemeler içeri/dışarıyı buna göre ayırt eder.
+
+### `src/scene/project_camera.cpp`
+
+project_camera.cpp — Proje kamerası: JSON, motor kamerası, animasyon karesi.
+
+### `src/scene/project_camera.h`
+
+project_camera.h — Projedeki kameradan motor kamerasına giden tek yol.
+
+Masaüstü uygulaması ve photon_render aynı işlevleri kullanır: paketlenen sahne başka bir
+bilgisayarda aynı kadrajla, animasyon kareleri aynı kamerayla render edilir.
+  proje JSON'u ↔ OrbitCamera → CameraParams → Camera
+  CameraKey (göz ve hedef noktası; DCC kameraları da böyle gelir) ↔ OrbitCamera
+Anahtar dönüşümü kayıpsızdır; yuvarlanma (roll) yoktur, yukarı her zaman +Y.
 
 ### `src/scene/project_io.cpp`
 
@@ -2529,6 +2597,19 @@ kaynaktan alır; bu dosyadaki hazırlık GL'den bağımsızdır ve testlerle do�
     gölge haritası alır (stüdyonun ana, dolgu ve kontur softbox'larının hepsi gölge düşürür).
   - Ton eşleme: viewport'un operatörü (AgX, ACES, PBR Neutral…) 3B LUT'a pişirilir; GPU aynı
     eğriyi birebir uygular (shader'da yeniden yazılan eğri zamanla ayrışırdı).
+
+### `src/scene/render_job.cpp`
+
+render_job.cpp — Kayıtlı çıktı ayarları, kare aralığı, dosya adları, sahne özeti.
+
+### `src/scene/render_job.h`
+
+render_job.h — Projeyi arayüz olmadan render etmenin kuralları (photon_render, başka bilgisayar).
+
+Masaüstü uygulaması render penceresindeki ayarları projeye yazar; buradaki işlevler onları okur ve
+denetler (paket başkasından gelebilir: yanlış türde ya da ölçüsüz değer varsayılana ya da sınıra
+çekilir). Kare numaraları uygulamanınkiyle aynıdır: 0 ilk kare, t = kare / fps, tohum = kare. Böylece
+birkaç bilgisayar aynı paketin kare aralıklarını bölüşebilir ve sonuç tek makinede alınmış gibi olur.
 
 ### `src/scene/scene_graph.cpp`
 
@@ -2637,18 +2718,6 @@ Her makro, ikonun UTF-8 kodlanmış karakteridir; metin içinde kullanılır:
   ImGui::Button(ICON_SAVE " Kaydet");
 Font, Inter ile birleştirilerek (merge) yüklenir (ui/fonts.cpp).
 Yeni ikon: assets/fonts ile gelen lucide-static paketindeki codepoints.json.
-
-### `src/ui/orbit_camera.cpp`
-
-orbit_camera.cpp — Orbit kameranın fare etkileşimi ve kadrajlama matematiği.
-
-### `src/ui/orbit_camera.h`
-
-orbit_camera.h — Bir hedef nokta etrafında dönen etkileşimli kamera.
-
-Konum küresel koordinatlarla tutulur: hedef + yarıçap · (sinθ cosφ, cosθ, sinθ sinφ).
-θ (theta) dikey açı (0 = tam tepe), φ (phi) yatay açıdır. Fare sürüklemesi bu
-açıları değiştirir; tekerlek yarıçapı üstel olarak küçültür/büyütür.
 
 ### `src/ui/theme.cpp`
 

@@ -14,6 +14,7 @@
 #include "materials/label.h"
 #include "materials/material.h"
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -92,6 +93,10 @@ public:
         return m_base->shadingNormal(wo, si);
     }
     bool isVolumeBoundary() const override { return m_base->isVolumeBoundary(); }
+    bool mayCastCaustics() const override {
+        return m_base->mayCastCaustics() ||
+               std::any_of(m_proj.begin(), m_proj.end(), [](const Projection& p) { return p.surface && p.surface->mayCastCaustics(); });
+    }
     float refractiveIndex(const SurfaceInteraction& si) const override { return m_base->refractiveIndex(si); }
     const Medium* interiorMedium() const override { return m_base->interiorMedium(); }
     bool isDispersive() const override { return m_base->isDispersive(); }

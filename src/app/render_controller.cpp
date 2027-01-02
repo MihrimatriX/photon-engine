@@ -2,9 +2,6 @@
 #include "app/render_controller.h"
 #include <cstring>
 #include "camera/crop_camera.h"
-#include "camera/perspective_camera.h"
-#include "camera/thin_lens_camera.h"
-#include "camera/orthographic_camera.h"
 #include "core/color/transfer.h"
 #include "core/threading/parallel.h"
 
@@ -34,22 +31,6 @@ std::string deviceKey(const std::string& id, const RenderSettings& rs) {
 }
 
 } // namespace
-
-std::unique_ptr<Camera> makeCamera(const CameraParams& p, float aspect) {
-    const Vec3f up(0, 1, 0);
-    if (p.orthographic)
-        return std::make_unique<OrthographicCamera>(p.eye, p.target, up, p.orthoHeight, aspect);
-    if (p.apertureRadius > 0.0f) {
-        auto cam = std::make_unique<ThinLensCamera>(p.eye, p.target, up, p.fovDeg, aspect, p.apertureRadius,
-                                                    std::max(1e-3f, p.focusDistance));
-        cam->setApertureShape(p.apertureBlades, p.bladeRotationDeg);
-        cam->setShift(p.shiftX, p.shiftY);
-        return cam;
-    }
-    auto cam = std::make_unique<PerspectiveCamera>(p.eye, p.target, up, p.fovDeg, aspect);
-    cam->setShift(p.shiftX, p.shiftY);
-    return cam;
-}
 
 RenderController::RenderController() = default;
 
@@ -133,6 +114,7 @@ void RenderController::setSettings(const RenderSettings& rs) {
                   rs.noiseThreshold != m_settings.noiseThreshold || rs.clampIndirect != m_settings.clampIndirect ||
                   rs.motionBlur != m_settings.motionBlur || rs.shutterAngle != m_settings.shutterAngle ||
                   rs.pathGuiding != m_settings.pathGuiding || rs.enableMnee != m_settings.enableMnee ||
+                  rs.caustics != m_settings.caustics ||
                   rs.spectralMode != m_settings.spectralMode || rs.gpuMode != m_settings.gpuMode ||
                   rs.samplingPattern != m_settings.samplingPattern ||
                   !(rs.filter == m_settings.filter);

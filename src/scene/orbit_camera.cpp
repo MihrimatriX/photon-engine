@@ -1,5 +1,5 @@
 // orbit_camera.cpp — Orbit kameranın fare etkileşimi ve kadrajlama matematiği.
-#include "ui/orbit_camera.h"
+#include "scene/orbit_camera.h"
 #include "core/math/constants.h"
 #include <algorithm>
 #include <cmath>

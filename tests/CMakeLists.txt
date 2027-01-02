@@ -48,6 +48,7 @@ add_executable(photon_tests
     test_realtime_scene.cpp
     test_dcc_import.cpp
     test_package.cpp
+    test_render_job.cpp
     test_live_link.cpp
     test_dcc_convert.cpp
     test_texture_lod.cpp
@@ -169,10 +170,23 @@ if(PHOTON_HYDRA_FOUND)
     photon_copy_hydra_plugin(photon_tests)
 endif()
 
+if(PHOTON_BUILD_CLI)
+    # Komut satırı testleri gerçek photon_render'ı çalıştırır (hedef kök CMakeLists.txt'te).
+    target_sources(photon_tests PRIVATE test_cli.cpp)
+    target_compile_definitions(photon_tests PRIVATE PHOTON_RENDER_EXE="$<TARGET_FILE:photon_render>")
+    add_dependencies(photon_tests photon_render)
+endif()
+
 photon_copy_usd_runtime(photon_tests)
 photon_copy_ocio_runtime(photon_tests)
 photon_copy_openvdb_runtime(photon_tests)
 photon_copy_occt_runtime(photon_tests)
 photon_copy_oidn_dlls(photon_tests)
 
-add_test(NAME photon_tests COMMAND photon_tests)
+# Komut satırı testleri süreç başlatır (yavaş): ayrı girdi, kendi süre sınırıyla. photon_tests'te duvar
+# saatini ölçen testler var (RenderSession.TimeLimit...): ctest -j yanında başka render çalıştırmasın.
+add_test(NAME photon_tests COMMAND photon_tests --gtest_filter=-Cli.*)
+set_tests_properties(photon_tests PROPERTIES RUN_SERIAL TRUE)
+if(PHOTON_BUILD_CLI)
+    add_test(NAME photon_cli COMMAND photon_tests --gtest_filter=Cli.*)
+endif()

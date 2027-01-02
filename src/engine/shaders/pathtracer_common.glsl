@@ -57,6 +57,10 @@ struct GpuMaterial {
     vec4 specF_sheenTex;   // rgb=yansıma rengi çarpanı (S/G), w=intBits(kumaş rengi dokusu)
     vec4 tex2;             // intBits: AO, kabartma normali, vernik, vernik pürüzlülüğü
     vec4 tex3;             // intBits: geçirgenlik, yansıma gücü, yüzey altı, anizotropi
+    vec4 dirtCol_amount;   // rgb=kir rengi, w=miktar
+    vec4 dirtParams;       // pürüzlülük, yarıçap, üste çökme, intBits(maske)
+    vec4 wearCol_amount;   // rgb=aşınmanın altındaki renk, w=miktar
+    vec4 wearParams;       // pürüzlülük, yarıçap, metallik
 };
 
 struct GpuLight {
@@ -420,8 +424,10 @@ bool bitTest64(uint lo, uint hi, uint slot) {
     return slot < 32u ? ((lo & (1u << slot)) != 0u) : ((hi & (1u << (slot - 32u))) != 0u);
 }
 
+const uint LINK_ANY = 0xFFFFFFFFu; // alıcı henüz belli değil: bağlantıya bakılmaz
+
 bool isLightLinked(uint lightIdx, uint slot) {
-    if ((u.flags.w & 64u) == 0u) return true;
+    if ((u.flags.w & 64u) == 0u || slot == LINK_ANY) return true;
     uvec4 m = linkTable[lightIdx].lightMask;
     if ((m.x | m.y) != 0u) return bitTest64(m.x, m.y, slot);
     if ((m.z | m.w) != 0u) return !bitTest64(m.z, m.w, slot);
@@ -645,6 +651,7 @@ struct SurfHit {
     float pErr;       ///< p'nin yuvarlama hatası sınırı: yeni ışın yüzeyden bu kadar uzakta başlar (offsetOrigin)
     vec3 n;
     vec3 ng;
+    vec3 lift;        ///< üçgenin düz yüzeyinden köşe normallerinin tarif ettiği yumuşak yüzeye (terminatorShift)
     vec3 tangent;
     float tangentSign;
     vec2 uv;
@@ -687,6 +694,7 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
     sh.cryptoMat = pr.uv2_crypto.w;
     sh.objColor = pr.objColor_p.rgb;
     sh.matIdHash = floatBitsToUint(pr.objColor_p.w);
+    sh.lift = vec3(0.0);
     sh.tangent = vec3(0.0);
     sh.tangentSign = 1.0;
 
@@ -727,7 +735,8 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
         sh.tangent = dot(tv, tv) > 1e-12 ? normalize(tv) : pr.n1_v0.xyz;
     } else {
         float w = 1.0 - h.u - h.v;
-        vec3 sn = normalize(pr.n0_u0.xyz * w + pr.n1_v0.xyz * h.u + pr.n2_u1.xyz * h.v);
+        vec3 n0 = pr.n0_u0.xyz, n1 = pr.n1_v0.xyz, n2 = pr.n2_u1.xyz;
+        vec3 sn = normalize(n0 * w + n1 * h.u + n2 * h.v);
         vec3 gn = pr.ng_v1.xyz;
         GpuPrimTangent pt = primTans[h.primIdx];
         vec3 tn = pt.t0.xyz * w + pt.t1.xyz * h.u + pt.t2.xyz * h.v;
@@ -741,12 +750,17 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
             evalMotionPointNormal(mIdx, rayTime, pr.p0_mat.xyz, pr.e1_flags.xyz, pr.e2_meta.xyz, wp0, we1, we2, q, sc);
             sn = motionTransformNormal(q, sc, sn);
             gn = motionTransformNormal(q, sc, gn);
+            n0 = motionTransformNormal(q, sc, n0);
+            n1 = motionTransformNormal(q, sc, n1);
+            n2 = motionTransformNormal(q, sc, n2);
             tn = quatRotate(q, tn * sc);
             tp0 = wp0;
             te1 = we1;
             te2 = we2;
         }
         sh.p = tp0 + te1 * h.u + te2 * h.v;
+        sh.lift = n0 * (w * max(0.0, dot(tp0 - sh.p, n0))) + n1 * (h.u * max(0.0, dot(tp0 + te1 - sh.p, n1))) +
+                  n2 * (h.v * max(0.0, dot(tp0 + te2 - sh.p, n2)));
         sh.n = dot(sn, sn) > 1e-12 ? normalize(sn) : normalize(gn);
         sh.ng = dot(gn, gn) > 1e-12 ? normalize(gn) : sh.n;
         sh.pErr = triangleRayError(sh.ng, tp0, te1, te2);
@@ -765,6 +779,9 @@ SurfHit resolveHit(HitInfo h, vec3 ro, vec3 rd, float rayTime) {
     } else if (dot(sh.n, sh.ng) < 0.0) {
         sh.n = -sh.n;
     }
+    // Kaba üçgenli modelin siluetinde yumuşak normal bakıştan öteye dönebilir: ufka kadar geri yatırılır (CPU setFaceNormal).
+    float away = dot(sh.n, rd) + 1e-3;
+    if (away > 0.0) sh.n = normalize(sh.n - rd * away);
     return sh;
 }
 
@@ -817,7 +834,41 @@ struct ResolvedMat {
 
 #include "pt_labels.glsl"
 
-ResolvedMat resolveMaterial(uint matIdx, inout SurfHit sh, vec3 wo) {
+// ── Kir ve kenar aşınması (CPU: path_tracer.cpp pickSurfaceLayer, disney.cpp resolve) ──
+const uint FEAT_DIRT = 4u;
+
+bool surfaceNearby(SurfHit sh, vec3 n, float side, float radius, float rayTime, inout uint rng) {
+    for (int i = 0; i < 3; ++i) {
+        vec3 T, B;
+        makeFrame(n, T, B);
+        vec3 l = cosineSampleHemisphere(rand2(rng));
+        vec3 dir = normalize(T * l.x + B * l.y + n * l.z) * side;
+        if (traceScene(offsetOrigin(sh, dir), dir, 0.0, radius * rand1(rng), rayTime, VIS_SHADOW, false).hit) return true;
+    }
+    return false;
+}
+
+void applySurfaceDirt(GpuMaterial m, SurfHit sh, vec3 n, vec2 uv, float rayTime, inout uint rng, inout ResolvedMat r) {
+    if (r.specTrans > 0.0 && !sh.frontFace) n = -n; // kapalı camda içeriden de dış yüzeyin kiri
+    uint layer = 0u;
+    if (m.wearCol_amount.w > 0.0 && rand1(rng) < m.wearCol_amount.w && surfaceNearby(sh, n, -1.0, m.wearParams.y, rayTime, rng)) {
+        layer = 2u;
+    } else if (m.dirtCol_amount.w > 0.0) {
+        float up = clamp(n.y, 0.0, 1.0);
+        float w = m.dirtCol_amount.w * sampleTexture(floatBitsToInt(m.dirtParams.w), uv).r * mix(1.0, up * up, m.dirtParams.z);
+        if (rand1(rng) < w && (m.dirtParams.y <= 0.0 || surfaceNearby(sh, n, 1.0, m.dirtParams.y, rayTime, rng))) layer = 1u;
+    }
+    if (layer == 0u) return;
+    r.baseColor = layer == 1u ? m.dirtCol_amount.rgb : m.wearCol_amount.rgb;
+    r.roughness = max(0.001, layer == 1u ? m.dirtParams.x : m.wearParams.x);
+    r.metallic = layer == 1u ? 0.0 : m.wearParams.z;
+    r.specular = 0.5;
+    r.specTrans = r.coat = r.sheen = r.anisotropy = r.thinFilmThickness = r.subsurface = r.diffuseTransmission = 0.0;
+    r.edgeTint = vec3(1.0);
+    r.inFlake = false;
+}
+
+ResolvedMat resolveMaterial(uint matIdx, inout SurfHit sh, vec3 wo, float rayTime, inout uint rng) {
     GpuMaterial m = materials[matIdx];
     ResolvedMat r;
     uint firstLabel = floatBitsToUint(m.labelMeta.x);
@@ -855,6 +906,7 @@ ResolvedMat resolveMaterial(uint matIdx, inout SurfHit sh, vec3 wo) {
     r.subsurface = m.thinFilm_emitTex.w;
     r.inFlake = false;
     r.flakeNormal = sh.n;
+    vec3 smoothN = sh.n; // normal haritasından önceki normal: kir ona göre yerleşir
 
     vec2 uv = textureCoord((mf & 2u) != 0u, sh.uv, sh.p, sh.ng, m.texXf, m.tex1.yz);
     int tAlb  = floatBitsToInt(m.tex0.x);
@@ -922,6 +974,8 @@ ResolvedMat resolveMaterial(uint matIdx, inout SurfHit sh, vec3 wo) {
         resolveFlake(sh.p, m.flakes.y, m.flakes.x, m.flakes.z, sh.n, r.inFlake, r.flakeNormal);
         if (r.inFlake) r.sheenColor = m.flakeCol_ssScale.rgb; // pulda sheen kullanılmaz, register tasarrufu
     }
+    if ((u.extra.z & FEAT_DIRT) != 0u && r.type == 0u && max(m.dirtCol_amount.w, m.wearCol_amount.w) > 0.0)
+        applySurfaceDirt(m, sh, smoothN, uv, rayTime, rng, r);
     return r;
 }
 
@@ -2064,10 +2118,20 @@ struct LightSampleGpu {
     int lightIdx;
 };
 
+// Gölge terminatörü (CPU ray_spawn.h shadowOrigin; Hanika 2021): kaba üçgenli yumuşak modelde ışığa neredeyse teğet
+// bakan noktada gölge ışını yumuşak yüzeyden başlar, yoksa üçgenler birbirini gölgeler ve ışık sınırı kırıklı görünür.
+float terminatorShift(SurfHit sh, vec3 toLight) {
+    vec3 nOut = sh.frontFace ? sh.n : -sh.n;
+    float NL = dot(nOut, toLight);
+    if (NL <= 0.0) return 0.0;
+    float NgL = dot(sh.ng, toLight) * (dot(sh.ng, nOut) >= 0.0 ? 1.0 : -1.0);
+    return NL < 0.1 ? clamp(2.0 - (NgL + NL) * 10.0, 0.0, 1.0) : clamp(1.0 - NgL * 10.0, 0.0, 1.0);
+}
+
 // Işık örneğine giden gölge ışını. Örnek yüzey noktasına göre ölçüldüğü için ışın, ofsetli başlangıçtan ışıktaki
 // noktaya yeniden yönelir (CPU spawnRayTo); aynı yönde gitseydi yakın ışıkta panelin kendisine çarpardı.
 void shadowRay(SurfHit sh, LightSampleGpu ls, out vec3 o, out vec3 d, out float tMax) {
-    o = offsetOrigin(sh, ls.wi);
+    o = offsetOrigin(sh, ls.wi) + sh.lift * terminatorShift(sh, ls.wi);
     d = ls.wi;
     tMax = ls.dist;
     if (ls.dist >= 1e29) return;
@@ -2347,6 +2411,7 @@ LightSampleGpu sampleOneLight(vec3 refP, vec3 refN, uint receiverSlot, bool full
 }
 
 #include "pt_media.glsl"
+#include "pt_caustics.glsl"
 
 // BSDF ışını ortama kaçtı: NEE'nin son köşeden (lastP, lastN) aynı yönü bulma pdf'i.
 float envNeePdf(vec3 wi, vec3 lastP, vec3 lastN) {

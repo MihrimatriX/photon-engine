@@ -849,6 +849,34 @@ void Application::drawMaterialEditor(MaterialEdit& e) {
             ui::EndProps();
         }
     }
+    if (ui::Section(ICON_DROPLET, "Kir ve kenar aşınması", d->pbrMaps().dirt.any())) {
+        if (ui::BeginProps("dirt")) {
+            PbrMaps m = d->pbrMaps();
+            const auto apply = [&] { d->setPbrMaps(m); };
+            slider("Kir", "##dirt", m.dirt.amount, 0, 1, [&](float v) { m.dirt.amount = v; apply(); },
+                   "Köşelerde, oluklarda ve temas yerlerinde biriken kir. Doku bağlanırsa kirin nerede olacağını o belirler: parmak izi, leke, toz",
+                   TextureSlot::DirtMask);
+            if (m.dirt.amount > 0.0f) {
+                ui::Prop("Kir rengi");
+                if (ui::ColorEdit("##dirtc", m.dirt.color)) edit("##dirtc", apply);
+                ui::Prop("Kir yarıçapı", "Köşeden ne kadar uzağa yayıldığı (sahne birimi, metre). 0: köşeye bakılmaz, kir yalnız maskeye göre");
+                if (ui::SliderF("##dirtr", &m.dirt.radius, 0.0f, 0.5f, m.dirt.radius > 0.0f ? "%.4f" : "yalnız maske", ImGuiSliderFlags_Logarithmic)) edit("##dirtr", apply);
+                slider("Kir pürüzlülüğü", "##dirtg", m.dirt.roughness, 0, 1, [&](float v) { m.dirt.roughness = v; apply(); }, "Toz ve çamur mat (1), yağ parlak (0,3)");
+                slider("Üste çökme", "##dirts", m.dirt.settle, 0, 1, [&](float v) { m.dirt.settle = v; apply(); }, "1: yalnız yukarı bakan yüzeyler kirlenir (raftaki toz)");
+            }
+            slider("Kenar aşınması", "##wear", m.dirt.wearAmount, 0, 1, [&](float v) { m.dirt.wearAmount = v; apply(); },
+                   "Dışbükey kenarlarda boyanın kalkıp alttaki yüzeyin görünmesi. Kapalı, kalınlığı olan modellerde çalışır");
+            if (m.dirt.wearAmount > 0.0f) {
+                ui::Prop("Alttaki renk");
+                if (ui::ColorEdit("##wearc", m.dirt.wearColor)) edit("##wearc", apply);
+                ui::Prop("Aşınma genişliği", "Kenardan içeri doğru (sahne birimi, metre)");
+                if (ui::SliderF("##wearr", &m.dirt.wearRadius, 1e-4f, 0.1f, "%.4f", ImGuiSliderFlags_Logarithmic)) edit("##wearr", apply);
+                slider("Alttaki metallik", "##wearm", m.dirt.wearMetallic, 0, 1, [&](float v) { m.dirt.wearMetallic = v; apply(); }, "1: boyanın altı çıplak metal, 0: ahşap, plastik, sıva");
+                slider("Alttaki pürüzlülük", "##wearg", m.dirt.wearRoughness, 0, 1, [&](float v) { m.dirt.wearRoughness = v; apply(); }, nullptr);
+            }
+            ui::EndProps();
+        }
+    }
     if (ui::Section(ICON_CIRCLE, "Yuvarlatılmış kenarlar", d->roundEdgeRadius() > 0.0f)) {
         if (ui::BeginProps("rnd")) {
             ui::Prop("Yarıçap", "CAD modellerindeki jilet keskinliğindeki kenarlar gölgelendirmede bu yarıçapla yuvarlanır (geometri değişmez). Sahne birimi; 1–5 mm tipik");

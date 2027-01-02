@@ -2,9 +2,9 @@
 // seçim, model içe aktarma, malzeme/ortam/stüdyo uygulama, ışıklar, kamera,
 // proje kaydetme/açma ve viewport görüntüsünü dışa aktarma.
 #include "app/application.h"
-#include "app/camera_keys.h"
 #include "scene/placement.h"
 #include "scene/package.h"
+#include "scene/project_camera.h"
 #include "scene/model_import.h"
 #include "scene/project_io.h"
 #include "scene/cornell_box.h"
@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <functional>
 #include <unordered_map>
+#include <utility>
 
 namespace photon {
 
@@ -383,6 +384,7 @@ void Application::newScene() {
     clearSelection();
     m_s.camera = OrbitCamera{};
     m_s.settings.exposure = 0.0f;
+    m_s.settings.caustics = true;
     m_s.settings.photo = PhotoExposure{};
     markDocumentChanged();
     m_s.documentDirty = false;
@@ -674,6 +676,7 @@ void Application::attachImported(const std::string& path, std::unique_ptr<SceneN
                 m_s.environment.hdrPath = extras->environment->hdrPath;
                 m_s.environment.intensity = extras->environment->intensity;
                 m_s.environment.rotationDeg = extras->environment->rotationDeg;
+                m_s.environment.mirrored = extras->environment->mirrored;
                 dccEnvironment = true;
             }
         }
@@ -856,6 +859,7 @@ void Application::applyEnvironmentNow(const EnvAsset& env) {
     } else {
         m_s.environment.kind = EnvironmentDesc::Kind::Image;
         m_s.environment.hdrPath = env.path;
+        m_s.environment.mirrored = false;
         m_s.environment.zenith = env.zenith;
         m_s.environment.horizon = env.horizon;
     }
@@ -872,6 +876,7 @@ void Application::applyStudio(const StudioPreset& studio) {
             if (e.id == studio.environment || ui::fileName(e.path) == studio.environment) {
                 m_s.environment.kind = EnvironmentDesc::Kind::Image;
                 m_s.environment.hdrPath = e.path;
+                m_s.environment.mirrored = false;
                 m_s.environment.zenith = e.zenith;
                 m_s.environment.horizon = e.horizon;
             }
@@ -1199,22 +1204,6 @@ void Application::applyCameraPreset(const char* id) {
 
 CameraParams Application::cameraParams() const { return cameraParamsFor(m_s.camera); }
 
-CameraParams Application::cameraParamsFor(const OrbitCamera& c) const {
-    CameraParams p;
-    p.eye = c.position();
-    p.target = c.targetVec();
-    p.fovDeg = c.fov;
-    p.orthographic = c.orthographic;
-    p.orthoHeight = 2.0f * std::tan(c.fov * DEG_TO_RAD * 0.5f) * std::max(c.radius, 1e-3f);
-    p.apertureRadius = c.aperture;
-    p.focusDistance = effectiveFocusDistance(c);
-    p.apertureBlades = c.apertureBlades;
-    p.bladeRotationDeg = c.bladeRotationDeg;
-    p.shiftX = c.orthographic ? 0.0f : c.shiftX;
-    p.shiftY = c.orthographic ? 0.0f : c.shiftY;
-    return p;
-}
-
 // Viewport koordinatı (u sağa, v aşağı, [0,1]) → kamera ışını → derlenmiş sahnede
 // en yakın kesişim → düğüm kimliği. BVH kullanır, büyük modellerde de anlıktır.
 uint64_t Application::pickAt(float u, float v, Vec3f* hitPoint, Vec3f* hitNormal, bool* backFace) {
@@ -1314,33 +1303,6 @@ void Application::applyTwoPointPerspective() {
 
 // ── Proje ────────────────────────────────────────────────────────────────
 
-json cameraJson(const OrbitCamera& c) {
-    return {{"target", {c.target[0], c.target[1], c.target[2]}}, {"radius", c.radius}, {"theta", c.theta},
-            {"phi", c.phi}, {"fov", c.fov}, {"focalLengthMm", c.focalLengthMm}, {"orthographic", c.orthographic},
-            {"aperture", c.aperture}, {"fStop", c.fStop}, {"focusDistance", c.focusDistance},
-            {"focusExplicit", c.focusExplicit}, {"apertureBlades", c.apertureBlades},
-            {"bladeRotation", c.bladeRotationDeg}, {"shiftX", c.shiftX}, {"shiftY", c.shiftY}};
-}
-
-void readCamera(const json& j, OrbitCamera& c) {
-    if (auto t = j.find("target"); t != j.end() && t->is_array() && t->size() == 3)
-        for (int i = 0; i < 3; ++i) c.target[i] = (*t)[static_cast<size_t>(i)].get<float>();
-    c.radius = j.value("radius", c.radius);
-    c.theta = j.value("theta", c.theta);
-    c.phi = j.value("phi", c.phi);
-    c.fov = j.value("fov", c.fov);
-    c.focalLengthMm = j.value("focalLengthMm", c.focalLengthMm);
-    c.orthographic = j.value("orthographic", c.orthographic);
-    c.aperture = j.value("aperture", c.aperture);
-    c.fStop = j.value("fStop", c.fStop);
-    c.focusDistance = j.value("focusDistance", c.focusDistance);
-    c.focusExplicit = j.value("focusExplicit", c.focusExplicit);
-    c.apertureBlades = j.value("apertureBlades", c.apertureBlades);
-    c.bladeRotationDeg = j.value("bladeRotation", c.bladeRotationDeg);
-    c.shiftX = std::clamp(j.value("shiftX", 0.0f), -2.0f, 2.0f);
-    c.shiftY = std::clamp(j.value("shiftY", 0.0f), -2.0f, 2.0f);
-}
-
 ProjectData Application::currentProjectData() const {
     ProjectData d;
     d.camera = cameraJson(m_s.camera);
@@ -1350,11 +1312,18 @@ ProjectData Application::currentProjectData() const {
                                    {"shutter", m_s.settings.photo.shutterSeconds}, {"iso", m_s.settings.photo.iso}}},
                 {"maxBounces", m_s.settings.maxBounces}, {"denoise", m_s.denoise},
                 {"imager", imagerToJson(m_s.imager)}, {"clampIndirect", m_s.settings.clampIndirect},
+                {"caustics", m_s.settings.caustics},
                 {"adaptive", m_s.settings.adaptiveSampling}, {"noiseThreshold", m_s.settings.noiseThreshold},
                 {"pixelFilter", pixelFilterName(m_s.settings.filter.type)}, {"filterWidth", m_s.settings.filter.width},
                 {"sampler", samplingPatternName(m_s.settings.samplingPattern)}, {"lightMix", m_s.lightMix},
+                {"pathGuiding", m_s.settings.pathGuiding}, {"motionBlur", m_s.settings.motionBlur},
+                {"shutterAngle", m_s.settings.shutterAngle}, {"activeTrack", m_s.activeTrack},
+                // Render penceresi: photon_render aynı paketi bu ayarlarla render eder (scene/render_job.h).
+                // Cihaz, GPU modu ve dosya yolu bu makineye özgü, projeye girmez.
                 {"output", {{"width", m_s.output.width}, {"height", m_s.output.height},
-                            {"spp", m_s.output.spp}, {"format", m_s.output.format}, {"passes", m_s.output.passes}}}};
+                            {"spp", m_s.output.spp}, {"format", m_s.output.format}, {"passes", m_s.output.passes},
+                            {"denoise", m_s.output.denoise}, {"maxSeconds", m_s.output.maxSeconds},
+                            {"turntableSpp", m_s.output.turntableSpp}}}};
     {
         json cams = json::array();
         for (const auto& sc : m_s.savedCameras) cams.push_back({{"name", sc.name}, {"camera", cameraJson(sc.cam)}});
@@ -1412,11 +1381,8 @@ void Application::confirmDiscard(std::function<void()> action) {
     else action();
 }
 
-void Application::saveProject() {
-    if (m_s.projectPath.empty()) {
-        saveProjectAs();
-        return;
-    }
+bool Application::saveProject() {
+    if (m_s.projectPath.empty()) return saveProjectAs();
     const ProjectData d = currentProjectData();
     std::string err;
     std::vector<std::string> warnings;
@@ -1426,7 +1392,7 @@ void Application::saveProject() {
                             : ::photon::saveProject(m_s.projectPath, m_s.graph, d, &err);
     if (!ok) {
         setStatus("Kaydedilemedi: " + err, true);
-        return;
+        return false;
     }
     m_s.documentDirty = false;
     discardRecovery();
@@ -1434,30 +1400,42 @@ void Application::saveProject() {
     std::string msg = (package ? "Paket kaydedildi: " : "Kaydedildi: ") + ui::fileName(m_s.projectPath);
     for (const auto& w : warnings) msg += "  ·  " + w;
     setStatus(msg, !warnings.empty());
+    m_saveWarnings = std::move(warnings);
+    return true;
 }
 
-void Application::saveProjectAs() {
-    std::string path = m_s.projectPath.empty() ? "urun.photon" : m_s.projectPath;
-    FileDialogFilter f[] = {{"Photon projesi", "*.photon"}, {"Photon paketi (dokular ve modeller içinde)", "*.photonpack"}};
-    if (!showFileDialog(path, FileDialogMode::Save, "Projeyi kaydet", f, 2)) return;
-    m_s.projectPath = path;
-    saveProject();
+bool Application::saveProjectAs() {
+    // Yeni sahne tek dosyaya kaydedilir, içinde her şey vardır. Dosyaları yolla gösteren .photon, yalnız belge zaten
+    // öyleyse ya da kullanıcı seçerse: taşınınca dokularını kaybeder.
+    const bool linked = !m_s.projectPath.empty() && !isPackageFile(m_s.projectPath);
+    std::string path = m_s.projectPath.empty() ? "urun.photonpack" : m_s.projectPath;
+    FileDialogFilter f[] = {{"Photon sahnesi (dokular ve modeller içinde)", "*.photonpack"},
+                            {"Photon projesi (dokular ve modeller dışarıda)", "*.photon"}};
+    if (linked) std::swap(f[0], f[1]); // pencerenin varsayılan uzantısı ilk türdür
+    if (!showFileDialog(path, FileDialogMode::Save, "Sahneyi kaydet", f, 2)) return false;
+    return saveProjectTo(path);
 }
 
-void Application::savePackageAs() {
+bool Application::saveProjectTo(const std::string& path) {
+    const std::string before = std::exchange(m_s.projectPath, path);
+    if (saveProject()) return true;
+    m_s.projectPath = before;
+    return false;
+}
+
+bool Application::savePackageAs() {
     std::string path = m_s.projectPath.empty() ? "urun.photonpack"
                                                : pathToUtf8(pathFromUtf8(m_s.projectPath).replace_extension(".photonpack"));
     FileDialogFilter f[] = {{"Photon paketi (dokular ve modeller içinde)", "*.photonpack"}};
-    if (!showFileDialog(path, FileDialogMode::Save, "Paket olarak kaydet", f, 1)) return;
+    if (!showFileDialog(path, FileDialogMode::Save, "Paket olarak kaydet", f, 1)) return false;
     if (!isPackageFile(path)) path += ".photonpack";
-    m_s.projectPath = path;
-    saveProject();
+    return saveProjectTo(path);
 }
 
 void Application::openProjectDialog() {
     confirmDiscard([this] {
         std::string path = m_s.projectPath;
-        FileDialogFilter f[] = {{"Photon projesi ve paketi", "*.photon;*.photonpack"}, {"Tüm dosyalar", "*.*"}};
+        FileDialogFilter f[] = {{"Photon sahnesi", "*.photonpack;*.photon"}, {"Tüm dosyalar", "*.*"}};
         if (showFileDialog(path, FileDialogMode::Open, "Proje aç", f, 2)) openProject(path);
     });
 }
@@ -1466,7 +1444,12 @@ bool Application::openProject(const std::string& path, bool recovery) {
     ProjectData d;
     std::string err;
     SceneGraph loaded;
-    const bool ok = isPackageFile(path) ? loadPackage(path, loaded, d, &err) : loadProject(path, loaded, d, &err);
+    bool ok = false;
+    try { // bozuk dosya açık belgeyi kapatmasın
+        ok = isPackageFile(path) ? loadPackage(path, loaded, d, &err) : loadProject(path, loaded, d, &err);
+    } catch (const std::exception& e) {
+        err = std::string("Proje açılamadı: ") + e.what();
+    }
     if (!ok) {
         setStatus(err.empty() ? "Proje açılamadı" : err, true);
         return false;
@@ -1497,9 +1480,10 @@ bool Application::openProject(const std::string& path, bool recovery) {
         ph.shutterSeconds = std::clamp(pe->value("shutter", ph.shutterSeconds), 1e-5f, 60.0f);
         ph.iso = std::clamp(pe->value("iso", ph.iso), 25.0f, 409600.0f);
     }
-    m_s.settings.maxBounces = d.render.value("maxBounces", m_s.settings.maxBounces);
+    m_s.settings.maxBounces = std::clamp(d.render.value("maxBounces", m_s.settings.maxBounces), 1, 256);
     m_s.imager = imagerFromJson(d.render.value("imager", json::object()));
     m_s.settings.clampIndirect = d.render.value("clampIndirect", 0.0f);
+    m_s.settings.caustics = d.render.value("caustics", false); // alanı olmayan eski projenin görüntüsü değişmez
     m_s.settings.adaptiveSampling = d.render.value("adaptive", m_s.settings.adaptiveSampling);
     m_s.settings.noiseThreshold = d.render.value("noiseThreshold", m_s.settings.noiseThreshold);
     // Filtre alanı olmayan eski projeler kutu filtreyle render edilmişti; öyle kalır.
@@ -1516,15 +1500,24 @@ bool Application::openProject(const std::string& path, bool recovery) {
         parseSamplingPattern(d.render.value("sampler", std::string("blue-noise")).c_str(), sp);
         m_s.settings.samplingPattern = sp;
     }
+    m_s.settings.pathGuiding = d.render.value("pathGuiding", m_s.settings.pathGuiding);
+    m_s.settings.motionBlur = d.render.value("motionBlur", m_s.settings.motionBlur);
+    m_s.settings.shutterAngle = std::clamp(d.render.value("shutterAngle", m_s.settings.shutterAngle), 0.0f, 360.0f);
+    if (!m_s.cameraTracks.empty())
+        m_s.activeTrack = std::clamp(d.render.value("activeTrack", 0), 0, static_cast<int>(m_s.cameraTracks.size()) - 1);
     m_s.denoise = d.render.value("denoise", m_s.denoise);
     m_s.lightMix = d.render.value("lightMix", false);
     m_s.lightMixSolo = -1;
     if (auto o = d.render.find("output"); o != d.render.end() && o->is_object()) {
-        m_s.output.width = o->value("width", m_s.output.width);
-        m_s.output.height = o->value("height", m_s.output.height);
-        m_s.output.spp = o->value("spp", m_s.output.spp);
-        m_s.output.format = o->value("format", m_s.output.format);
+        // Sınırlar projectOutput (render_job.cpp) ile aynı: paket başkasından gelebilir.
+        m_s.output.width = std::clamp(o->value("width", m_s.output.width), 16, 16384);
+        m_s.output.height = std::clamp(o->value("height", m_s.output.height), 16, 16384);
+        m_s.output.spp = std::clamp(o->value("spp", m_s.output.spp), 1, 65536);
+        m_s.output.format = std::clamp(o->value("format", m_s.output.format), 0, 2);
         m_s.output.passes = o->value("passes", m_s.output.passes);
+        m_s.output.denoise = o->value("denoise", m_s.output.denoise);
+        m_s.output.maxSeconds = std::max(0.0f, o->value("maxSeconds", m_s.output.maxSeconds));
+        m_s.output.turntableSpp = std::clamp(o->value("turntableSpp", m_s.output.turntableSpp), 1, 65536);
     }
     m_s.savedCameras.clear();
     m_s.activeShot = -1;
@@ -1542,8 +1535,11 @@ bool Application::openProject(const std::string& path, bool recovery) {
         const auto origin = d.render.find("recoveryOrigin");
         m_s.projectPath = origin != d.render.end() && origin->is_string() ? origin->get<std::string>() : std::string();
     } else {
-        m_s.projectPath = path;
-        addRecent(path);
+        // Programla gelen örnek adsız açılır: Ctrl+S onun üzerine yazmasın, yeni dosya sorsun.
+        std::error_code ec;
+        const bool sample = fs::equivalent(fs::absolute(pathFromUtf8(path), ec).parent_path(), pathFromUtf8(m_s.assetsRoot) / "scenes", ec);
+        m_s.projectPath = sample ? std::string() : path;
+        if (!sample) addRecent(path);
     }
     m_s.undo.clear();
     clearSelection();

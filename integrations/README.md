@@ -83,7 +83,7 @@ Taşınabilir (zip) kurulumda `PHOTON_APP` değişkenine `photon_app.exe`'nin ta
 
 - İlk açılış DCC'nin başlama süresi kadar sürer; 3ds Max'te bu 20–60 saniyedir.
 - Sonuç önbelleğe alınır (kullanıcı klasörü / `dcc_cache`). Dosya değişmediyse ikinci açılış anında olur.
-- Proje bu dosyayı kaynak olarak hatırlar. DCC'de değiştirip kaydederseniz, proje bir sonraki açılışta yeni hâli alır.
+- DCC'de değiştirip kaydettiyseniz **Özellikler → Kaynak dosya → Yenile** yeni hâli alır, atadığınız malzemeler kalır. Yeniden açılan `.photon` projesi dosyayı baştan okur. `.photonpack` ise modeli içinde taşır ve dosyaya bakmaz; yeni hâli aynı yerdeki **Değiştir…** ile alın.
 
 Araçlar standart kurulum klasörlerinde otomatik bulunur (her biri için en yeni sürüm). Bulunamazsa ortam değişkeniyle gösterin:
 
@@ -107,13 +107,28 @@ PHOTON_BLENDER     = C:\Program Files\Blender Foundation\Blender 4.2\blender.exe
 
 ## Kendi paket biçimimiz: `.photonpack`
 
-**Dosya → Paket olarak kaydet** ile sahne tek bir dosya olur. İçinde şunlar bulunur:
+Yeni sahne **Ctrl+S** ile bu biçimde, tek dosyaya kaydedilir; eski bir `.photon` projesini **Dosya → Paket olarak kaydet** çevirir. İçinde şunlar bulunur:
 
-- tüm dokular, HDRI ve IES profilleri;
+- tüm dokular (etiketler, düğüm grafiğinin görüntüleri ve o an seçili olmayan varyantların dokuları dahil), HDRI, IES ve VDB dosyaları;
 - tüm geometri, PhotonEngine'in kendi ikili biçiminde (FBX, Max veya Maya kaynağı gerekmez);
 - kamera animasyonları, ışıklar ve render ayarları.
 
-Başka bilgisayara taşımak, arşivlemek ve paylaşmak için kullanın. Paket bir ZIP'tir. Açarken içerik kullanıcı klasöründeki önbelleğe çıkarılır; aynı paket ikinci kez açılınca yeniden çıkarılmaz.
+Başka bilgisayara taşımak, arşivlemek ve paylaşmak için kullanın. Paket bir ZIP'tir (4 GB'ı aşan sahnede Zip64). Açarken içerik kullanıcı klasöründeki önbelleğe çıkarılır; aynı paket ikinci kez açılınca yeniden çıkarılmaz, yeniden kaydedilen paketin değişmeyen dosyaları önbellekte ikinci kez yer tutmaz.
+
+### Daha güçlü bilgisayarda render
+
+Arayüz gerekmez: `photon_render` paketi açar ve çözünürlüğü, örnek sayısını, gürültü gidermeyi ve biçimi paketten alır. Uygulamada **Render → Başka bilgisayarda render et…** paketi kaydeder ve komutu gösterir.
+
+```powershell
+.\photon_render.exe sahne.photonpack --out sahne.png      # tek görüntü; --res ve --spp verilirse onlar geçerli
+.\photon_render.exe sahne.photonpack --frames 0-119       # kamera animasyonu: sahne.0000.png … sahne.0119.png
+.\photon_render.exe sahne.photonpack --frames all --resume # yarıda kalanı sürdürür
+.\photon_render.exe kareler --video film.mp4 --fps 24     # klasördeki kareleri videoya çevirir
+.\photon_render.exe sahne.photonpack --info               # içindekiler, ayarlar, eksik dosyalar
+.\photon_render.exe araba.fbx --pack araba.photonpack     # arayüzsüz paketleme; çıkış kodu 3: eksik dosya var
+```
+
+Kareler birbirinden bağımsızdır: aynı paketin aralıklarını birkaç bilgisayara bölebilirsiniz. Tek bilgisayarda `--frames all --video film.mp4` kareler bitince videoyu da yazar. Video Windows'un kendi H.264 kodlayıcısıyla üretilir; Linux'ta `ffmpeg` kurulu olmalıdır.
 
 ## Protokol (kendi aracınızı yazmak için)
 

@@ -6,12 +6,12 @@
 // viewport etkileşimli modda (düşük çözünürlük + anlık gürültü giderme) izler, durunca temizlenir.
 // Render, her kare için Final modlu bir RenderSession ile PNG dizisi yazar (turntable ile aynı yol).
 #include "app/application.h"
-#include "app/camera_keys.h"
 #include "core/image/imager.h"
 #include "core/image/image_io.h"
 #include "core/platform/path.h"
 #include "engine/denoiser.h"
 #include "engine/render_session.h"
+#include "scene/project_camera.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -234,9 +234,8 @@ void Application::drawTimeline(const ImVec2& origin, const ImVec2& size) {
     ImGui::PopStyleColor();
 }
 
-// Kare dizisi: her kare için iz değerlendirilir, Final modlu oturumla render edilir, PNG yazılır.
-// Videoya çevirmek için (çıktı klasöründe):
-//   ffmpeg -framerate 30 -i frame_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 16 animasyon.mp4
+// Kare dizisi: her kare için iz değerlendirilir, Final modlu oturumla render edilir, PNG yazılır;
+// kareler bitince aynı klasöre video.mp4 eklenir.
 void Application::startAnimationRender() {
     if (m_s.activeTrack < 0 || m_s.activeTrack >= static_cast<int>(m_s.cameraTracks.size())) return;
     FinalRenderJob& job = m_s.finalJob;
@@ -294,23 +293,9 @@ void Application::startAnimationRender() {
             sc.targetSpp = rs.samplesPerPixel;
             sc.aovs = denoise;
             Denoiser denoiser;
-            const float aspect = static_cast<float>(rs.width) / static_cast<float>(rs.height);
             for (int i = 0; i < frames && !j.cancel; ++i) {
-                const float t = static_cast<float>(i) / std::max(1.0f, track.fps);
-                const OrbitCamera cam = orbitFromKey(track.evaluate(t), baseCam);
-                auto frameCam = makeCamera(cameraParamsFor(cam), aspect);
-                // Fotoğrafik pozlama açıksa bulanıklığın uzunluğu enstantane süresinden gelir
-                // (kare süresini aşamaz); değilse enstantane açısından.
-                const float shutterFrac = rs.photo.enabled ? rs.photo.shutterFraction(std::max(1.0f, track.fps))
-                                                           : rs.shutterAngle / 360.0f;
-                if (rs.motionBlur && shutterFrac > 0.0f) {
-                    const float shutterDt = shutterFrac / std::max(1.0f, track.fps);
-                    const OrbitCamera camEnd = orbitFromKey(track.evaluate(t + shutterDt), baseCam);
-                    auto endCam = makeCamera(cameraParamsFor(camEnd), aspect);
-                    if (frameCam && endCam) frameCam->setShutterEnd(endCam->describeGpu());
-                }
-                RenderSettings frameRs = rs;
-                frameRs.frameSeed = static_cast<uint32_t>(i); // kare başına ayrı gürültü deseni (F5.16)
+                RenderSettings frameRs;
+                auto frameCam = trackFrameCamera(track, i, baseCam, rs, frameRs); // photon_render --frames ile ortak
                 session.begin(std::move(frameCam), frameRs, sc);
                 while (session.advance(&j.cancel)) {
                 }
@@ -329,11 +314,12 @@ void Application::startAnimationRender() {
                 j.previewNew = true;
                 j.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             }
+            const std::string video = writeFrameVideo(j, dir, track.fps);
             std::lock_guard<std::mutex> lk(j.mutex);
             j.succeeded = !j.cancel;
             j.status = j.cancel ? "Animasyon durduruldu (" + std::to_string(j.frame.load()) + " kare)"
                                 : "Animasyon tamamlandı: " + std::to_string(frames) + " kare (" +
-                                      std::to_string(static_cast<int>(track.fps)) + " fps)";
+                                      std::to_string(static_cast<int>(track.fps)) + " fps)" + video;
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(j.mutex);
             j.status = std::string("Hata: ") + e.what();

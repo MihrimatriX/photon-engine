@@ -22,7 +22,7 @@
 #include "scene/undo_stack.h"
 #include "core/math/texture_placement.h"
 #include "geometry/uv_projection.h"
-#include "ui/orbit_camera.h"
+#include "scene/orbit_camera.h"
 #include "engine/render_settings.h"
 
 #include <atomic>
@@ -294,7 +294,7 @@ struct AppState {
         float fps = 30.0f;
         bool withCamera = false; ///< zaman çizelgesindeki kamera izi de oynar
         bool showGuides = true;  ///< viewport'ta kesikli montaj kılavuz çizgileri (F4.29)
-        bool encodeMp4 = false;  ///< kare dizisi bittikten sonra ffmpeg ile video.mp4 üret (F4.29)
+        bool encodeMp4 = true;   ///< kare dizisi bittikten sonra video.mp4 yaz (F4.29)
         uint64_t lastUid = 0;   ///< son uygulanan montaj (bilgi satırı)
         int lastUnits = 0;
         int lastMoved = 0;

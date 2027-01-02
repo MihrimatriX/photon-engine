@@ -162,9 +162,10 @@ std::shared_ptr<const Image> makeProceduralSky(const Color3f& zenith, const Colo
     return img;
 }
 
-std::shared_ptr<const Image> EnvironmentCache::get(const std::string& path) {
+std::shared_ptr<const Image> EnvironmentCache::get(const std::string& path, bool flipX) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_images.find(path);
+    const std::string key = flipX ? path + "|flipX" : path;
+    auto it = m_images.find(key);
     if (it != m_images.end()) return it->second;
     // Uzantıya göre doğru yükleyici önce denenir; aksi halde .exr için HDR yükleyicisi sahte
     // bir "HDR Load Error" basıyordu. Uzantısı yanlış dosyalar için diğeri yedek kalır.
@@ -173,8 +174,17 @@ std::shared_ptr<const Image> EnvironmentCache::get(const std::string& path) {
     std::optional<Image> img = ext == ".exr" ? loadImageEXR(path) : loadImageHDR(path);
     if (!img) img = ext == ".exr" ? loadImageHDR(path) : loadImageEXR(path);
     if (!img) return nullptr;
+    if (flipX) {
+        const int w = img->width();
+        for (int y = 0; y < img->height(); ++y)
+            for (int x = 0; x < w / 2; ++x) {
+                const Color3f left = img->getPixel(x, y);
+                img->setPixel(x, y, img->getPixel(w - 1 - x, y));
+                img->setPixel(w - 1 - x, y, left);
+            }
+    }
     auto shared = std::make_shared<const Image>(std::move(*img));
-    m_images[path] = shared;
+    m_images[key] = shared;
     return shared;
 }
 
@@ -213,12 +223,12 @@ ImagerSettings imagerFromJson(const nlohmann::json& j) {
     ImagerSettings s;
     if (!j.is_object()) return s;
     s.bloomIntensity = j.value("bloom", s.bloomIntensity);
-    s.bloomRadius = j.value("bloomRadius", s.bloomRadius);
+    s.bloomRadius = std::clamp(j.value("bloomRadius", s.bloomRadius), 0.0f, 1.0f); // dosya başkasından gelebilir
     s.bloomThreshold = j.value("bloomThreshold", s.bloomThreshold);
     s.glareIntensity = j.value("glare", s.glareIntensity);
-    s.glareBlades = j.value("glareBlades", s.glareBlades);
+    s.glareBlades = std::clamp(j.value("glareBlades", s.glareBlades), 0, 64);
     s.glareAngleDeg = j.value("glareAngle", s.glareAngleDeg);
-    s.glareLength = j.value("glareLength", s.glareLength);
+    s.glareLength = std::clamp(j.value("glareLength", s.glareLength), 0.0f, 2.0f);
     s.whiteBalanceK = j.value("whiteBalance", s.whiteBalanceK);
     s.tint = j.value("tint", s.tint);
     s.saturation = j.value("saturation", s.saturation);
@@ -248,7 +258,7 @@ std::shared_ptr<EnvironmentLight> buildEnvironment(const EnvironmentDesc& descIn
     }
     const EnvironmentDesc& desc = descIn;
     std::shared_ptr<const Image> image;
-    if (!desc.hdrPath.empty()) image = cache.get(desc.hdrPath);
+    if (!desc.hdrPath.empty()) image = cache.get(desc.hdrPath, !desc.mirrored);
     if (!image) image = makeProceduralSky(desc.zenith, desc.horizon);
     return std::make_shared<EnvironmentLight>(image, desc.rotationDeg * DEG_TO_RAD, desc.intensity * desc.mixGain);
 }

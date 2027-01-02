@@ -24,6 +24,7 @@ ScalarMap* scalarMap(PbrMaps& m, TextureSlot slot) {
         case TextureSlot::CoatRoughness: return &m.coatRoughness;
         case TextureSlot::Anisotropy: return &m.anisotropy;
         case TextureSlot::Subsurface: return &m.subsurface;
+        case TextureSlot::DirtMask: return &m.dirtMask;
         default: return nullptr;
     }
 }
@@ -51,7 +52,7 @@ bool loaded(const DisneyMaterial& d, TextureSlot slot) { return textureSlotImage
 const char* textureSlotName(TextureSlot slot) {
     static const char* const kNames[static_cast<int>(TextureSlot::Count)] = {
         "Taban rengi", "Metalik", "Pürüzlülük", "Yansıma", "Yansıma rengi", "Geçirgenlik", "Opaklık", "Normal", "Kabartma", "AO (ortam gölgesi)",
-        "Yer değiştirme", "Kaplama", "Kaplama pürüzlülüğü", "Anizotropi", "Kumaş rengi", "Yüzey altı", "Işıma"};
+        "Yer değiştirme", "Kaplama", "Kaplama pürüzlülüğü", "Anizotropi", "Kumaş rengi", "Yüzey altı", "Işıma", "Kir maskesi"};
     return kNames[static_cast<int>(slot)];
 }
 
@@ -94,6 +95,7 @@ std::shared_ptr<const Image> textureSlotImage(const DisneyMaterial& d, TextureSl
         case TextureSlot::Anisotropy: return p.anisotropy;
         case TextureSlot::SheenColor: return p.sheenColor;
         case TextureSlot::Subsurface: return p.subsurface;
+        case TextureSlot::DirtMask: return p.dirtMask;
         case TextureSlot::Emission: return d.emissionImage();
         case TextureSlot::Count: break;
     }
@@ -111,6 +113,8 @@ bool setTextureSlot(DisneyMaterial& d, TextureSlot slot, const std::string& path
         *s = path.empty() ? ScalarMap{} : ScalarMap{path, channel, false};
         if (slot == TextureSlot::Bump && !path.empty() && m.bumpStrength == 0.0f) m.bumpStrength = 1.0f;
         if (slot == TextureSlot::Ao && !path.empty() && m.aoStrength == 0.0f) m.aoStrength = 1.0f;
+        if (slot == TextureSlot::DirtMask && !path.empty() && m.dirt.amount == 0.0f) m.dirt.amount = 1.0f, m.dirt.radius = 0.0f;
+        if (slot == TextureSlot::DirtMask && path.empty() && m.dirt.radius == 0.0f) m.dirt.amount = 0.0f; // maskesiz kir her yeri kaplardı
         d.setPbrMaps(m);
     } else {
         switch (slot) {
@@ -260,6 +264,7 @@ void setTextureSlotImage(DisneyMaterial& d, TextureSlot slot, std::shared_ptr<Im
         case TextureSlot::Anisotropy: p.anisotropy = std::move(image); break;
         case TextureSlot::SheenColor: p.sheenColor = std::move(image); break;
         case TextureSlot::Subsurface: p.subsurface = std::move(image); break;
+        case TextureSlot::DirtMask: p.dirtMask = std::move(image); break;
         case TextureSlot::Count: return;
     }
     d.setPbrImages(std::move(p));

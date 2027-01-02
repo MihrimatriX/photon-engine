@@ -1100,8 +1100,8 @@ void Application::prepareRealtime(const AABB& box) {
 
     const SkyParams& s = e.sky;
     char key[1400];
-    std::snprintf(key, sizeof(key), "%d|%s|%g %g %g|%g %g %g|%g|%g|%g %g %g %g %g %g %g %d|%d %g %g %d %g %g %g|%d %g %g %g",
-                  static_cast<int>(e.kind), e.hdrPath.c_str(), e.zenith.r, e.zenith.g, e.zenith.b, e.horizon.r, e.horizon.g,
+    std::snprintf(key, sizeof(key), "%d|%s|%d|%g %g %g|%g %g %g|%g|%g|%g %g %g %g %g %g %g %d|%d %g %g %d %g %g %g|%d %g %g %g",
+                  static_cast<int>(e.kind), e.hdrPath.c_str(), e.mirrored ? 1 : 0, e.zenith.r, e.zenith.g, e.zenith.b, e.horizon.r, e.horizon.g,
                   e.horizon.b, e.rotationDeg, e.intensity * e.mixGain, s.sunElevationDeg, s.sunAzimuthDeg, s.turbidity, s.ozone,
                   s.groundAlbedo, s.sunSizeDeg, s.sunStrength, s.width, e.skyFromLocation ? 1 : 0, e.latitude, e.longitude,
                   e.dayOfYear, e.hour, e.utcOffset, e.northOffsetDeg, groundInEnv ? 1 : 0, e.groundColor.r, e.groundColor.g,

@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PhotonEngine: ürün görselleri için render programı</title>
-<meta name="description" content="Modeli bırak, malzemesini ve ışığını seç, fotoğraf gibi render al. Windows için fiziksel tabanlı render motoru ve stüdyo.">
-<meta name="theme-color" content="#cbc6c2">
+<title>PhotonEngine: fotoğraf gibi render alan program</title>
+<meta name="description" content="Modeli bırak, malzemesini ve ışığını seç, fotoğraf gibi render al. Windows için ücretsiz, açık kaynak, fiziksel tabanlı render motoru ve stüdyo.">
+<meta name="theme-color" content="#16120f">
 <link rel="canonical" href="https://mihrimatrix.github.io/photon-engine/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="PhotonEngine: ürün görselleri için render programı">
-<meta property="og:description" content="Modeli bırak, malzemesini ve ışığını seç, fotoğraf gibi render al.">
+<meta property="og:title" content="PhotonEngine: fotoğraf gibi render alan program">
+<meta property="og:description" content="Kadeh, şarap, üzüm, mum ışığı: hepsi hesaplandı. Windows için ücretsiz, açık kaynak render motoru ve stüdyo.">
 <meta property="og:url" content="https://mihrimatrix.github.io/photon-engine/">
-<meta property="og:image" content="https://mihrimatrix.github.io/photon-engine/img/render-final.jpg">
+<meta property="og:image" content="https://mihrimatrix.github.io/photon-engine/img/sofra/paylasim.jpg">
 <meta property="og:locale" content="tr_TR">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f07a1a'/%3E%3Ccircle cx='11' cy='11' r='4' fill='%23fff'/%3E%3C/svg%3E">
@@ -19,102 +19,220 @@
 <style>
 @font-face { font-family: "Instrument Sans"; src: url(font/instrument-sans-latin.woff2) format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; }
 @font-face { font-family: "Instrument Sans"; src: url(font/instrument-sans-latin-ext.woff2) format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
-:root { --zemin: #cbc6c2; --murekkep: #1a1613; --kil: #a94e28; --seftali: #e5a57f; --turuncu: #f07a1a; --kenar: clamp(18px, 4.5vw, 72px); }
-* { box-sizing: border-box; }
+:root { color-scheme: light; --zemin: #cbc6c2; --murekkep: #1a1613; --gece: #16120f; --acik: #f1eae3; --seftali: #e5a57f; --turuncu: #f07a1a; --kenar: clamp(18px, 4.5vw, 72px); --ara: clamp(56px, 7vw, 112px); }
+* { box-sizing: border-box; min-width: 0; }
 body { margin: 0; background: var(--zemin); color: var(--murekkep); font: 18px/1.5 "Instrument Sans", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
-img { display: block; width: 100%; height: auto; }
+img, video { display: block; width: 100%; height: auto; }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 3px solid var(--murekkep); outline-offset: 3px; }
-h1, h2, p, dl, figure { margin: 0; }
-h1, h2 { font-stretch: 78%; font-weight: 700; letter-spacing: -.015em; line-height: .98; text-wrap: balance; }
-h1 { font-size: clamp(46px, 7.4vw, 124px); }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+h1, h2, h3, p, figure, ul { margin: 0; }
+h1, h2 { font-stretch: 78%; font-weight: 700; letter-spacing: -.015em; line-height: 1; text-wrap: balance; }
+h1 { font-size: clamp(42px, 5.9vw, 96px); }
 h2 { font-size: clamp(36px, 4.8vw, 76px); }
+h3 { font-size: 20px; font-weight: 650; line-height: 1.3; }
+section { padding: var(--ara) var(--kenar); }
+section p { max-width: 36em; }
+.indir { display: inline-block; padding: 15px 24px; background: var(--turuncu); color: var(--murekkep); font-weight: 650; text-decoration: none; }
+.indir:hover { background: #ff9440; }
+.bas { display: grid; grid-template-columns: 1.15fr 1fr; gap: 20px 64px; align-items: end; margin-bottom: clamp(28px, 3.4vw, 52px); }
 
-/* Açılış: aynı karenin 32 örneklik hali ile bitmiş hali. Çizgi aralarında. */
-.acilis { --x: 46%; position: relative; aspect-ratio: 16 / 9; max-height: 96vh; min-height: 620px; width: 100%; overflow: hidden; }
-.acilis > img { position: absolute; inset: 0; height: 100%; object-fit: cover; object-position: 50% 100%; }
-.acilis .ham { clip-path: inset(0 calc(100% - var(--x)) 0 0); }
-.cizgi { position: absolute; top: 0; bottom: 0; left: var(--x); width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
-.cizgi::after { content: ""; position: absolute; left: 50%; bottom: 25%; width: 46px; height: 46px; translate: -50% 50%; border-radius: 50%; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 46' fill='none' stroke='%231a1613' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 16-7 7 7 7M28 16l7 7-7 7'/%3E%3C/svg%3E"); }
-.acilis input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
-.acilis:has(input:focus-visible) .cizgi::after { box-shadow: 0 0 0 4px var(--turuncu); }
-.yazi { position: absolute; inset: 0; padding: clamp(20px, 2.4vw, 40px) var(--kenar); pointer-events: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 32px 48px; }
-.yazi h1 { max-width: 8.6em; }
-.yazi a { pointer-events: auto; }
-.ad { font-weight: 650; font-size: 20px; margin-bottom: 12px; }
-.al { flex: none; display: grid; gap: 10px; justify-items: start; padding-top: .5vw; }
-.indir { display: inline-block; padding: 15px 24px; background: var(--murekkep); color: #fff; font-weight: 650; text-decoration: none; }
-.indir:hover { background: #000; }
-.al small { font-size: 15px; }
-.etiket { position: absolute; bottom: 22px; padding: 5px 11px; background: #fffd; font-size: 15px; pointer-events: none; }
-.etiket.sol { left: var(--kenar); }
-.etiket.sag { right: var(--kenar); }
+/* Açılış: duvarın karanlığı filmin üst kenarında sayfaya karışır. */
+.acilis { padding: clamp(18px, 2vw, 32px) 0 0; background: var(--gece); color: var(--acik); position: relative; }
+.acilis header { position: relative; z-index: 1; padding: 0 var(--kenar); display: flex; justify-content: space-between; align-items: flex-start; gap: 24px 48px; flex-wrap: wrap; }
+.acilis h1 { max-width: 9.4em; margin-top: 14px; }
+.ad { font-weight: 650; font-size: 20px; }
+.al { display: grid; gap: 10px; max-width: 25em; justify-items: start; }
+.al small { font-size: 15px; color: #c9beb5; }
+.film { position: relative; margin-top: clamp(-40px, -2vw, 0px); }
+.film video { aspect-ratio: 16 / 10; object-fit: cover; mask-image: linear-gradient(#0000, #000 13%); -webkit-mask-image: linear-gradient(#0000, #000 13%); }
+.film button { position: absolute; right: var(--kenar); bottom: 22px; min-height: 44px; padding: 8px 16px; border: 0; background: #0009; color: #fff; font-size: 15px; }
+.film button:hover { background: #000c; }
 
-.studyo { background: var(--seftali); padding: clamp(56px, 7vw, 112px) var(--kenar); }
-.studyo header { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px 64px; align-items: end; margin-bottom: clamp(28px, 4vw, 56px); }
-.studyo header p { max-width: 34em; font-size: 20px; }
+/* Sınama: iki kare, biri fotoğraf. */
+.kareler { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(8px, 1.2vw, 20px); }
+.kareler button { position: relative; padding: 0; border: 0; background: none; display: block; text-align: left; }
+.kareler button:hover img { filter: brightness(1.08); }
+.kareler b { position: absolute; left: 0; bottom: 0; padding: 8px 16px; background: var(--murekkep); color: #fff; font-weight: 600; }
+.acik .gercek b { background: #fff; color: var(--murekkep); }
+.acik .hesap b { background: var(--turuncu); color: var(--murekkep); }
+.cevap:has(:not([hidden])) { margin-top: 24px; }
+.cevap > div:not([hidden]) { display: grid; gap: 8px; max-width: 52em; }
+.cevap p { max-width: none; }
+.cevap strong { font-size: 22px; font-weight: 650; }
 
-.sira { position: relative; }
-.sira img { min-height: 300px; object-fit: cover; }
-.sira figcaption { position: absolute; left: var(--kenar); right: var(--kenar); bottom: clamp(14px, 2.2vw, 34px); font-size: clamp(15px, 1.4vw, 20px); font-weight: 550; }
+/* Aynı kareye yaklaşma. */
+.yakin { background: var(--gece); color: var(--acik); }
+.buyutec { display: grid; grid-template-columns: minmax(0, 2.35fr) minmax(0, 1fr); gap: clamp(18px, 2.4vw, 40px); align-items: start; }
+.cam { overflow: hidden; aspect-ratio: 16 / 10; }
+.cam img { width: 100%; height: 100%; object-fit: cover; transform-origin: var(--x, 50%) var(--y, 50%); transform: scale(var(--b, 1)); transition: transform .9s cubic-bezier(.3, 0, .1, 1), transform-origin .9s cubic-bezier(.3, 0, .1, 1); }
+.buyutec ul { list-style: none; padding: 0; }
+.buyutec button { width: 100%; padding: 14px 0; border: 0; border-top: 1px solid #5b4e45; background: none; text-align: left; font-weight: 600; font-size: 20px; min-height: 44px; }
+.buyutec button:hover { color: var(--seftali); }
+.buyutec button[aria-expanded=true] { color: var(--turuncu); }
+.buyutec li p { padding: 0 0 18px; color: #d9cfc6; font-size: 17px; }
+.js .buyutec li p[hidden] { display: none; }
+.iz { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: clamp(24px, 4vw, 72px); align-items: end; margin-top: var(--ara); }
+.iz h3 { margin-bottom: 8px; }
+.iz p { color: #d9cfc6; }
+.kure { margin-top: clamp(28px, 4vw, 56px); }
+.kure div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.kure span { display: block; padding-top: 8px; font-size: 15px; color: #c9beb5; }
 
-.olcum { display: grid; grid-template-columns: 1fr 1.7fr; gap: 32px 64px; align-items: end; padding: clamp(56px, 7vw, 112px) var(--kenar); background: #fff; }
-.olcum p { margin-top: 20px; max-width: 34em; }
+/* Galeri satırları: genişlik oranla bölünür, yükseklikler eşit kalır. */
+.satir { display: flex; gap: clamp(8px, 1.2vw, 20px); margin-bottom: clamp(20px, 2.4vw, 36px); }
+.satir figure { flex: var(--o) 1 0; }
+.satir img { aspect-ratio: var(--o); object-fit: cover; }
+.satir figcaption { padding-top: 8px; font-size: 15px; line-height: 1.4; }
+.satir figcaption b { font-weight: 650; }
 
-footer { background: var(--murekkep); color: #efe9e4; padding: clamp(40px, 5vw, 72px) var(--kenar); display: grid; gap: 28px; }
-footer .indir { background: var(--turuncu); color: #1a1613; justify-self: start; }
-footer .indir:hover { background: #ff9440; }
+.tasi { background: var(--seftali); }
+.serit { display: grid; gap: 14px; }
+.serit figure { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr); gap: 8px 28px; align-items: center; padding-top: 14px; border-top: 2px solid var(--murekkep); }
+.serit .kare { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.serit .bos { background: #c98761; aspect-ratio: 16 / 10; }
+.serit figcaption span { display: block; font-size: 16px; }
+pre { margin: 28px 0 0; padding: 20px 24px; background: var(--murekkep); color: #f4ece5; font: 16px/1.75 ui-monospace, "Cascadia Mono", Consolas, monospace; overflow-x: auto; }
+pre i { font-style: normal; color: #b9a99c; }
+
+.studyo { background: #fff; }
+.sende { display: grid; gap: 8px; margin-top: clamp(24px, 3vw, 44px); }
+.olcum { display: grid; grid-template-columns: 1fr 1.7fr; gap: 32px 64px; align-items: end; }
+.olcum p { margin-top: 20px; }
+
+footer { background: var(--gece); color: var(--acik); padding: var(--ara) var(--kenar); display: grid; gap: 28px; }
+footer .indir { justify-self: start; }
 footer p { max-width: 62em; color: #cbbfb6; font-size: 16px; }
-footer nav { display: flex; flex-wrap: wrap; gap: 10px 28px; font-size: 16px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 28px; font-size: 16px; }
+footer nav a { padding: 8px 0; }
 
 @media (max-width: 860px) {
-  .acilis { aspect-ratio: auto; height: 88vh; max-height: 780px; }
-  .acilis > img { object-position: 50% 100%; }
-  .yazi { flex-direction: column; justify-content: flex-start; }
-  .studyo header, .olcum { grid-template-columns: 1fr; }
-  .sira img { min-height: 0; }
-  .sira figcaption { position: static; padding: 14px var(--kenar) 26px; }
+  .bas, .buyutec, .iz, .olcum { grid-template-columns: minmax(0, 1fr); }
+  .film video { aspect-ratio: 4 / 5; object-position: 42% 50%; }
+  .film { margin-top: 0; }
+  .serit figure { grid-template-columns: minmax(0, 1fr); }
+  pre { font-size: 14px; padding: 16px; }
 }
+@media (max-width: 620px) {
+  .kareler { grid-template-columns: minmax(0, 1fr); }
+  .satir { flex-direction: column; gap: 22px; }
+  .satir figure { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .cam img { transition: none; } }
 </style>
 </head>
 <body>
 <main>
-  <section class="acilis" id="kare">
-    <img src="img/render-final.jpg" width="1920" height="1080" fetchpriority="high" alt="PhotonEngine ile alınmış render: gri stüdyoda kırmızı küp, altın küre, siyah kaide üzerinde krom küre ve cam küre.">
-    <img class="ham" src="img/render-32spp.jpg" width="1920" height="1080" alt="">
-    <span class="cizgi"></span>
-    <input type="range" min="0" max="100" step=".1" value="46" aria-label="Solda 32 örneklik ham kare, sağda bitmiş kare">
-    <div class="yazi">
+  <section class="acilis">
+    <header>
       <div>
         <p class="ad">PhotonEngine</p>
-        <h1>Modeli bırak, fotoğrafı çıksın.</h1>
+        <h1>Bu masada hiçbir şey gerçek değil.</h1>
       </div>
       <div class="al">
         <a class="indir" href="https://github.com/MihrimatriX/photon-engine/releases/latest">Windows için indir</a>
-        <small>Windows 10 ve 11, kurulum yok</small>
+        <small>Ücretsiz, açık kaynak. Windows 10 ve 11, kurulum yok.</small>
+      </div>
+    </header>
+    <div class="film">
+      <video id="film" muted loop playsinline preload="metadata" poster="img/sofra/afis.webp" width="1280" height="800" aria-label="Yedi saniyelik animasyon: yanan mum, kırmızı şarap dolu kadeh, su bardağı, üzüm, limon, cep saati ve mermer büst. Kamera yavaşça kayar, kadehin masaya düşürdüğü kızıl ışık yer değiştirir."><source src="img/sofra/sofra.mp4" type="video/mp4"></video>
+      <button type="button" id="dur" hidden>Durdur</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="bas">
+      <h2>Hangisi fotoğraf?</h2>
+      <p>Aynı kupa, aynı oda, aynı kamera. Karelerden biri fotoğraf, öteki PhotonEngine render'ı. Fotoğraf sandığına bas.</p>
+    </div>
+    <div class="kareler" id="sinama">
+      <button type="button" class="hesap"><img src="img/foto/kupa-1.webp" width="880" height="660" loading="lazy" alt="Siyah zeminde mavi çizgili beyaz porselen kupa, birinci kare"><b>1</b></button>
+      <button type="button" class="gercek"><img src="img/foto/kupa-2.webp" width="880" height="660" loading="lazy" alt="Siyah zeminde mavi çizgili beyaz porselen kupa, ikinci kare"><b>2</b></button>
+    </div>
+    <div class="cevap" aria-live="polite">
+      <noscript><p><strong>Fotoğraf 2 numara.</strong></p></noscript>
+      <div id="cevap" hidden>
+        <p><strong></strong></p>
+        <p>Render'da yalnız kupa hesaplandı; masa, gölge ve arka plan fotoğrafın kendisi. Kupanın şekli taranmış, ışık o odada ölçülmüş. Rengini ve parlaklığını motor başka bir odada çekilmiş fotoğraflardan buldu, bu fotoğrafı hiç görmedi. Elma ve oyun kolunda fark daha belirgin; <a href="https://github.com/MihrimatriX/photon-engine/blob/main/bench/photo/README.md">hepsi, sayılarıyla raporda</a>.</p>
       </div>
     </div>
-    <span class="etiket sol">32 örnek, ham</span>
-    <span class="etiket sag">128 örnek, gürültüsü giderilmiş</span>
+  </section>
+
+  <section class="yakin">
+    <div class="bas">
+      <h2>Işık şaraptan geçince masaya kızıl düşer.</h2>
+      <p>Hazır leke, sahte parıltı yok. Motor ışığı camın, sıvının ve mumun içinde izler. Aynı kareye yaklaş:</p>
+    </div>
+    <div class="buyutec">
+      <div class="cam" id="cam"><img src="img/sofra/sofra.webp" width="2880" height="1800" loading="lazy" alt="Masada yanan mum, şarap kadehi, su bardağı, üzüm, limon, liçi, cep saati ve mermer büst"></div>
+      <ul id="yerler">
+        <li data-x="62" data-y="86" data-b="3.1"><button type="button">Kadehin gölgesi</button>
+          <p>Küçük, parlak bir kaynaktan gelen ışık kadehte ve şarapta kırılır, gölgenin ortasında toplanır. Buna kaustik denir ve render'da en zor bulunan ışıktır.</p></li>
+        <li data-x="40" data-y="32" data-b="3"><button type="button">Şaraptaki ters görüntü</button>
+          <p>Kadehin karnı mercek gibi çalışır: limonla üzüm şarabın içinde küçük ve ters görünür. Camın indisi 1,52, şarabınki 1,345.</p></li>
+        <li data-x="74" data-y="57" data-b="3"><button type="button">Su bardağı</button>
+          <p>Cam, su ve hava üst üste gelir. Suyun masaya düşürdüğü ışık halkası da aynı hesaptan çıkar.</p></li>
+        <li data-x="12" data-y="16" data-b="2.8"><button type="button">Mum</button>
+          <p>Işık mumun yüzeyinden girer, içinde dağılıp başka yerden çıkar. Alevin altı bu yüzden içten aydınlıktır.</p></li>
+        <li data-x="13" data-y="78" data-b="2.9"><button type="button">Üzüm ve limon</button>
+          <p>Işık üzüm tanelerinin içinden geçer, güneş görmeyen yanları bu yüzden karanlık kalmaz. Üstlerindeki buğu bir kir maskesidir.</p></li>
+      </ul>
+    </div>
+    <div class="iz">
+      <figure><img src="img/sofra/yakin.webp" width="1440" height="1800" loading="lazy" alt="Kadehin yakın planı: camda ters ışıkta parlayan parmak izleri, altta kırmızı şarap"></figure>
+      <div>
+        <h3>Camda parmak izi</h3>
+        <p>Kadehe dokunan parmaklar camı yalnız o çizgilerde matlaştırır, iz ancak ters ışıkta görünür. Kir ve toz da malzemeye bir maske olarak eklenir: girintilere, temas yerlerine ve üste bakan yüzeylere kendiliğinden oturur.</p>
+        <div class="kure">
+          <div>
+            <figure><img src="img/sofra/kure-yol.webp" width="400" height="260" loading="lazy" alt="Cam küre ve altındaki ışık: beyaz noktalarla dolu, gürültülü"><span>Foton haritası kapalı, 4096 örnek</span></figure>
+            <figure><img src="img/sofra/kure-foton.webp" width="400" height="260" loading="lazy" alt="Cam küre ve altındaki ışık: pürüzsüz"><span>Foton haritası açık, 256 örnek</span></figure>
+          </div>
+          <h3>Kaustik için ayrı hesap</h3>
+          <p>Render ayarlarında Kostikler açılınca ekran kartı ışığı kaynaktan da izler. Ortalama parlaklık değişmez, gürültü gider; render yaklaşık yüzde 15 uzar.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="bas">
+      <h2>İnternetteki ücretsiz sahnelerle sınandı.</h2>
+      <p>Modeller herkesin indirebildiği modeller. Görüntülere render'dan sonra dokunulmadı. Araba, mikroskop, pasta ve çay takımı programın içinde gelir, <a href="https://github.com/MihrimatriX/photon-engine/tree/main/bench/gallery">ötekileri kendin üretebilirsin</a>.</p>
+    </div>
+    <div id="galeri"></div>
+  </section>
+
+  <section class="tasi">
+    <div class="bas">
+      <h2>Render'ı daha güçlü bilgisayarda al.</h2>
+      <p>Model, doku, ışık, kamera ve çıktı ayarları tek bir .photonpack dosyasına girer. Öteki bilgisayarda program kurmak gerekmez; zip'i açıp komutu çalıştır.</p>
+    </div>
+    <div class="serit">
+      <figure><figcaption><h3>Birinci bilgisayar</h3><span>0–29. kareler</span></figcaption><div class="kare" id="serit1"></div></figure>
+      <figure><figcaption><h3>İkinci bilgisayar</h3><span>30–59. kareler</span></figcaption><div class="kare" id="serit2"></div></figure>
+    </div>
+<pre tabindex="0"><code><i># birinci bilgisayar</i>
+photon_render urun.photonpack --frames 0-29 --out kareler/urun.png
+<i># ikinci bilgisayar</i>
+photon_render urun.photonpack --frames 30-59 --out kareler/urun.png
+<i># kareler bir araya gelince</i>
+photon_render kareler --video urun.mp4 --fps 24</code></pre>
   </section>
 
   <section class="studyo">
-    <header>
+    <div class="bas">
       <h2>Malzemeyi sürükle, ışığı kur, Render'a bas.</h2>
       <p>248 hazır malzeme parçanın üstüne bırakılır, kendi dokularınla yenisi kurulur. Görüntü sen çalışırken netleşir.</p>
-    </header>
-    <a href="screenshots/arayuz-v4.png"><img src="img/arayuz.webp" width="1680" height="980" loading="lazy" alt="PhotonEngine penceresi: solda malzeme kitaplığı, ortada serum, parfüm ve krem kavanozlu sahne, sağda sahne listesi ve malzeme ayarları"></a>
+    </div>
+    <a href="img/arayuz.webp"><img src="img/arayuz.webp" width="1920" height="1120" loading="lazy" alt="PhotonEngine penceresi: solda malzeme kitaplığı, ortada sofra sahnesi, sağda sahne listesi ve malzeme ayarları"></a>
+    <div class="sende">
+      <h3>Bu sofra programın içinde</h3>
+      <p>Başlangıç ekranında ilk sahne. Aç, kamerayı çevir, şarabın rengini değiştir, kendi render'ını al. Modeller ve dokular CC0; aldığın görüntüyü istediğin gibi kullan.</p>
+      <p><a href="https://github.com/MihrimatriX/photon-engine/raw/main/assets/scenes/sofra.photonpack">Yalnız sahneyi indir</a> (sofra.photonpack, 28 MB)</p>
+    </div>
   </section>
-
-  <figure class="sira">
-    <img src="img/v2-metal.jpg" width="1200" height="500" loading="lazy" alt="Yedi küre yan yana, gri stüdyoda">
-    <figcaption>Krom, altın, bakır, titanyum, pullu gümüş, sedef, şeker kırmızısı</figcaption>
-  </figure>
-  <figure class="sira">
-    <img src="img/v2-volume.jpg" width="1200" height="500" loading="lazy" alt="Altı küre yan yana, gri stüdyoda">
-    <figcaption>Mum, yeşim, ten, şarap, opal cam, elmas</figcaption>
-  </figure>
 
   <section class="olcum">
     <div>
@@ -127,9 +245,11 @@ footer nav { display: flex; flex-wrap: wrap; gap: 10px 28px; font-size: 16px; }
 
 <footer>
   <a class="indir" href="https://github.com/MihrimatriX/photon-engine/releases/latest">Windows için indir</a>
-  <p>FBX, OBJ, glTF, USD, Alembic, STEP, IGES, Rhino 3DM ve VDB dosyalarını açar. Zip'i bir klasöre çıkar, photon_app.exe'yi çalıştır. Vulkan destekli ekran kartı varsa render orada, yoksa işlemcide yapılır.</p>
+  <p>FBX, OBJ, glTF, USD, Alembic, STEP, IGES, Rhino 3DM ve VDB dosyalarını açar. Zip'i bir klasöre çıkar, photon_app.exe'yi çalıştır. Vulkan destekli ekran kartı varsa render orada, yoksa işlemcide yapılır; foton haritası ekran kartı ister.</p>
+  <p>Sofradaki büst, saat, limon, liçi ve dokular <a href="https://polyhaven.com">Poly Haven</a> ve <a href="https://ambientcg.com">ambientCG</a>'den, CC0. Kupanın fotoğrafı ve taraması <a href="https://github.com/isl-org/objects-with-lighting">Objects With Lighting</a> veri setinden (Ummenhofer ve ark., 3DV 2024), CDLA-Permissive-2.0. Galerideki modellerin <a href="https://github.com/MihrimatriX/photon-engine/blob/main/bench/gallery/README.md">tam listesi ve lisansları</a>.</p>
   <nav aria-label="Bağlantılar">
     <a href="https://github.com/MihrimatriX/photon-engine">Kaynak kodu</a>
+    <a href="https://github.com/MihrimatriX/photon-engine/releases">Bütün sürümler</a>
     <a href="https://github.com/MihrimatriX/photon-engine/blob/main/docs/architecture.md">Nasıl çalışıyor</a>
     <a href="https://github.com/MihrimatriX/photon-engine/blob/main/docs/THIRD_PARTY.md">Kullanılan kitaplıklar</a>
     <a href="https://github.com/MihrimatriX/photon-engine/issues">Sorun bildir</a>
@@ -137,8 +257,54 @@ footer nav { display: flex; flex-wrap: wrap; gap: 10px 28px; font-size: 16px; }
 </footer>
 <script>
 {
-  const kare = document.getElementById("kare"), surgu = kare.querySelector("input");
-  surgu.addEventListener("input", () => kare.style.setProperty("--x", surgu.value + "%"));
+  const $ = id => document.getElementById(id);
+  document.documentElement.classList.add("js");
+
+  // Film: hareket istemeyene afiş kalır, düğmeyle oynatılır.
+  const film = $("film"), dur = $("dur");
+  const yaz = () => dur.textContent = film.paused ? "Oynat" : "Durdur";
+  film.addEventListener("play", yaz);
+  film.addEventListener("pause", yaz);
+  dur.addEventListener("click", () => film.paused ? film.play() : film.pause());
+  dur.hidden = false;
+  yaz();
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) film.play().catch(() => {});
+
+  const sinama = $("sinama"), kareler = [...sinama.querySelectorAll("button")];
+  for (const k of kareler) k.addEventListener("click", () => {
+    const bildi = k.classList.contains("gercek");
+    if (!sinama.classList.contains("acik")) $("cevap").querySelector("strong").textContent = bildi ? "Bildin, fotoğraf bu." : "Bu render. Fotoğraf öteki.";
+    sinama.classList.add("acik");
+    for (const q of kareler) q.querySelector("b").textContent = q.classList.contains("gercek") ? "Fotoğraf" : "PhotonEngine";
+    $("cevap").hidden = false;
+  });
+
+  const cam = $("cam"), yerler = [...$("yerler").children];
+  const git = secilen => {
+    cam.style.setProperty("--b", secilen ? secilen.dataset.b : 1);
+    if (secilen) for (const e of ["x", "y"]) cam.style.setProperty("--" + e, secilen.dataset[e] + "%");
+    for (const y of yerler) {
+      y.querySelector("button").setAttribute("aria-expanded", y === secilen);
+      y.querySelector("p").hidden = y !== secilen;
+    }
+  };
+  for (const y of yerler) y.querySelector("button").addEventListener("click", e => git(e.currentTarget.getAttribute("aria-expanded") === "true" ? null : y));
+  git(null);
+
+  const G = 16 / 9, D = 4 / 5; // yatay, dikey
+  const satirlar = [
+    [["satranc", G, "Satranç takımı", "ASWF MaterialX Project, Ed Mackey, CC BY 4.0"], ["lamba", D, "Ahır lambası", "Wayfair, Eric Chadwick, CC BY 4.0"]],
+    [["koltuk", D, "Deri koltuk", "Kuutti Siitonen, CC0"], ["araba", G, "Oyuncak araba", "Guido Odendahl, Eric Chadwick, CC0"]],
+    [["banyo", G, "Banyo", "Nacimus Ait Cherif, McGuire Archive, CC BY 3.0; malzemeleri yeniden kuruldu"], ["mikroskop", D, "Eski mikroskop", "Luis José Fernández Rodríguez, CC0"]],
+    [["saraplar", D, "Şarap şişeleri", "Rico Cilliers, Jurita Burger, CC0"], ["cay", G, "Çay takımı", "James Ray Cock ve ark., CC0"]],
+    [["pasta", G, "Çilekli pasta", "Kuutti Siitonen, CC0"], ["saat", G, "Şömine saati", "Rico Cilliers, Yann Kervran, CC0"]],
+  ];
+  $("galeri").innerHTML = satirlar.map(s => `<div class="satir">${s.map(([d, o, ad, yapan]) =>
+    `<figure style="--o:${o}"><a href="img/galeri/${d}.webp"><img src="img/galeri/${d}.webp" width="${o > 1 ? 1920 : 1200}" height="${o > 1 ? 1080 : 1500}" loading="lazy" alt="${ad}"></a><figcaption><b>${ad}</b><br>${yapan}</figcaption></figure>`).join("")}</div>`).join("");
+
+  const serit = (ilk) => Array.from({ length: 6 }, (_, i) => `<img src="img/sofra/kare-${String(ilk + i * 5).padStart(3, "0")}.webp" width="240" height="150" loading="lazy" alt="">`).join("");
+  $("serit1").innerHTML = serit(0);
+  $("serit2").innerHTML = serit(30);
 }
 </script>
 </body>

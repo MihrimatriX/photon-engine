@@ -238,6 +238,7 @@ TEST(Stage4Interop, UsdaExporterHierarchyMaterialsLightsAndTimeSamples) {
     EXPECT_NE(usda.find("ShapingAPI"), std::string::npos);
     EXPECT_NE(usda.find("def DistantLight"), std::string::npos);
     EXPECT_NE(usda.find("def DomeLight"), std::string::npos);
+    EXPECT_NE(usda.find("float xformOp:rotateY = 90\n"), std::string::npos); // motorun 0°'si USD kubbesinin 90°'si
     EXPECT_NE(usda.find("def Camera"), std::string::npos);
 
     const fs::path outPath = stage4TmpDir() / "scene_export.usda";

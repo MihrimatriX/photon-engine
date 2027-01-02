@@ -468,12 +468,17 @@ void writeLights(std::ostringstream& oss, const ProjectData& data) {
             writeIndent(oss, 3);
             oss << "token inputs:texture:format = \"latlong\"\n";
         }
-        if (std::abs(data.environment.rotationDeg) > 1e-4f) {
+        // USD kubbesinin sıfırı motorunkinden 90° kaymıştır (usd_loader'daki dönüşümün tersi); aynalı
+        // ortam x'te −1 ölçekle yazılır.
+        writeIndent(oss, 3);
+        oss << "float xformOp:rotateY = " << fmtFloat(90.0f - data.environment.rotationDeg) << "\n";
+        if (data.environment.mirrored) {
             writeIndent(oss, 3);
-            oss << "float xformOp:rotateY = " << fmtFloat(data.environment.rotationDeg) << "\n";
-            writeIndent(oss, 3);
-            oss << "uniform token[] xformOpOrder = [\"xformOp:rotateY\"]\n";
+            oss << "float3 xformOp:scale = (-1, 1, 1)\n";
         }
+        writeIndent(oss, 3);
+        oss << "uniform token[] xformOpOrder = [\"xformOp:rotateY\"" << (data.environment.mirrored ? ", \"xformOp:scale\"" : "")
+            << "]\n";
         writeIndent(oss, 2);
         oss << "}\n";
     }

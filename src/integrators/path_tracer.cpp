@@ -84,8 +84,45 @@ struct MediumStack {
             --n;
             return;
         }
+        // Sıvı–cam arayüzü: kadehteki sıvı, havaya ve cama bakan yüzlerinde farklı kırılma indisli iki
+        // malzemeyle kapanır. Birinden girip ötekinden çıkan ışın aynı ortamdan çıkmıştır.
+        const Medium* med = m->interiorMedium();
+        for (int i = n - 1; med && i >= 0; --i) {
+            if (!e[i].medium || !(*e[i].medium == *med)) continue;
+            for (int j = i; j < n - 1; ++j) e[j] = e[j + 1];
+            --n;
+            return;
+        }
     }
 };
+
+/// Kir / aşınma katmanını seçer (SurfaceDirt). Kapsama = isabet olasılığı: kir için dışarıya, aşınma için
+/// cismin içine atılan kısa ışınlardan biri yarıçap içinde yüzeye çarparsa katman o örnekte görünür. Uzaklık
+/// düzgün dağılımla kısaltılır, böylece katman yarıçapa doğru yumuşakça söner.
+uint8_t pickSurfaceLayer(const Scene& scene, const SurfaceInteraction& isect, const SurfaceDirt& d, Sampler& sampler,
+                         float rayTime) {
+    // Kapalı cam cisimde içeriden çarpan ışın da dış yüzeyin kirini görür.
+    const Vec3f N = isect.material->isVolumeBoundary() && !isect.frontFace ? -isect.normal : isect.normal;
+    const Frame frame(N);
+    const auto nearby = [&](float radius, float side) {
+        bool found = false;
+        for (int i = 0; i < 3 && !found; ++i) {
+            const Vec3f dir = (frame.toWorld(cosineSampleHemisphere(sampler.get2D())) * side).normalized();
+            Ray r(spawnOrigin(isect, dir), dir, 0.0f, radius * sampler.get1D());
+            r.time = rayTime;
+            r.visibilityMask = VisShadow;
+            found = scene.intersectAny(r);
+        }
+        return found;
+    };
+    if (d.wearAmount > 0.0f && sampler.get1D() < d.wearAmount && nearby(d.wearRadius, -1.0f)) return 2;
+    if (d.amount > 0.0f) {
+        const float up = std::clamp(N.y, 0.0f, 1.0f);
+        const float w = d.amount * isect.material->surfaceDirtMask(isect) * lerp(1.0f, up * up, d.settle);
+        if (sampler.get1D() < w && (d.radius <= 0.0f || nearby(d.radius, 1.0f))) return 1;
+    }
+    return 0;
+}
 
 Color3f expNeg(const Color3f& sigma, float t) {
     return Color3f(std::exp(-sigma.r * t), std::exp(-sigma.g * t), std::exp(-sigma.b * t));
@@ -781,6 +818,11 @@ Color3f PathTracer::Li(const Ray& ray, const Scene& scene, Sampler& sampler, Pri
                 credit(LightPass::Background, added);
                 creditGroup(bgGroupIdx, added);
                 break;
+            }
+
+            if (const SurfaceDirt* dirt = isect.material ? isect.material->surfaceDirt() : nullptr) {
+                isect.surfaceLayer = pickSurfaceLayer(scene, isect, *dirt, sampler, ray.time);
+                if (cameraRay && primary) primary->isect.surfaceLayer = isect.surfaceLayer; // albedo geçişi de kiri görsün
             }
 
             if (isect.material) {

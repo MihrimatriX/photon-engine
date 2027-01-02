@@ -9,10 +9,11 @@ Offline-friendly content for the desktop app. Paths are resolved relative to thi
 | `materials/*.json` | Disney PBR material presets. Two-digit names (`10_…`) are hand-made; `<n>g_…` / `<n>h_…` are written by `scripts/gen_material_library.py` (re-run it after editing the lists; it deletes and rewrites only its own files). `"tags"` holds English search words. |
 | `environments/*.json` | Procedural / HDR environment entries |
 | `studios/*.json` | Camera + light + env packs |
+| `scenes/` | Sample scenes of the start screen as self-contained `.photonpack` files, written by `bench/gallery/ornekler.py`. They open untitled, so saving never overwrites them. CC0 content only; sources in `docs/THIRD_PARTY.md` |
 | `models/` | Built-in sample meshes and the products of the showcase scene |
 | `textures/` | CC0 texture sets (Poly Haven) and the printed labels of the showcase products |
 | `thumbs/` | Pre-rendered material thumbnails, so the library is filled on first launch. Rebuild with `photon_app --bake-thumbs` after changing a preset; a stale file is ignored and rendered again. |
-| `branding/` | App icon and logo, written by `scripts/gen_brand.ps1` |
+| `branding/` | App icon and logo, written by `scripts/gen_brand.ps1`; `demo_*.jpg` are the start screen pictures of the sample scenes |
 
 ## Sample models (`models/`)
 
@@ -31,7 +32,7 @@ All meshes below are **procedurally generated in-repo** (no third-party download
 
 In the app:
 
-1. Start screen (**Yardım → Başlangıç ekranı**) or **Dosya → Örnek sahneler**: *Kozmetik vitrini* (showcase products), *Malzeme küreleri* (stand and spheres), *Cornell kutusu*
+1. Start screen (**Yardım → Başlangıç ekranı**) or **Dosya → Örnek sahneler**: *Sofra* (wine glass, candle, fruit; caustics on), *Oyuncak araba*, *Mikroskop*, *Çilekli pasta*, *Çay takımı*, *Kozmetik vitrini* (showcase products), *Malzeme küreleri* (stand and spheres), *Cornell kutusu*
 2. **Kütüphane → Model**: drag a sample model into the viewport
 
 ## User materials

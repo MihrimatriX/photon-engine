@@ -81,4 +81,13 @@ fs::path userDataDir() {
     return base;
 }
 
+std::filesystem::path packageRootOf(const std::filesystem::path& file) {
+    std::error_code ec;
+    for (std::filesystem::path dir = file.parent_path(); !dir.empty(); dir = dir.parent_path()) {
+        if (std::filesystem::is_regular_file(dir / kPackageMarker, ec)) return dir;
+        if (dir == dir.parent_path()) break;
+    }
+    return {};
+}
+
 } // namespace photon

@@ -200,7 +200,16 @@ Her çalışma oturumunun sonunda iki şey güncellenir: aşağıdaki "Kaldığ�
   - Neden: Gezgin'den sürüklerken ImGui'nin imleci -FLT_MAX'tır, `processDrops` ise `NewFrame`'den önce `io.MousePos` okuyordu; atölyeye ya da yuvaya bırakılan dosya hiç tanınmıyor, seçili parçanın taban rengine gidiyordu. Duman testleri olayı doğrudan `onDrop`'a verdiği için görmemişti; `FileDrag::simulate` artık Windows'un nesnesini (CF_HDROP) kayıtlı hedefe verir.
   - Aynı oturumda bulunan eski hata: atölye odaktayken viewport'un durması GPU ton eşlemede çalışmıyordu (`m_viewTex` boş kalıyor).
   - Tuzak: `SHCreateDataObject`'e klasörsüz tam PIDL verilince CF_HDROP boş gelir; `IShellItemArray` → `BHID_DataObject` kullan.
+- **2027-01-01 (oturum 22, dal `nihai-surum`):**
+  - Kullanıcı: "en nihai hali", kendiliğinden sürüm, daha iyi sayfa, gerçekçiliğin kanıtı, taşınabilir sahne, kostik / kir / parmak izi sınayan ayrıntılı sahne.
+  - **Sürüm:** main'e birleşen iş pakete giren bir dosyayı değiştirdiyse sürüm numarası commit başlıklarından hesaplanır ve yayımlanır (`scripts/release.py`, `windows.yml`).
+  - **Paket:** `.photonpack` başka bilgisayarda arayüzsüz render edilir (`--pack`, `--info`, `--frames`, `--resume`, `--video`); yabancı paket kendi klasörünün dışındaki dosyaya ulaşamaz.
+  - **Kostik:** GPU'da ilerlemeli foton haritası. CPU'da yok (taslağı: `path_tracer.cpp` Li döngüsünde toplama, `renderer.cpp` parça döngüsünde foton atma).
+  - **Kir ve aşınma**, camla ortak yüzeyli sıvılar; GPU'da gölge terminatörü ve siluet düzeltmesi (CPU'nun ön/arka kararı artık geometrik normalden).
+  - **Kanıt:** `bench/photo` (gerçek fotoğraf ↔ render; kupa 22,9 dB, elma ve oyun kolu fotoğraftan parlak), `bench/gallery` (ücretsiz sahneler, sofra, film).
+  - Tuzaklar: foton haritalı sahnede 8 GB kartta aynı anda ikiden fazla render süreci belleği doldurup hepsini durdurur. Media Foundation'ın `MF_MPEG4SINK_MOOV_BEFORE_MDAT` ayarı bozuk MP4 üretir; dizin elle başa alınır. HDRI arka planı aynalıydı (düzeldi).
 - **Sıradaki adımlar:**
+  - CPU'da kostik foton haritası; elma ve oyun kolundaki parlaklık farkı (tek pürüzlülük yetmiyor, doku olarak kestirim).
   - Adım 4 sürüyor: STEP/IGES, Rhino .3dm, varyasyonlar, etiketler, malzeme şablonları ve patlatılmış görünüm tamam; kütüphane büyütme (F4.30) yapıldı; sıradaki adaylar: ilk açılışta örnek sahne + kısa rehber, ürün sunum kamera hazırları / turntable sihirbazı. CAD'de kalanlar F4.20, varyasyonlarda F4.23, etiketlerde F4.25, şablonlarda F4.27, patlatmada F4.29, kütüphanede F4.31.
   - Adım 2 tamam (OpenUSD, şekilli ışıklar, MaterialX, OCIO/ACES 2, glTF, OpenVDB, Hydra). Adım 3 (GPU hızı) donanım yükseltmesinden sonra. Hydra'da kalanlar F7.24. glTF'te kalanlar F7.20 (KTX2, emisyon dokusu, varyant seçimi, animasyon). MaterialX'te kalanlar F7.17 (3B düğümler için vuruş başına değerlendirme), renk yönetiminde kalanlar F7.19 (cICP/ICC, ACEScg render uzayı). Mesh yayıcılar hâlâ çift yüzlü.
   - GPU'da kalan malzeme özellikleri (F9.11): anizotropi, normal haritası, ince film, pullar, SSS.
@@ -210,7 +219,6 @@ Her çalışma oturumunun sonunda iki şey güncellenir: aşağıdaki "Kaldığ�
   - Pullar ve kutu eşleme dünya uzayında (nesne hareket edince kayar) → nesne uzayı.
   - Tutamaç sürüklenirken Esc ile iptal (şimdilik Ctrl+Z).
   - Kurulum paketi (Inno Setup, makinede yok), kod imzalama, log + çökme dökümü.
-  - `v0.5.0` etiketi ile GitHub Release yayımlama.
   - TODO(human) öğrenme maddeleri önceki oturumda kullanıcı isteğiyle tamamlandı; istenirse ilgili fonksiyonlar egzersiz olarak yeniden boşaltılabilir.
 
 ## Kaynaklar (CG/CGI pipeline)

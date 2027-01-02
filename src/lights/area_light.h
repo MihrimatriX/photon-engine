@@ -104,6 +104,8 @@ public:
     bool bounds(LightBounds& out) const override;
 
     const Color3f& radiance() const { return m_radiance; }
+    /// Emisyon dokusu üçgenin örneklenen her noktasında siyah: radiance() yalnız budanmasın diye konan tabandır.
+    bool looksDark() const { return m_looksDark; }
     float area() const { return m_area; }
     const Vec3f& p0() const { return m_p0; }
     const Vec3f& p1() const { return m_p1; }
@@ -117,6 +119,7 @@ private:
     Vec2f m_uv0{0.0f}, m_uv1{0.0f}, m_uv2{0.0f};
     const Material* m_material = nullptr;
     float m_area = 0.0f;
+    bool m_looksDark = false;
 };
 
 } // namespace photon

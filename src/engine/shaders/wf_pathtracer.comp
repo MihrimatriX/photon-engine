@@ -23,7 +23,7 @@ struct GpuPathState {
     vec4 lastNorm_rng;
     vec4 firstLobe0;
     vec4 firstLobe1;
-    vec4 firstLobe2;
+    vec4 firstLobe2; // w=uintBits: 1 kostik zincirindeyiz, 2 yolda fotonlardan beslenen yüzey var
     uvec4 media; // x=Rus ruleti için geçilen kırılmaların η² çarpımı (floatBits), yz=ortam yığını (pt_media.glsl),
                  // w=yolun dalga boyu (floatBits, nm; 0 = RGB)
 };
@@ -167,6 +167,27 @@ void insertCryptoGlobal(uint baseSlot, float h) {
     if (v1.w == 0.0) { v1.z = h; v1.w = 1.0; outPasses[baseSlot + 1u] = v1; return; }
 }
 
+// Yüzeyin fotonlardan aldığı kostik ışığı görüntüye ve geçişlere ekler (dolaylı ışık geçişleri).
+void addCaustics(ResolvedMat rm, vec3 wo, SurfHit sh, vec3 throughput, uint depth, uint diffBounces, uint pixIdx, GpuPathState st) {
+    uint nGroups = passGroupCount();
+    float clampInd = u.camVert_clamp.w;
+    for (int g = nGroups > 0u ? 0 : -1; g < int(nGroups); ++g) {
+        vec3 fd, fs, ft;
+        vec3 c = throughput * gatherCaustics(rm, wo, sh, pc.sampleIdx, depth, g, fd, fs, ft);
+        if (maxComp(c) <= 0.0) continue;
+        float k = 1.0;
+        if (diffBounces >= 1u && clampInd > 0.0) k = clampInd / max(clampInd, maxComp(c));
+        outBeauty[pixIdx].rgb += c * k;
+        if (g >= 0) outPasses[groupSlot(pixIdx, uint(g))].rgb += c * k;
+        if (u.flags.y == 1u) {
+            uint passBase = pixIdx * PASS_STRIDE;
+            outPasses[passBase + 1u].rgb += depth == 0u ? throughput * fd * k : c * st.firstLobe0.rgb * k;
+            outPasses[passBase + 3u].rgb += depth == 0u ? throughput * fs * k : c * st.firstLobe1.rgb * k;
+            outPasses[passBase + 5u].rgb += depth == 0u ? throughput * ft * k : c * st.firstLobe2.rgb * k;
+        }
+    }
+}
+
 void main() {
     uint i = queueIndex();
     uint activeCount = wfCounters[pc.pingPong];
@@ -201,6 +222,8 @@ void main() {
     uvec2 mediumStack = st.media.yz;
     float lambda = uintBitsToFloat(st.media.w);
     uint rayVis = rw.meta.y;
+    bool caustics = (u.extra.z & FEAT_CAUSTICS) != 0u;
+    uint caustic = floatBitsToUint(st.firstLobe2.w); // 1 = son mat yüzeyden beri yalnız kostik cisimler, 2 = öyle bir yüzey var
 
     bool wantAovs = u.flags.x != 0u;
     bool wantPasses = u.flags.y == 1u;
@@ -230,6 +253,7 @@ void main() {
             prevSlot = 0u;
             rayVis = VIS_DIFFUSE;
             diffBounces = min(diffBounces + events, 255u);
+            caustic = 0u;
         }
     }
 
@@ -316,6 +340,7 @@ void main() {
                 throughput /= pRR;
             }
             st.throughput_t = vec4(throughput, rayTime);
+            st.firstLobe2.w = 0.0;
             st.radiance_pdf.w = phasePdf;
             uint newFlags = (firstSeg ? 4u : 0u) | (min(depth + 1u, 255u) << 8u) | (min(diffBounces + 1u, 255u) << 16u);
             st.lastPos_spec = vec4(vp, uintBitsToFloat(newFlags));
@@ -351,7 +376,7 @@ void main() {
                     if (nGroups > 0u) outPasses[groupSlot(pixIdx, backgroundGroup())].rgb += c;
                 }
             }
-        } else if (hasEnv) {
+        } else if (hasEnv && (caustic & 1u) == 0u) {
             vec3 Le = evalEnvironment(rd);
             float w = 1.0;
             if (!specBounce) {
@@ -412,7 +437,7 @@ void main() {
         return;
     }
 
-    ResolvedMat rm = resolveMaterial(sh.matIdx, sh, wo);
+    ResolvedMat rm = resolveMaterial(sh.matIdx, sh, wo, rayTime, rng);
 
     if (firstSeg) {
         firstSeg = false;
@@ -432,7 +457,7 @@ void main() {
     // Yayıcı isabeti
     if (max(rm.emission.r, max(rm.emission.g, rm.emission.b)) > 0.0) {
         bool linked = (depth == 0u) || (sh.emitterIdx < 0) || isLightLinked(uint(sh.emitterIdx), prevSlot);
-        if (linked) {
+        if (linked && !((caustic & 1u) != 0u && sh.emitterIdx >= 0)) {
             float w = 1.0;
             if (!specBounce && sh.emitterIdx >= 0) {
                 float lPdf = lightPdfHit(uint(sh.emitterIdx), lastPoint, sh.p) *
@@ -467,9 +492,19 @@ void main() {
     if (depth >= u.counts.w) return;
     applyDispersion(sh.matIdx, rm, lambda, throughput, rng);
 
+    bool thinGlass = rm.type == 2u && rm.thinWalled;
+    if (caustics && !thinGlass) {
+        if (isCausticCaster(rm)) {
+            caustic |= caustic >> 1u;
+        } else {
+            caustic = 2u;
+            addCaustics(rm, wo, sh, throughput, depth, diffBounces, pixIdx, st);
+        }
+    }
+
     // NEE gölge ışınını ShadowQueue'ya it
     bool deltaMat = isMatDelta(rm);
-    if (totalLights > 0u && !deltaMat) {
+    if (totalLights > 0u && !deltaMat && ((caustic & 1u) == 0u || thinGlass)) {
         LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, false, rng);
         if (ls.valid) {
             vec3 fT, fd, fsp, ftr;
@@ -514,6 +549,13 @@ void main() {
         throughput *= bs.sssWeight;
         if (!isFiniteVec3(throughput)) return;
         if (!randomWalkSubsurfaceGpu(sh, bs.wi, rm.baseColor, rayTime, rng, throughput)) return;
+        if (caustics) {
+            ResolvedMat white = rm;
+            white.type = 1u;
+            white.baseColor = vec3(1.0);
+            caustic = 2u;
+            addCaustics(white, sh.n, sh, throughput, depth, diffBounces, pixIdx, st);
+        }
         // Çıkış köşesinde beyaz Lambert NEE + sonraki sekme
         if (totalLights > 0u) {
             LightSampleGpu ls = sampleOneLight(sh.p, sh.n, sh.linkSlot, false, rng);
@@ -562,6 +604,7 @@ void main() {
         throughput *= bs.f * (abs(dot(bs.wi, sh.n)) / bs.pdf);
         if (!isFiniteVec3(throughput)) return;
     } else {
+        if (thinGlass) caustic = 0u; // fotonlar ince camdan yalnız düz geçer
         if (wantPasses && depth == 0u) {
             st.firstLobe0.rgb = bs.lobeFrac0;
             st.firstLobe1.rgb = bs.lobeFrac1;
@@ -598,6 +641,7 @@ void main() {
     uint newFlags = (specBounce ? 1u : 0u) | (camRay ? 2u : 0u) | (firstSeg ? 4u : 0u) |
                     (min(depth, 255u) << 8u) | (min(diffBounces, 255u) << 16u) | ((prevSlot & 0xFFu) << 24u);
     st.media = uvec4(floatBitsToUint(rrEta), mediumStack, floatBitsToUint(lambda));
+    st.firstLobe2.w = uintBitsToFloat(caustic);
     st.lastPos_spec = vec4(lastPoint, uintBitsToFloat(newFlags));
     st.lastNorm_rng = vec4(lastNormal, uintBitsToFloat(rng));
     wfPaths[pixIdx] = st;

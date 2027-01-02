@@ -737,6 +737,16 @@ void Application::drawEnvironmentProps() {
                     e.rotationDeg = rot;
                     changed = interactive = true;
                 }
+                if (!e.hdrPath.empty()) {
+                    ui::Prop("Yatay çevir", "HDRI'nin aynadaki hâli. Kapalıyken yazılar ve tabelalar düz okunur; eski "
+                                            "sürümlerde kaydedilen projeler görünümleri değişmesin diye açık gelir.");
+                    bool flip = e.mirrored;
+                    if (ui::Toggle("envflip", &flip)) {
+                        undoPoint(*this, ImGui::GetID("envflip"));
+                        e.mirrored = flip;
+                        changed = true;
+                    }
+                }
             }
             if (e.kind == EnvironmentDesc::Kind::Image && e.hdrPath.empty()) {
                 ui::Prop("Gökyüzü");
@@ -1452,6 +1462,8 @@ void Application::drawImageSettings() {
                                        "(fiziksel olarak doğru); 5–20 arası kostik gürültüsünü bastırır");
             ui::SliderF("##clamp", &m_s.settings.clampIndirect, 0.0f, 100.0f, m_s.settings.clampIndirect > 0.0f ? "%.1f" : "kapalı",
                         ImGuiSliderFlags_Logarithmic);
+            ui::Prop("Kostikler", "Camın, suyun ve metalin çevresine düşürdüğü ışık desenleri, foton haritasıyla");
+            ui::Toggle("ca", &m_s.settings.caustics);
             ui::Prop("Path Guiding", "SD-Tree (Müller 2017) yol kılavuzluğu: zor dolaylı ışık ve kostiklerde gürültüyü azaltır");
             ui::Toggle("pg", &m_s.settings.pathGuiding);
             ui::Prop("GPU yürütme modu", "Vulkan yürütme stratejisi: Otomatik donanıma göre en hızlı yolu seçer");

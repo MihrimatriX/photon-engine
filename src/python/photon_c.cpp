@@ -110,7 +110,7 @@ struct PhotonScene {
 
 extern "C" {
 
-PHOTON_C_API const char* photon_version(void) { return "0.5.1"; }
+PHOTON_C_API const char* photon_version(void) { return PHOTON_VERSION; }
 
 PHOTON_C_API const char* photon_last_error(void) { return gLastError.c_str(); }
 
@@ -259,7 +259,7 @@ PHOTON_C_API int photon_scene_set_environment_hdr(PhotonScene* scene,
     clearError();
     if (!scene || !hdrPath || !hdrPath[0]) return fail("photon_scene_set_environment_hdr: geçersiz yol");
     try {
-        auto img = scene->envCache.get(hdrPath);
+        auto img = scene->envCache.get(hdrPath, true);
         if (!img || img->width() <= 0 || img->height() <= 0) return fail(std::string("HDR ortam yüklenemedi: ") + hdrPath);
         scene->overrideEnv = std::make_shared<EnvironmentLight>(
             img, rotationDeg * DEG_TO_RAD, std::max(0.0f, intensity));

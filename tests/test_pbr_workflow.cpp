@@ -731,3 +731,24 @@ TEST(OwnMaps, KnowsImageFiles) {
     for (const char* f : {"a.png", "a.JPG", "a.tif", "a.TIFF", "a.psd", "a.exr", "a.hdr", "a.webp", "a.tga"}) EXPECT_TRUE(isImageFile(f)) << f;
     for (const char* f : {"a.obj", "a", "png", "a.png.txt", ".png/a"}) EXPECT_FALSE(isImageFile(f)) << f;
 }
+
+// Kir ve aşınma ayarları ile maskesi dosyaya yazılıp aynen okunur; eski dosyada katman yoktur.
+TEST(PbrWorkflow, DirtSurvivesSaving) {
+    MaterialPreset p;
+    p.pbr.dirt.amount = 0.6f;
+    p.pbr.dirt.color = Color3f(0.1f, 0.2f, 0.3f);
+    p.pbr.dirt.radius = 0.0f;
+    p.pbr.dirt.settle = 0.25f;
+    p.pbr.dirt.wearAmount = 0.4f;
+    p.pbr.dirt.wearMetallic = 0.0f;
+    p.pbr.dirtMask = {"", MapChannel::G, true};
+    nlohmann::json j;
+    presetAdvancedToJson(p, j);
+    MaterialPreset back;
+    presetAdvancedFromJson(j, back);
+    EXPECT_EQ(back.pbr, p.pbr);
+
+    nlohmann::json plain;
+    presetAdvancedToJson(MaterialPreset{}, plain);
+    EXPECT_FALSE(plain.contains("pbr"));
+}

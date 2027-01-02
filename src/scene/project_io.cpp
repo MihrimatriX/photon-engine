@@ -17,6 +17,7 @@
 #include "scene/camera_animation.h"
 #include "scene/mesh_binary.h"
 #include "scene/model_import.h"
+#include "scene/project_camera.h"
 #include "scene/material_graph.h"
 #include "scene/material_library.h"
 #include "materials/disney.h"
@@ -45,6 +46,25 @@ namespace fs = std::filesystem;
 
 // ponytail: 512 MB üstü proje reddedilir (yerinde geometri gömülen dev projeler için sınır).
 constexpr uintmax_t kMaxProjectBytes = 512ull * 1024ull * 1024ull;
+
+// İç içe geçme sınırı: yükleme özyinelemelidir, sınırsız derinlik yığını taşırıp programı kapatırdı.
+constexpr int kMaxJsonDepth = 1024;
+
+bool tooDeep(const std::string& text) {
+    int depth = 0;
+    bool quoted = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quoted) {
+            if (c == '\\') ++i;
+            else if (c == '"') quoted = false;
+        } else if (c == '"') quoted = true;
+        else if (c == '{' || c == '[') {
+            if (++depth > kMaxJsonDepth) return true;
+        } else if (c == '}' || c == ']') --depth;
+    }
+    return false;
+}
 
 json vec3(const Vec3f& v) { return json::array({v.x, v.y, v.z}); }
 json col3(const Color3f& c) { return json::array({c.r, c.g, c.b}); }
@@ -83,9 +103,17 @@ struct PathMap {
     }
 };
 
+/// Paket okunurken doğru: başkasından gelen dosya bu bilgisayarın ya da ağın dosyalarını açtıramasın.
+thread_local bool t_confined = false;
+
 std::string resolvePath(const std::string& p, const fs::path& base) {
     if (p.empty()) return p;
     fs::path fp = pathFromUtf8(p);
+    if (t_confined) {
+        const fs::path rel = fp.lexically_normal();
+        // Klasörün dışını gösteren yol eksik dosya sayılır; adı uyarıda görünür.
+        if (rel.has_root_path() || *rel.begin() == "..") return pathToUtf8(base / "eksik" / rel.filename());
+    }
     if (fp.is_absolute()) return p;
     return pathToUtf8((base / fp).lexically_normal());
 }
@@ -276,6 +304,7 @@ std::shared_ptr<Material> materialFromJsonBody(const json& j, const fs::path& ba
     if (auto maps = j.find("maps"); maps != j.end() && maps->is_object())
         for (auto& [key, map] : presetMapSlots(files))
             if (auto it = maps->find(key); it != maps->end() && it->is_string()) *map = resolvePath(it->get<std::string>(), base);
+            else *map = resolvePath(*map, base);
     d->setPbrMaps(files.pbr); // haritalardan önce: kanal seçimi yüklemede uygulanır
     if (!files.albedoMap.empty()) d->setAlbedoMap(files.albedoMap);
     if (!files.normalMap.empty()) d->setNormalMap(files.normalMap);
@@ -595,6 +624,12 @@ void rebuildSourceChildren(const json& children, SceneNode& parent,
 }
 
 std::unique_ptr<SceneNode> sourceGroupFromJson(const json& j, LoadCtx& ctx) {
+    // savePackage kaynak model yazmaz, geometri paketin içindedir. Bağlı model bir Maya ya da 3ds Max dosyası
+    // olabilir; onu açmak o programı, dosyadaki betiklerle birlikte, başkasının isteğiyle çalıştırmak olurdu.
+    if (t_confined) {
+        ctx.warnings.push_back("Paketteki kaynak model bağlantısı açılmadı: " + j.value("name", std::string("adsız")));
+        return nullptr;
+    }
     const std::string src = resolvePath(j.value("source", std::string()), ctx.base);
     std::string err;
     ModelImportOptions options;
@@ -802,6 +837,7 @@ json environmentJson(const EnvironmentDesc& e, const PathMap& paths) {
     j["zenith"] = col3(e.zenith);
     j["horizon"] = col3(e.horizon);
     j["rotation"] = e.rotationDeg;
+    j["mirrored"] = e.mirrored;
     j["intensity"] = e.intensity;
     if (e.mixGain != 1.0f) j["mixGain"] = e.mixGain;
     const char* mode = e.background.mode == Background::Mode::Color ? "color"
@@ -827,6 +863,7 @@ EnvironmentDesc environmentFromJson(const json& j, const fs::path& base) {
     e.zenith = readCol3(j, "zenith", e.zenith);
     e.horizon = readCol3(j, "horizon", e.horizon);
     e.rotationDeg = j.value("rotation", 0.0f);
+    e.mirrored = j.value("mirrored", true); // alan yoksa eski proje: bugünkü görünümü korunur
     e.intensity = j.value("intensity", 1.0f);
     e.mixGain = std::max(0.0f, j.value("mixGain", 1.0f));
     if (auto b = j.find("background"); b != j.end() && b->is_object()) {
@@ -885,6 +922,7 @@ std::string projectJsonText(const SceneGraph& graph, const ProjectData& data, co
     json root;
     root["format"] = "photon-project";
     root["version"] = 2;
+    root["writer"] = "PhotonEngine " PHOTON_VERSION; // bilgi için (photon_render --info); biçim sürümü "version"
     root["camera"] = data.camera;
     root["render"] = data.render;
     root["environment"] = environmentJson(data.environment, ctx.paths);
@@ -967,12 +1005,12 @@ bool saveProject(const std::string& path, const SceneGraph& graph, const Project
 
 bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneGraph& graph,
                      ProjectData& data, std::string* error) {
-    json root = json::parse(text, nullptr, false);
+    json root = tooDeep(text) ? json(json::value_t::discarded) : json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object()) {
         if (error) *error = "Geçersiz proje dosyası (JSON okunamadı)";
         return false;
     }
-    if (root.value("version", 0) < 2) {
+    if (const auto v = root.find("version"); v == root.end() || !v->is_number() || v->get<double>() < 2.0) {
         if (error) *error = "Eski proje biçimi (sürüm 1) desteklenmiyor";
         return false;
     }
@@ -987,6 +1025,7 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
         data = ProjectData{};
         data.camera = root.value("camera", json::object());
         data.render = root.value("render", json::object());
+        if (auto w = root.find("writer"); w != root.end() && w->is_string()) data.writer = w->get<std::string>().substr(0, 100);
         if (root.contains("environment")) data.environment = environmentFromJson(root["environment"], ctx.base);
         for (const auto& l : root.value("lights", json::array())) data.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));
         data.cameraTracks.clear();
@@ -1018,6 +1057,14 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
                 if (node(e, uid) && e[1].is_boolean()) lk.visibility.emplace_back(uid, e[1].get<bool>());
             }
             lk.camera = lj.value("camera", json::object());
+            try {
+                OrbitCamera probe;
+                readCamera(lk.camera, probe);
+            } catch (const json::exception&) { // varyasyon uygulanırken değil burada yakalanır
+                lk.camera = json::object();
+                lk.parts = static_cast<uint8_t>(lk.parts & ~Look::Camera);
+                ctx.warnings.push_back("Varyasyonun kamerası okunamadı: " + lk.name);
+            }
             if (auto ej = lj.find("environment"); ej != lj.end() && ej->is_object())
                 lk.environment = environmentFromJson(*ej, ctx.base);
             for (const auto& l : lj.value("lights", json::array())) lk.lights.push_back(lightFromJson(l, ctx.base, ctx.uidRemap));
@@ -1043,7 +1090,11 @@ bool loadProjectJson(const std::string& text, const std::string& baseDir, SceneG
     return true;
 }
 
-bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data, std::string* error) {
+bool loadProject(const std::string& path, SceneGraph& graph, ProjectData& data, std::string* error, bool confined) {
+    struct Confine {
+        explicit Confine(bool on) { t_confined = on; }
+        ~Confine() { t_confined = false; }
+    } confine(confined);
     const fs::path file = pathFromUtf8(path);
     std::error_code ec;
     const auto size = fs::file_size(file, ec);

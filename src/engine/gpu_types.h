@@ -44,6 +44,8 @@ struct alignas(16) GpuUniforms {
 };
 constexpr uint32_t kGpuFeatureMedia = 1u;      ///< iç ortamı (soğurma, saçılma) olan cam var
 constexpr uint32_t kGpuFeatureDispersion = 2u; ///< dispersiyonlu cam var
+constexpr uint32_t kGpuFeatureDirt = 4u;       ///< kirli ya da kenarı aşınmış malzeme var
+constexpr uint32_t kGpuFeatureCaustics = 8u;   ///< kostik fotonları açık (pt_caustics.glsl)
 constexpr uint32_t kGpuMatMedium = 128u;       ///< GpuMaterial::emit_flags: iç ortam var
 constexpr uint32_t kGpuMatScatter = 256u;      ///< GpuMaterial::emit_flags: iç ortam saçılıyor
 static_assert(sizeof(GpuUniforms) == 22 * 16, "GpuUniforms layout");
@@ -107,8 +109,12 @@ struct alignas(16) GpuMaterial {
     Vec4 specF_sheenTex;  ///< rgb=yansıma rengi çarpanı (S/G), w=intBitsToFloat(kumaş rengi dokusu)
     Vec4 tex2;            ///< intBitsToFloat: x=AO, y=kabartma normali, z=vernik, w=vernik pürüzlülüğü
     Vec4 tex3;            ///< intBitsToFloat: x=geçirgenlik, y=yansıma gücü, z=yüzey altı, w=anizotropi
+    Vec4 dirtCol_amount;  ///< rgb=kir rengi, w=miktar (0 = yok)
+    Vec4 dirtParams;      ///< x=pürüzlülük, y=yarıçap, z=üste çökme, w=intBitsToFloat(maske dokusu)
+    Vec4 wearCol_amount;  ///< rgb=aşınmanın altındaki renk, w=miktar (0 = yok)
+    Vec4 wearParams;      ///< x=pürüzlülük, y=yarıçap, z=metallik, w=0
 };
-static_assert(sizeof(GpuMaterial) == 22 * 16, "GpuMaterial layout");
+static_assert(sizeof(GpuMaterial) == 26 * 16, "GpuMaterial layout");
 
 /// binding = 4 (SSBO): Işık kaynağı. Tür (pos_type.w & 0xFF) ve alanların anlamı:
 ///   0 dikdörtgen: pos = köşe, u/v kenarlar, u.w alan, v.w 1 = tek yüzlü, norm = normal
@@ -234,6 +240,13 @@ struct alignas(16) GpuLightNode {
     int32_t link[4] = {-1, -1, 0, 0}; ///< ikinci çocuk, yaprakta ışık sırası, iki yüzlü, boş
 };
 static_assert(sizeof(GpuLightNode) == 64, "GpuLightNode layout");
+
+/// binding = 28 (SSBO): Kostik fotonu (pt_caustics.glsl). binding = 27 hücre başına iki uint'tir: ilk foton + 1, sayı.
+struct alignas(16) GpuCausticPhoton {
+    Vec4 p_next; ///< xyz=konum, w=uintBitsToFloat(aynı hücredeki sonraki foton + 1)
+    UVec4 data;  ///< yön, normal + cisim sayısı + ışık grubu, akı (floatBits), renk
+};
+static_assert(sizeof(GpuCausticPhoton) == 32, "GpuCausticPhoton layout");
 
 /// binding = 24 (SSBO): GPU etiket (logo/çıkartma) izdüşümü (F4.25: Planar, Cylindrical, Spherical).
 struct alignas(16) GpuLabel {

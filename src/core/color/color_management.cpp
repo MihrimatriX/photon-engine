@@ -2,11 +2,15 @@
 #include "core/color/color_management.h"
 #include "core/color/transfer.h"
 #include "core/image/tone_mapping.h"
+#include "core/platform/path.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -152,6 +156,41 @@ std::string workingSpaceIn(const OCIO::ConstConfigRcPtr& cfg) {
     }
 }
 
+/// Paketle gelen yapılandırmanın dosya erişimi: LUT'lar yalnız paketin klasöründen okunur. Yapılandırma başka bir
+/// diski ya da ağ paylaşımını gösterebilir (Windows paylaşıma bağlanırken kullanıcının kimliğini gönderir).
+/// Dışarıyı gösteren yolda boş dönmek yetmez, OCIO mutlak yolu o zaman diskte arar; istisna işlemi keser.
+class ConfinedFiles final : public OCIO::ConfigIOProxy {
+public:
+    ConfinedFiles(std::filesystem::path root, OCIO::ConfigIOProxyRcPtr archive) : m_root(std::move(root)), m_archive(std::move(archive)) {}
+
+    std::vector<uint8_t> getLutData(const char* path) const override {
+        const std::filesystem::path file = checked(path);
+        if (m_archive) return m_archive->getLutData(path);
+        std::ifstream in(file, std::ios::binary);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+    }
+    std::string getConfigData() const override { return m_archive ? m_archive->getConfigData() : std::string(); }
+    std::string getFastLutFileHash(const char* path) const override {
+        const std::filesystem::path file = checked(path);
+        if (m_archive) return m_archive->getFastLutFileHash(path);
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(file, ec)) return {};
+        return pathToUtf8(file) + "|" + std::to_string(std::filesystem::file_size(file, ec));
+    }
+
+private:
+    std::filesystem::path checked(const char* path) const {
+        const std::filesystem::path p = pathFromUtf8(path).lexically_normal();
+        const std::filesystem::path file = p.has_root_path() ? p : (m_root / p).lexically_normal();
+        const std::filesystem::path rel = file.lexically_relative(m_root);
+        if (rel.empty() || *rel.begin() == "..")
+            throw OCIO::Exception((std::string("paketin dışındaki dosya açılmadı: ") + path).c_str());
+        return file;
+    }
+    std::filesystem::path m_root;
+    OCIO::ConfigIOProxyRcPtr m_archive; ///< .ocioz kendi arşivinden okur
+};
+
 OCIO::ConstConfigRcPtr openConfig(const std::string& config, std::string& source, std::string& error) {
     std::string path = config;
     if (path.empty()) {
@@ -160,7 +199,15 @@ OCIO::ConstConfigRcPtr openConfig(const std::string& config, std::string& source
     }
     source = path;
     try {
-        return OCIO::Config::CreateFromFile(path.c_str());
+        OCIO::ConstConfigRcPtr cfg = OCIO::Config::CreateFromFile(path.c_str());
+        if (path.rfind("ocio://", 0) == 0) return cfg;
+        std::error_code ec;
+        const std::filesystem::path file = std::filesystem::absolute(pathFromUtf8(path), ec).lexically_normal();
+        if (packageRootOf(file).empty()) return cfg;
+        OCIO::ConfigRcPtr confined = cfg->createEditableCopy();
+        if (!cfg->getConfigIOProxy()) confined->setWorkingDir(pathToUtf8(file.parent_path()).c_str());
+        confined->setConfigIOProxy(std::make_shared<ConfinedFiles>(file.parent_path(), cfg->getConfigIOProxy()));
+        return confined;
     } catch (const OCIO::Exception& e) {
         error = std::string("OCIO yapılandırması okunamadı: ") + e.what();
         return {};

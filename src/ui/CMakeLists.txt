@@ -1,7 +1,5 @@
-# photon_ui — arayüz yardımcıları: tema/fontlar, ortak widget'lar, orbit kamera,
-# yerel dosya diyaloğu. ImGui'ye bağlıdır; motor kodu buna bağlı değildir.
+# photon_ui — arayüz yardımcıları: tema/fontlar, ortak widget'lar, yerel dosya diyaloğu. ImGui'ye bağlıdır; motor kodu buna bağlı değildir.
 add_library(photon_ui STATIC
-    orbit_camera.cpp
     theme.cpp
     brand.cpp
     widgets.cpp

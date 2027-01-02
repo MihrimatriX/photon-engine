@@ -79,6 +79,9 @@ public:
     void setSheenColor(const Color3f& c) { m_sheenColor = c.clamp(0.0f, 1.0f); m_hasSheenColor = true; }
     void clearCustomSheenColor() { m_sheenColor = Color3f(1.0f); m_hasSheenColor = false; }
     bool isVolumeBoundary() const override { return m_specularTransmission > 0.0f; }
+    bool mayCastCaustics() const override;
+    const SurfaceDirt* surfaceDirt() const override { return m_pbr.dirt.any() ? &m_pbr.dirt : nullptr; }
+    float surfaceDirtMask(const SurfaceInteraction& si) const override;
     float refractiveIndex(const SurfaceInteraction&) const override { return m_specularTransmission > 0.0f ? m_ior : 0.0f; }
     void setAnisotropy(float v) { m_anisotropy = std::clamp(v, 0.0f, 1.0f); }
     void setSheen(float v) { m_sheen = std::clamp(v, 0.0f, 1.0f); }
@@ -277,7 +280,9 @@ private:
         bool toNormal = false;
         bool plain() const { return channel == MapChannel::Auto && !invert && !toNormal; }
     };
-    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe = {});
+    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding, const MapRecipe& recipe);
+    // Varsayılan argüman olamaz: iç yapının üye başlatıcıları sınıf bitmeden okunamaz (clang, gcc).
+    static std::shared_ptr<Image> loadMap(const std::string& path, TextureEncoding encoding) { return loadMap(path, encoding, MapRecipe{}); }
     /// @p natural kanalı motorun o yuvada zaten okuduğu kanaldır: seçim onunla aynıysa dosya olduğu gibi paylaşılır.
     static std::shared_ptr<Image> loadScalar(const std::string& path, MapChannel channel, bool invert, MapChannel natural);
 

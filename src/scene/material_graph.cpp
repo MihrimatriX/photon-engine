@@ -167,7 +167,8 @@ const std::vector<GraphSlotPin>& graphSlotPins() {
         {"ao", S::Ao, PinType::Value, false},                 {"coat", S::Coat, PinType::Value, false},
         {"coatRoughness", S::CoatRoughness, PinType::Value, false}, {"transmission", S::Transmission, PinType::Value, false},
         {"subsurface", S::Subsurface, PinType::Value, false}, {"anisotropy", S::Anisotropy, PinType::Value, false},
-        {"sheenColor", S::SheenColor, PinType::Color, false}, {"displacement", S::Displacement, PinType::Value, false}};
+        {"sheenColor", S::SheenColor, PinType::Color, false}, {"displacement", S::Displacement, PinType::Value, false},
+        {"dirtMask", S::DirtMask, PinType::Value, false}};
     return pins;
 }
 
@@ -539,6 +540,9 @@ void openGraphSlot(DisneyMaterial& d, TextureSlot slot) {
             break;
         case TextureSlot::Bump: if (m.bumpStrength == 0.0f) m.bumpStrength = 1.0f; break;
         case TextureSlot::Ao: m.aoStrength = 1.0f; break;
+        case TextureSlot::DirtMask:
+            if (m.dirt.amount == 0.0f) m.dirt.amount = 1.0f, m.dirt.radius = 0.0f;
+            break;
         case TextureSlot::Specular: d.setSpecular(1.0f); break;
         case TextureSlot::Coat: d.setClearCoat(1.0f); break;
         case TextureSlot::CoatRoughness:

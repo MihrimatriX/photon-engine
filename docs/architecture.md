@@ -399,6 +399,8 @@ Animasyon: sahnenin malzemeleriyle birlikte özel bir kopyası (`cloneTree(…, 
 parçacığına verilir; her karede kopyada açıklık değişir (smoothstep, aç / kapat / aç ve kapat), render
 sahnesi `buildRenderScene` ile yeniden kurulur (ortam önbelleği kilitli, paylaşılır), cihaza tam sahne
 olarak verilir ve kare PNG yazılır. İsteğe bağlı olarak zaman çizelgesindeki kamera izi de oynar.
+Kareler bitince `core/io/video_mp4.*` aynı klasöre `video.mp4` yazar (kamera animasyonu, turntable ve
+`photon_render --video` ile ortak): Windows'ta Media Foundation (DLL çalışırken yüklenir), yoksa ffmpeg.
 
 ## 5. Işık taşıma (integrators/path_tracer.cpp)
 
@@ -471,6 +473,13 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   6.5 (seçilen), + %95 üst sınır 6.0, başlangıç 1. sekme 6.6 / 5. sekme 6.2 / 8. sekme 7.3 (kazanç sahneye
   bağlı ve sığ sahnelerde süre kaybı; 3 kaldı). GPU çekirdeklerinde henüz yok. **Parlama sınırı** (isteğe bağlı) yalnız
   ikinci ve sonraki delta-olmayan köşeden bulunan ışığa uygulanır.
+- **Kostik foton haritası** (`integrators/caustics.*`, `shaders/caustics.comp`, `shaders/pt_caustics.glsl`; yalnız GPU,
+  `RenderSettings::caustics`): her örnekten önce ışıklardan kırıcı ve yansıtıcı cisimlerin kutularına foton atılır,
+  cisimden çıkıp ilk değdikleri mat yüzeye yazılır; yol izleyici yakındakileri toplar, yarıçap örnekle küçülür.
+  Çift sayım olmaz: "yüzey → kostik cisimler (≥ 1) → ışık" diye biten yol yalnız fotonlarındır, yol izleyici o
+  zincirde ışığa isabeti ve cisim üstündeki ışık örneğini saymaz. İnce duvarlı cam fotonu yalnız düz geçirir, ışığı
+  yansıtınca zincir başa döner. Işık kutunun içindeyse (fanustaki ampul, vitrindeki panel) kutu yüzeyindeki nokta
+  giriş değil çıkış sayılır ve foton ışıktan başlar: dışbükey kutuda ışının tek çıkışı vardır, ağırlık aynıdır. CPU'da karşılığı yok: ayar yok sayılır, yol izleme aynı ortalamaya gürültüyle gider.
 - **Örnekleyici** (`samplers/`): Owen karıştırmalı Sobol (Burley 2020), Sobol'ün ilk iki boyutu her
   boyut çiftinde yeniden kullanılır (dolgu). İki örnekleme deseni (`RenderSettings::samplingPattern`):
   - `Sobol` (`sobol_sampler.*`): tohum = karma(piksel, boyut). Pikseller bağımsızdır, hata beyaz gürültüdür.
@@ -504,6 +513,9 @@ Tek bir `PathTracer::Li` döngüsü; her yineleme bir doğru parçası + bir yü
   (3B Voronoi hücreleri; pulda taban yerine dar GGX lobu).
 - `Dielectric`: delta/pürüzlü cam (PBRT-v4 DielectricBxDF), iç ortam (soğurma + saçılma), Abbe
   dispersiyonu, ince duvar (+ film).
+- **Kir ve kenar aşınması** (`pbr_maps.h` `SurfaceDirt`, CPU ve GPU): malzemenin üstünde opak bir katman. Komşuluk
+  isabet noktasından atılan kısa ışınlarla ölçülür (kir içbükey, aşınma dışbükey yerde), isteğe bağlı maske dokusuyla
+  çarpılır ve isabet başına ağırlığı kadar olasılıkla seçilir; pişirme ve UV gerekmez.
 - Parametreler `MaterialPreset` ile taşınır; preset dosyaları ve proje dosyası aynı JSON anahtarlarını
   kullanır (`presetAdvancedToJson/FromJson`), küçük resim önbelleği `presetSignature` ile anahtarlanır.
 - Hazır kütüphane (`assets/materials/`): iki haneli adlar (`10_…`) elle yazılmış, `<n>g_…` / `<n>h_…`
@@ -629,8 +641,12 @@ sabitleri (`color3f` girişler) de aynı dönüşümden geçer; çevrilen dokula
 `|ocio:<ad>` ekler.
 
 **Sınırlar:** çalışma uzayı doğrusal Rec.709 (ACEScg render uzayı yok); sRGB dışı ekranlar için PNG'ye
-cICP/ICC etiketi yazılmaz; UsdLux ışık renkleri çevrilmez; OCIO yapılandırma dosyası projeye
-paketlenmez (yol olduğu gibi saklanır).
+cICP/ICC etiketi yazılmaz; UsdLux ışık renkleri çevrilmez; `.photon` projesi OCIO yapılandırmasının yalnız yolunu
+saklar (`.photonpack` dosyayı ve LUT'larını taşır).
+
+**Başkasından gelen paket** yalnız kendi klasöründeki dosyaları açar: dışarıyı gösteren doku, HDRI ve IES yolu eksik
+dosya sayılır, kaynak modele bağ açılmaz (bir Maya ya da 3ds Max dosyası o programı başlatırdı), OCIO yapılandırması
+LUT'ları paketin dışından okuyamaz (`packageRootOf`, `ConfinedFiles`).
 
 ## 8. Uygulama dosyaları (src/app)
 

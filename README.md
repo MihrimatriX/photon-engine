@@ -5,6 +5,12 @@
 
 **Ultra gerçekçi ve hızlı: ürün görselleştirme için fiziksel tabanlı, yansız render motoru ve masaüstü stüdyo.**
 
+![Mum, şarap kadehi, su bardağı, üzüm, limon, cep saati ve büst; tamamı render](docs/img/sofra/paylasim.jpg)
+
+Kadehin altındaki kızıl ışık, camdaki parmak izi, mumun içten aydınlanması hesapla çıkar. Aynı masanın filmi, gerçek
+bir fotoğrafla yan yana kare ve öteki sahneler [tanıtım sayfasında](https://mihrimatrix.github.io/photon-engine/);
+sahnelerin betikleri [`bench/gallery`](bench/gallery/README.md), fotoğraf ölçümü [`bench/photo`](bench/photo/README.md) içinde.
+
 Gerçekçilik iddiası ölçümle desteklenir: aynı sahnede araştırma dünyasının referans renderer'ı
 Mitsuba 3 ile görüntü ortalaması %0.01 içinde; Blender Cycles'a (CPU) göre eşit sürede 1.2–2.2× daha
 temiz görüntü ([`bench/reference/REPORT.md`](bench/reference/REPORT.md)). V-Ray, Octane, Corona, Arnold
@@ -51,6 +57,11 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   renkli albedo, yön (g), emisyon ve **kara cisim** ışıması (sıcaklık ızgarası, Stefan–Boltzmann şiddeti).
   Renkli dumanda Mitsuba 3 ile ortalama farkı %0.02, 8×8 blok farkı medyanı %0.15. Şimdilik yalnız CPU'da: hacimli sahne GPU
   seçiliyken de CPU ile render edilir.
+- **Kostikler (foton haritası):** camın, sıvının ve aynanın düşürdüğü ışık, ışıktan atılan fotonlarla bulunur
+  (Jensen 1996; yarıçapı örnekle küçülen ilerlemeli harita, Hachisuka 2008). Render ayarlarında **Kostikler** ya da
+  `--caustics`; render yaklaşık %15 uzar. Cam kürede 4096 örneklik yol izlemeyle ortalama farkı %0,01 (geniş ışık) ve
+  %0,08 (küçük ışık). Yalnız GPU'da: CPU kostiği yol izlemeyle bulur, doğru ama gürültülüdür.
+- **İç içe sıvı ve cam:** kadehteki şarap, bardaktaki su camla ortak tek yüzeyde, doğru bağıl kırılma indisiyle.
 - **Rastgele yürüyüş yüzey altı saçılımı (SSS)** (Chiang 2016 / Cycles): mum, yeşim, ten, sabun, süt, mermer.
 - **Spektral dispersiyon:** Abbe sayısından Cauchy n(λ); yol ilk dispersiyonlu camda bir dalga boyu
   seçer (önem örneklemeli, beyaza normalize CIE ağırlıkları). Elmas "ateşi", prizma gökkuşağı.
@@ -76,6 +87,9 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
   metal her pürüzlülükte ≈ %100 yansıtır), **F82 kenar tonu** (ölçülmüş n, k'den metaller), **ince film
   girişimi** (Airy; ısıl renkli titanyum, sedef, yağ tabakası), **metalik boya pulları** (Voronoi),
   vernik, anizotropi, sheen, ince yüzey geçirgenliği, ışık yayma.
+- **Kir ve kenar aşınması:** kir köşelerde, oluklarda ve temas yerlerinde birikir ya da toz gibi üste çöker; aşınma
+  çıkıntılı kenarlarda alttaki metali açar. Komşuluk render sırasında ölçülür: UV ve pişirme gerekmez. Maske dokusuyla
+  leke ve buğu. Genel yüzey malzemelerinde, CPU ve GPU'da; camdaki parmak izi pürüzlülük haritasıyla verilir.
 - **Yuvarlatılmış kenarlar** (KeyShot "round edges"): keskin CAD kenarları gölgelendirmede yuvarlanır.
 - Cam: kusursuz / buzlu (GGX, VNDF), hacim rengi, bulanıklık, dispersiyon, ince duvar + film.
 - 60+ hazır malzeme: plastik, ölçülmüş metaller (krom, alüminyum, altın, bakır, gümüş, platin...),
@@ -233,9 +247,10 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **`.max`, `.ma`/`.mb`, `.blend` dosyalarını doğrudan açma:** makinede kurulu DCC'nin komut satırı
   aracı (3dsmaxbatch, mayapy, blender -b) arka planda FBX'e çevirir; sonuç önbelleklenir.
 - **Kamera animasyonu:** FBX/DCC kameraları her kare örneklenerek zaman çizelgesine gelir; anahtar
-  kare ekleme, Catmull-Rom yolu, kare dizisi render.
+  kare ekleme, Catmull-Rom yolu, kare dizisi ve **MP4 video** (Windows'ta ek program gerekmez).
 - **Kendi paket biçimimiz `.photonpack`:** sahne, tüm dokular/HDRI/IES ve ikili geometri tek dosyada
-  (ZIP); başka makinede kaynak model olmadan açılır. Ayrıntı: `integrations/README.md`.
+  (ZIP); başka makinede kaynak model olmadan açılır. Daha güçlü bir bilgisayarda arayüzsüz render edilir, kare
+  aralığı bilgisayarlar arasında bölüşülür. Ayrıntı: `integrations/README.md`.
 
 **Cihazlar ve modlar**
 - Render iki eksende ayrılır: hangi cihazda (`RenderDevice`: CPU ya da Vulkan GPU, aynı arayüz)
@@ -274,8 +289,9 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Malzeme kütüphanesi**: 248 hazır malzeme, 10 kategoride (plastik 41, metal 47, cam / mücevher / sıvı 36, boya 38, kumaş ve deri 23, kauçuk ve silikon 15, yarı saydam 16, seramik ve taş 13, ışık 14, dokulu 5). Metaller ölçülmüş yansıtma değerleriyle (F0 + kenar tonu), camlar gerçek kırılma indisi ve soğurmayla. Arama Türkçe ve İngilizce bulur, aksan ve büyük/küçük harfe bakmaz, sözcük sırası serbesttir ("celik", "ÇELİK", "steel", "fırçalanmış paslanmaz", "abs", "gem"). Sağ tıkla favorilere eklenen malzemeler **★ Favoriler** çipinde toplanır ve tercihlerde saklanır.
 - Viewport: orbit/pan/zoom, tıkla-seç, çift tıkla pivot, tutamaçla taşı/döndür/ölçekle, seçim çerçevesi; 26 yönlü **yön küpü** (yüze, kenara ya da köşeye tıklayınca o yönden baktırır, sürükleyince döndürür).
 - UI'ı asla bekletmeyen render thread'i; sürüklerken düşük çözünürlük + anlık OIDN (çözünürlük merdiveni).
-- Geri al / yinele (tam belge anlık görüntüsü), proje dosyası (.photon, JSON), Türkçe yolları destekler.
-- Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable kare dizisi.
+- Geri al / yinele (tam belge anlık görüntüsü). Ctrl+S her şeyi tek dosyaya kaydeder (`.photonpack`: modeller, dokular,
+  HDRI, IES, VDB içinde); dosyaları yolla gösteren `.photon` (JSON) da yazılabilir. Türkçe yolları destekler.
+- Son render penceresi: çözünürlük hazırları (HD → 4K, kare, dikey, A4), örnek sayısı / süre sınırı, PNG / JPEG / EXR, canlı önizleme, kalan süre, turntable (kare dizisi + MP4).
 - **Boyut** (Özellikler → Nesne): modelin gerçek ölçüleri mm / cm / m olarak görünür; bir ölçüyü yazınca
   model oranları korunarak o boyuta gelir, tabanı zeminde kalır. **Birim düzeltme** (mm ↔ m, cm, inç) ve
   yatık gelen model için **90° döndürme** tek tıkla. İçe aktarılan model sahneye göre aşırı büyük ya da
@@ -291,7 +307,7 @@ grafiğinin tüm hattını öğretecek biçimde Türkçe açıklamalarla yazılm
 - **Varyasyonlar** (renk seçenekleri, model setleri): sahnenin parça malzemeleri, görünürlüğü, kamerası ve ortamı adlı bir varyasyon olarak kaydedilir, tek tıkla uygulanır (geri alınabilir), projeyle saklanır. **Toplu render** seçili varyasyonları sırayla ayrı dosyalara yazar (`urun_Kırmızı.png`, `urun_Mavi.png`); kullanıcının sahnesi render boyunca değişmez.
 - **Etiketler** (logo, ürün etiketi, çıkartma): saydam PNG parçanın yüzeyine düzlemsel izdüşümle yapışır ve parçayla birlikte hareket eder. Her malzemenin üstüne konabilir (cam şişe, krom, boya); etiketin kendi pürüzlülüğü ve metaliği vardır (kâğıt, parlak baskı, metal folyo). Yumuşak alfa kenarları ve yarı saydam etiketler yansız karışır, üst üste etiketlerde son eklenen üsttedir. Malzemeyle kaydedilir, varyasyonlara girer, malzeme değiştirilince parçada kalır. Şimdilik CPU'da render edilir.
 - **Malzeme şablonları** (CAD montajları için): yüzlerce parçayı adlarına, üst grup adlarına ve kaynak dosyadaki malzeme adına göre tek adımda gerçek malzemelere çevirir ("Vida M3" → paslanmaz çelik, "Ön Cam" → cam, "Conta" → kauçuk). Türkçe ve İngilizce adları tanır ("CIVATA" = "cıvata" = "civata", "Camlar", "vidaları"), bütün kelime eşleştirir ("cam" "Camera"yı yakalamaz). Rengi koru seçeneği CAD renklerini saklar; aynı kurala düşen parçalar tek malzemeyi paylaşır. Kurallar renge göre de yazılabilir (CAD rengi, ΔE toleransıyla yakın tonlar); **Sahneden öğren** elle atanmış bir montajdan şablon çıkarır. Hazır şablon 23 kural içerir; kendi şablonunuzu canlı eşleşme önizlemesiyle düzenleyebilir, içe aktarırken otomatik uygulatabilirsiniz.
-- **Patlatılmış görünüm** (montaj açılımı): montajın parçaları bir kaydırıcıyla merkezden ya da X / Y / Z ekseni boyunca ayrılır, render anında güncellenir. Alt montajlar birlikte, tüm parçalar ayrı ya da kademeli (alt montajlar kendi içinde de açılır); gövde yerinde kalır, montajın tabanı zeminde kalır. Ayarlar ve açıklık projeyle kaydedilir, geri alınabilir, birleştirmek parçaları birebir eski yerine koyar; patlatılmış parçayı elle taşımak da korunur. Açılış / kapanış animasyonu kare dizisi olarak render edilir (isteğe bağlı kamera animasyonuyla birlikte).
+- **Patlatılmış görünüm** (montaj açılımı): montajın parçaları bir kaydırıcıyla merkezden ya da X / Y / Z ekseni boyunca ayrılır, render anında güncellenir. Alt montajlar birlikte, tüm parçalar ayrı ya da kademeli (alt montajlar kendi içinde de açılır); gövde yerinde kalır, montajın tabanı zeminde kalır. Ayarlar ve açıklık projeyle kaydedilir, geri alınabilir, birleştirmek parçaları birebir eski yerine koyar; patlatılmış parçayı elle taşımak da korunur. Açılış / kapanış animasyonu kare dizisi ve MP4 olarak render edilir (isteğe bağlı kamera animasyonuyla birlikte).
 
 ---
 
@@ -384,9 +400,11 @@ pwsh -File scripts\package.ps1                             # vcpkg'li derleme �
 pwsh -File scripts\package.ps1 -Build build\fetch-release  # vcpkg'siz derleme (CI bunu kullanır)
 ```
 
-Sürüm çıkarmak: kök `CMakeLists.txt`'te `project(VERSION)`'ı artırın, `docs/releases/v<sürüm>.md`
-notlarını yazın ve `v<sürüm>` etiketini push'layın. İş akışı paketi derler, test eder ve GitHub
-Release'e zip + SHA-256 özetiyle ekler (etiket ile CMake sürümü aynı olmalı).
+Sürüm kendiliğinden çıkar: `main`'e birleşen iş pakete giren bir dosyayı değiştirdiyse iş akışı paketi derler,
+test eder, sürüm numarasını commit'lerden hesaplar (`feat:` orta, gerisi yama basamağı), etiketler ve GitHub
+Release'e zip + SHA-256 özetiyle koyar. Ne yayımlanacağını önceden görmek için: `python scripts/release.py plan`.
+Notlar `docs/releases/v<sürüm>.md`'den gelir, dosya yoksa commit başlıklarından yazılır. Numarayı elle seçmek için
+kök `CMakeLists.txt`'te `project(VERSION)`'ı artırmak yeter.
 
 Kurulum gerektirmeyen paket: iki exe, DLL'ler, VC++ çalışma zamanı (uygulama yanına),
 `assets\`, `ornekler\vitrin.photon`, `KULLANIM.txt` (kullanıcı kılavuzu, `packaging\`) ve

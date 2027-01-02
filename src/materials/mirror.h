@@ -15,6 +15,7 @@ public:
     explicit Mirror(const Color3f& reflectance) : m_reflectance(reflectance) {}
 
     bool isDelta() const override { return true; }
+    bool mayCastCaustics() const override { return true; }
     bool sample(const Vec3f& wo, const SurfaceInteraction& si, const Vec2f& sample,
                 Vec3f& wi, Color3f& brdf, float& pdf) const override;
 

@@ -772,6 +772,7 @@ void DisneyMaterial::setPbrMaps(const PbrMaps& maps) {
     scalar(&PbrMaps::specular, m_pbrImg.specular);
     scalar(&PbrMaps::subsurface, m_pbrImg.subsurface);
     scalar(&PbrMaps::anisotropy, m_pbrImg.anisotropy);
+    scalar(&PbrMaps::dirtMask, m_pbrImg.dirtMask);
 }
 
 void DisneyMaterial::setAlbedoMap(const std::string& p) {
@@ -885,6 +886,10 @@ Color3f DisneyMaterial::emitted(const SurfaceInteraction& si) const {
     return m_emission * sampleTex(*m_emissionTex, uv, si, m_texMatrix.meanScale());
 }
 
+float DisneyMaterial::surfaceDirtMask(const SurfaceInteraction& si) const {
+    return m_pbrImg.dirtMask ? sampleTex(*m_pbrImg.dirtMask, textureCoord(si), si, m_texMatrix.meanScale()).r : 1.0f;
+}
+
 DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& si, const Vec3f* wo) const {
     ShadingParams p;
     p.baseColor = m_baseColor;
@@ -988,7 +993,27 @@ DisneyMaterial::ShadingParams DisneyMaterial::resolve(const SurfaceInteraction& 
     p.thinFilmIor = m_thinFilmIor;
     p.flakeColor = m_flakeColor;
     if (m_flakeDensity > 0.0f) resolveFlake(si.point, m_flakeSize, m_flakeDensity, m_flakeRoughness, p);
+    if (si.surfaceLayer != 0 && m_pbr.dirt.any()) {
+        // Üstteki katman opaktır: kir mat bir yalıtkan, aşınma boyanın altındaki yüzeydir.
+        const SurfaceDirt& d = m_pbr.dirt;
+        const bool dirt = si.surfaceLayer == 1;
+        p.baseColor = dirt ? d.color : d.wearColor;
+        p.roughness = std::max(0.001f, dirt ? d.roughness : d.wearRoughness);
+        p.metallic = dirt ? 0.0f : d.wearMetallic;
+        p.specular = 0.5f;
+        p.specularTransmission = p.clearCoat = p.sheen = p.anisotropy = p.thinFilmThickness = p.subsurface = p.diffuseTransmission = 0.0f;
+        p.edgeTint = Color3f(1.0f);
+        p.inFlake = false;
+    }
     return p;
+}
+
+bool DisneyMaterial::mayCastCaustics() const {
+    const SurfaceDirt& d = m_pbr.dirt;
+    if (d.wearAmount > 0.0f && d.wearMetallic >= 0.5f && d.wearRoughness <= kCausticRoughness) return true;
+    const bool metal = m_metallic >= 0.5f || m_metalnessTex || m_pbrImg.specularColor;
+    const float rough = m_roughnessTex ? std::min(m_pbr.roughnessMin, m_pbr.roughnessMax) : m_flakeDensity > 0.0f ? 0.0f : m_roughness;
+    return m_subsurface <= 0.0f && (metal || m_specularTransmission >= 0.5f) && rough <= kCausticRoughness;
 }
 
 Vec3f DisneyMaterial::shadingNormal(const Vec3f& wo, const SurfaceInteraction& si) const {
